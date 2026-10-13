@@ -1327,3 +1327,17 @@
     makes answers longer). **Projection:** $8.95 for all 50,815 training
     ticks ($12.82 with the causal choice).
   - **Cost:** annotation about $0.42, sample cents. **Spend: about $47.1.**
+  - **Agent's review of the sheets** (all 23 rendered; recorded sheep
+    `7xx-062419` and crafting rollout read in full):
+    - recurring belief hallucinations: a bow and arrows while the player
+      melees, "no shots fired yet" carried in memory; "I have just placed an
+      oak plank" at a rollout's first tick; one sheep box on a pig;
+    - menu slot numbers read correctly (empty slots 17–19 tracked);
+      footage commands follow the cursor and camera;
+    - **belief edges dropped by `EDGE_ENDS`: 104 of 513 written (20%)**;
+      40 would fit reversed (e.g. object → property via `property_of`);
+      others are meaningful but not in the table: `needs` object → object
+      (crafting ingredients), `location_of` object → object; 29 `relates`
+      edges dropped for a missing or long label; `guides` written from a
+      subgoal;
+    - sheet bug: rollouts show "labels: (nothing)" instead of "no labels".

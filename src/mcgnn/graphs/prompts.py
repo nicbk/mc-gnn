@@ -153,7 +153,7 @@ Your task: {task}
 What you believe now, as a graph (node ids, types and texts; edges):
 {beliefs}
 
-{ask} Commands (texts must be exactly these):
+{history}{ask} Commands (texts must be exactly these):
 {vocabulary}
 Use as many commands as needed (e.g. turning and walking together), or none.
 
@@ -190,6 +190,37 @@ RECORD_ASK = (
     "and the game's record. Keep every action in the record, with all of its directions "
     '(a turn "right down" is one "turn camera" with both "right" and "down").'
 )
+
+# The choose call is shown what it chose over the last few seconds (user, 2026-10-13):
+# deciding each second afresh, Qwen could alternate (left, right, left) where an action
+# must be held for several seconds (turning around, mining a block). Code keeps the
+# history exactly, rather than Qwen in its memory, and every command counts, since
+# holding attack to mine is the same problem as holding a turn (agent's choices).
+HISTORY_TICKS = 3
+HISTORY_CONTINUE = (
+    "If an action is under way (such as turning toward something or mining a block), "
+    "continue it unless what you see now calls for a change."
+)
+
+
+def history_text(history: list[list[cmd.Command]]) -> str:
+    """The choose call's history paragraph: the last commands, oldest first; "" if none.
+
+    ``history``: per earlier tick, oldest first, the commands chosen then
+    (at most ``HISTORY_TICKS``; an empty list where nothing was chosen).
+    """
+    if not history:
+        return ""
+    n = len(history)
+    ticks = [
+        f"{n - i} s ago: " + ("; ".join(c.phrase() for c in chosen) or "nothing")
+        for i, chosen in enumerate(history)
+    ]
+    seconds = "second" if n == 1 else f"{n} seconds"
+    return f"What you chose over the last {seconds}, oldest first: {'. '.join(ticks)}. " + (
+        HISTORY_CONTINUE + "\n\n"
+    )
+
 
 COMMAND_EXAMPLE = (
     '{"nodes": [{"id": "c1", "type": "command", "text": "turn camera"}, {"id": "c2", '
@@ -289,14 +320,19 @@ def command_text(
     mode: str,
     n_images: int,
     record: list[cmd.Command] | None = None,
+    history: list[list[cmd.Command]] | None = None,
 ) -> str:
     """The command call's text, for ``mode`` in ``COMMAND_MODES`` (images come first).
 
     ``record``: in footage mode, what the labels say the player did over the
     second (``commands.clip_commands``), given to Qwen as the game's record;
     None where there are no labels (simulator rollouts) and always in
-    choose mode.
+    choose mode. ``history``: in choose mode, what Qwen chose at the last
+    ticks (``history_text``); None or empty at a clip's first tick and
+    always in footage mode.
     """
+    if history and mode != "choose":
+        raise ValueError("only the choose call is shown its earlier commands")
     frames, ask = COMMAND_MODES[mode]
     record_text = ""
     if record is not None:
@@ -312,6 +348,7 @@ def command_text(
         controller=CONTROLLER_NOTE,
         task=task,
         beliefs=_beliefs_for_prompt(beliefs),
+        history=history_text(history or []),
         ask=ask,
         vocabulary=_vocabulary_text(),
         links=links,
@@ -325,10 +362,11 @@ def command_messages(
     mode: str,
     n_images: int,
     record: list[cmd.Command] | None = None,
+    history: list[list[cmd.Command]] | None = None,
 ) -> list[dict[str, Any]]:
     """Chat messages of the command call: ``n_images`` image slots, then the text."""
     content: list[dict[str, Any]] = [{"type": "image"} for _ in range(n_images)]
-    text = command_text(task, beliefs, mode, n_images, record)
+    text = command_text(task, beliefs, mode, n_images, record, history)
     content.append({"type": "text", "text": text})
     return [{"role": "user", "content": content}]
 

@@ -1466,3 +1466,15 @@
   - **Tests:** 190 pass; ruff clean. The train stage's key changes (it
     imports `graphs.commands`), as with every earlier command edit; no E5
     training result exists yet.
+- **2026-10-13 (command history for the choose call; built, free; not launched):**
+  - **User decisions:** no E4 check without the tracked object; System 1
+    without tracker or boxes; build the command history; then the user's
+    vision and action routing (recorded in the spec, not built).
+  - **Built:** the choose call is shown its last 3 ticks' choices, oldest
+    first, with "continue an action that is under way unless what you see
+    now calls for a change" (`prompts.history_text`), chained per clip in
+    the annotation and stored as `history_in`; the summary's `continuity`
+    counts turn holds and flips and attack holds for the player, the
+    footage and the choice (rerun baseline: choice 4 same / 0 flipped / 23
+    start-stop / 53 neither; player 9 / 11 / 34 / 26).
+  - **Tests:** 195 pass; ruff clean.

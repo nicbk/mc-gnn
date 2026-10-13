@@ -191,3 +191,16 @@ def test_boxes_are_scaled_to_the_game_frame_not_the_menu_closeup():
     closeup = np.zeros((492, 528, 3), dtype=np.uint8)  # a menu close-up comes last
     answer = engine.beliefs([[game, game, game, closeup]], ["Make planks."], ["m"])[0]
     assert answer.graph.nodes[0].box == (0.0, 0.0, 320.0, 180.0)
+
+
+def test_the_choose_history_reaches_the_prompt():
+    from mcgnn.graphs import commands as cmd
+
+    beliefs = prompts.parse_belief(BELIEF, 64, 36).graph
+    engine = _engine("instruct", [_Done("}", [6])] * 2)
+    frames = [np.zeros((36, 64, 3), dtype=np.uint8)] * 4
+    engine.commands(["Kill a sheep."] * 2, [beliefs] * 2, [frames] * 2, "choose",
+                    histories=[[[cmd.Command("attack")]], []])  # fmt: skip
+    with_history, first = (r["prompt"] for r in engine.llm.requests)
+    assert "1 s ago: attack." in with_history
+    assert "What you chose" not in first

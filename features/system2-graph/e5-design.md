@@ -480,7 +480,7 @@ commands linked into the belief graph; crafting and smelting in the sample;
 training-split clips only. System 1 for E5 (arms A, B, C; no task token;
 patch nodes per step, graph held 1 s) is not built yet.
 
-## Boxes and held commands (user questions, 2026-10-13; open)
+## Boxes and held commands (user questions, 2026-10-13; decided the same day)
 
 **Boxes.** The stage 1 rerun's sheets show Qwen's object boxes often off
 the object (never measured). The approved System 1 assembly links an object
@@ -529,3 +529,9 @@ memory and asking Qwen to continue a longer action smoothly.
   keeps them exactly, where Qwen rewriting them in its memory could drop
   or garble them. The annotation's choose call chains them per clip, so
   the flip and hold rates above are measured before any rollout.
+
+**Decided (user, 2026-10-13):** no check on E4's checkpoint; System 1 is
+built without the tracker and without Qwen's boxes, revisited only if
+performance degrades. The command history is built as proposed above (the
+user's idea, the agent's code-kept form). Next: the user's vision and
+action routing (e5-spec.md, "System 1").

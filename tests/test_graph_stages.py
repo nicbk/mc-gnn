@@ -136,7 +136,7 @@ class _Engine:
         })  # fmt: skip
         return [prompts.parse_belief(text, 64, 36) for _ in images]
 
-    def commands(self, tasks, beliefs, images, mode, kind=None, records=None):
+    def commands(self, tasks, beliefs, images, mode, kind=None, records=None, histories=None):
         assert (records is not None) == (mode == "footage")  # only footage gets the record
         # choose: 3 frames and the lettered close-up; footage: up to 6 frames, no close-up
         most = {"choose": 4, "footage_3": 3}.get(kind or mode, 6)

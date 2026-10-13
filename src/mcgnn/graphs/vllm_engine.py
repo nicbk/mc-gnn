@@ -268,18 +268,23 @@ class VllmEngine:
         mode: str,
         kind: str | None = None,
         records: list[list[cmd.Command] | None] | None = None,
+        histories: list[list[list[cmd.Command]]] | None = None,
     ) -> list[prompts.CommandAnswer]:
         """Command calls in ``mode`` (``prompts.COMMAND_MODES``), one per clip.
 
         Statistics are kept under ``kind`` (default: ``mode``). ``records``: per
-        clip, the game's record for the footage call (``prompts.command_text``).
+        clip, the game's record for the footage call; ``histories``: per clip,
+        the choose call's earlier commands (both ``prompts.command_text``).
         """
         from PIL import Image
 
         requests = []
         per_clip = records if records is not None else [None] * len(tasks)
-        for task, belief, frames, record in zip(tasks, beliefs, images, per_clip, strict=True):
-            messages = prompts.command_messages(task, belief, mode, len(frames), record)
+        earlier = histories if histories is not None else [[] for _ in tasks]
+        for task, belief, frames, record, history in zip(
+            tasks, beliefs, images, per_clip, earlier, strict=True
+        ):
+            messages = prompts.command_messages(task, belief, mode, len(frames), record, history)
             text = self.render(messages, prompts.COMMAND_PREFIX)
             pil = [Image.fromarray(f) for f in frames]
             requests.append({"prompt": text, "multi_modal_data": {"image": pil}})

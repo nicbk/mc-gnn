@@ -396,9 +396,10 @@ class _FakeEngine:
             out.append(prompts.parse_belief(text, 4, 4))
         return out
 
-    def commands(self, tasks, beliefs, images, mode, kind=None, records=None):
+    def commands(self, tasks, beliefs, images, mode, kind=None, records=None, histories=None):
         self.command_calls.append((mode, [[int(f[0, 0, 0]) for f in fs] for fs in images]))
         self.records = [*getattr(self, "records", []), (mode, records)]
+        self.histories = [*getattr(self, "histories", []), (mode, histories)]
         answer = (
             '{"nodes": [{"id": "c1", "type": "command", "text": "attack"}], '
             '"edges": [{"from": "n2", "to": "c1", "type": "calls_for"}]}'
@@ -464,6 +465,48 @@ def test_annotation_is_causal_in_lockstep_and_chains_memory():
     assert row["label_phrases"] == ["turn camera left fast"]  # measuring only
     assert row["commands"]["labels"] == [["turn camera", ["left"], "fast"]]
     assert row["written"]["edges"] == [{"from": "n2", "to": "c1", "type": "calls_for"}]
+
+
+def test_the_choose_call_is_shown_its_last_three_choices_per_clip():
+    # User, 2026-10-13: Qwen may alternate where an action must be held at evaluation.
+    clips = [
+        ClipInput("a", "Kill a sheep.", 24, lambda s: np.zeros((4, 4, 3), np.uint8),
+                  lambda s: False, None, "simulator"),
+    ]  # fmt: skip
+    engine = _FakeEngine()
+    records = annotate_clips(clips, engine, 5)
+    shown = [h for mode, h in engine.histories if mode == "choose"]
+    attack = [cmd.Command("attack")]
+    assert shown[0] == [[]]  # the first tick: nothing chosen yet
+    assert shown[1] == [[attack]]
+    assert shown[3] == [[attack] * 3]
+    assert shown[4] == [[attack] * prompts.HISTORY_TICKS]  # capped at the last 3
+    assert [h for mode, h in engine.histories if mode == "footage"] == [None] * 5
+    assert records[2].to_json()["history_in"] == [["attack"], ["attack"]]
+
+
+def test_history_text_lists_the_last_choices_and_asks_to_continue():
+    assert prompts.history_text([]) == ""
+    text = prompts.history_text([[cmd.Command("turn camera", ("right",), "slow")], []])
+    assert text.startswith("What you chose over the last 2 seconds, oldest first: ")
+    assert "2 s ago: turn camera right slow. 1 s ago: nothing." in text
+    assert prompts.HISTORY_CONTINUE in text
+    choose = prompts.command_text("Kill a sheep.", _beliefs(), "choose", 4, history=[[]])
+    assert "1 s ago: nothing" in choose
+    assert "What you chose" not in prompts.command_text("Kill a sheep.", _beliefs(), "choose", 4)
+    with pytest.raises(ValueError, match="only the choose call"):
+        prompts.command_text("Kill a sheep.", _beliefs(), "footage", 6, history=[[]])
+
+
+def test_continuity_counts_holds_and_flips():
+    from mcgnn.graphs.tracking import continuity
+
+    left = [cmd.Command("turn camera", ("left",))]
+    right = [cmd.Command("turn camera", ("right",))]
+    attack = [cmd.Command("attack")]
+    out = continuity([[left, left, right, [], []], [attack, attack]])
+    assert out["camera_x"] == {"same": 1, "flipped": 1, "start_stop": 1, "neither": 2}
+    assert out["attack"] == {"held": 1, "start_stop": 0, "neither": 4}
 
 
 def test_an_invalid_belief_answer_keeps_the_previous_memory():

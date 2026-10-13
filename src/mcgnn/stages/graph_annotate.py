@@ -35,7 +35,7 @@ from mcgnn.graphs.annotate import (
     watch_frame_steps,
 )
 from mcgnn.graphs.schema import BELIEF_EDGES
-from mcgnn.graphs.tracking import channel_scores
+from mcgnn.graphs.tracking import channel_scores, continuity
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -108,6 +108,7 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "slots_named": slots_named(rows),
         "edge_direction": edge_direction(rows),
         "tracking": {kind: tracking(rows, kind) for kind in _command_kinds(rows)},
+        "continuity": command_continuity(rows),
         "train_against_eval": train_against_eval(rows),
         "by_source": by_source(rows),
         "top_problems": problems.most_common(12),
@@ -250,6 +251,25 @@ def tracking(rows: list[dict[str, Any]], kind: str) -> dict[str, Any]:
         "balanced_accuracy": {c: s["balanced_accuracy"] for c, s in scores.items()},
         "chance": {c: s["chance"] for c, s in scores.items()},
         "channels": scores,
+    }
+
+
+def command_continuity(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """``tracking.continuity`` of the player's, the footage and the chosen commands.
+
+    On recorded clips only (the player's labels are the reference), each
+    clip's ticks in order; an invalid answer counts as no command.
+    """
+    clips: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        if r["labelled"]:
+            clips.setdefault(r["clip_id"], []).append(r)
+    ordered = [sorted(ticks, key=lambda r: r["step"]) for ticks in clips.values()]
+    return {
+        kind: continuity(
+            [[[cmd.Command.from_json(c) for c in r["commands"][kind]] for r in t] for t in ordered]
+        )
+        for kind in ("labels", "written", "chosen")
     }
 
 

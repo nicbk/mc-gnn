@@ -19,6 +19,7 @@ answering the commonest label, which on rare actions looks excellent.
 from __future__ import annotations
 
 from collections import Counter
+from itertools import pairwise
 from typing import Any
 
 from mcgnn.graphs.commands import CHANNELS, Command, channels
@@ -52,3 +53,29 @@ def channel_scores(pairs: list[tuple[list[Command], list[Command]]]) -> dict[str
             "majority": round(max(player.values()) / n_ticks, 3) if n_ticks else None,
         }
     return out
+
+
+def continuity(clips: list[list[list[Command]]]) -> dict[str, dict[str, int]]:
+    """How commands carry over from one tick to the next, counted over consecutive ticks.
+
+    ``clips``: per clip, its ticks' commands in order. For camera left/right:
+    ``same`` (turning the same way both ticks), ``flipped`` (left then right
+    or right then left), ``start_stop`` (turning on one tick only) and
+    ``neither``. For attack: ``held`` (both ticks), ``start_stop``,
+    ``neither``. The user's concern (2026-10-13): at evaluation Qwen, deciding
+    each second afresh, may flip where an action must be held; the player's
+    labels give the reference.
+    """
+    turn = Counter({"same": 0, "flipped": 0, "start_stop": 0, "neither": 0})
+    attack = Counter({"held": 0, "start_stop": 0, "neither": 0})
+    for ticks in clips:
+        reduced = [channels(t) for t in ticks]
+        for a, b in pairwise(reduced):
+            x, y = a["camera_x"], b["camera_x"]
+            if x != "none" and y != "none":
+                turn["same" if x == y else "flipped"] += 1
+            else:
+                turn["neither" if x == y == "none" else "start_stop"] += 1
+            hits = (a["attack"] == "yes") + (b["attack"] == "yes")
+            attack[("neither", "start_stop", "held")[hits]] += 1
+    return {"camera_x": dict(turn), "attack": dict(attack)}

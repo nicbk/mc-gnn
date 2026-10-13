@@ -9,6 +9,13 @@ it runs in its own image (``mcgnn.modal_e5``). The same engine is meant to
 serve the annotation of training clips and the evaluation, so both get the
 same model, revision, prompt rendering, image preprocessing and decoding.
 
+FlashInfer's top-k/top-p sampler is switched off (``VLLM_USE_FLASHINFER_SAMPLER=0``,
+``vllm/envs.py`` in 0.30.0). FlashInfer compiles it on first use with
+``nvcc``, which the image does not have; the first launch failed on it in
+vLLM's warmup (2026-10-13). Decoding is greedy, so vLLM's PyTorch sampler
+picks the same tokens. FlashInfer's Gated DeltaNet prefill kernel ran in
+that launch's profiling pass without compiling, so it is left as chosen.
+
 Prompts are rendered by Qwen's own chat template (``AutoProcessor``), thinking
 off, with the answer prefilled by the call's prefix: the same text the
 Hugging Face path builds (``mcgnn.system2.Watcher.watch_text``). Decoding is
@@ -31,6 +38,9 @@ if TYPE_CHECKING:
     from mcgnn.graphs import commands as cmd
     from mcgnn.graphs.schema import Graph
 
+# Read by vLLM's engine-core process, which inherits this process's environment
+# when the engine starts it, so it is set before ``LLM(...)`` (module docstring).
+NO_JIT_ENV = {"VLLM_USE_FLASHINFER_SAMPLER": "0"}
 THINK_OFF = "<think>\n\n</think>\n\n"  # what enable_thinking=False puts before the answer
 BELIEF_MAX_TOKENS = 1200  # a word-level graph plus up to 350 words of memory
 COMMAND_MAX_TOKENS = 400
@@ -76,6 +86,9 @@ class VllmEngine:
 
     def __post_init__(self) -> None:
         """Load the processor (chat template) and the model."""
+        import os
+
+        os.environ.update(NO_JIT_ENV)
         from transformers import AutoProcessor
         from vllm import LLM
 

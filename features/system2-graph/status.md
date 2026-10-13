@@ -1028,3 +1028,23 @@
     format). **Do not reformat it:** it is in the prepare, supplement and
     train code hashes, so any edit re-keys every cached extraction.
   - Stage 1 can be relaunched (awaiting go-ahead).
+- **2026-10-13 (E5 stage 1 relaunched, user go-ahead; app
+  `ap-AP6MaGIuVpyfwZXUCRGvpY`; failed in vLLM warmup, stopped itself):**
+  - **SAMPLE as expected:** key `544d1b94…`, 20 clips, 480 frames, 153 menu
+    frames, groups as planned, `full_ticks` 50,815; 24 s, about $0.002.
+  - **Annotate:** the model loaded, `torch.compile`, the profiling pass
+    (a full prefill through the model, FlashInfer GDN prefill included) and
+    CUDA-graph capture all completed. vLLM's sampler warmup then called
+    FlashInfer's top-k/top-p sampler, which FlashInfer compiles on first use:
+    `Could not find nvcc` (the image is `debian_slim`, no CUDA toolkit). The
+    app stopped at 15:40:37, 3 min after creation.
+  - **Cost:** at most about $0.20 (3 min H100 upper bound). **Spend: about
+    $45.4.**
+  - **Fix (free):** `VllmEngine` sets `VLLM_USE_FLASHINFER_SAMPLER=0`
+    (vLLM 0.30.0 `vllm/envs.py`; the sampler checks it in
+    `topk_topp_sampler.flashinfer_sampler_supported`) before starting the
+    engine. Decoding is greedy, so the PyTorch sampler gives the same
+    tokens. The GDN prefill backend is left as chosen: it ran without
+    compiling. Not chosen: a CUDA-devel image, which would compile on every
+    cold start.
+  - **Relaunch** reuses the cached sample; awaiting go-ahead.

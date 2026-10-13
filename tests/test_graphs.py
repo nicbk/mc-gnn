@@ -657,6 +657,23 @@ def test_a_slot_whose_border_is_hidden_is_filled_in_from_the_inventory_grid():
     assert [s.label for s in slots[-9:]] == list("ABCDEFGHI")
 
 
+def test_the_large_result_slot_is_found_and_lettered():
+    # User, 2026-10-13: the crafting table's 26 px result slot was left unlettered.
+    from mcgnn.graphs.slots import detect
+
+    frame = _inventory_frame()
+    x, y, n = 400, 60, 26
+    frame[y, x : x + n - 1] = 51
+    frame[y : y + n - 1, x] = 51
+    frame[y + n - 1, x + 1 : x + n] = 250
+    frame[y + 1 : y + n, x + n - 1] = 250
+    frame[y + 1 : y + n - 1, x + 1 : x + n - 1] = 139
+    slots = detect(frame)
+    assert len(slots) == 37
+    result = next(s for s in slots if s.size == 26)
+    assert (result.x, result.y, result.label) == (x, y, "J")  # first in reading order
+
+
 def test_a_dark_area_framed_in_light_is_not_a_slot():
     # Stage 1: the inventory's black player preview gave a false slot at its bottom right.
     from mcgnn.graphs.slots import detect

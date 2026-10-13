@@ -21,7 +21,8 @@ same letters A to I (``_letter_menu``), and every other slot gets a letter
 from J on, in reading order.
 
 **What a slot looks like** (measured on recorded 640×360 crafting frames,
-2026-10-13): an 18-pixel square at GUI scale 1 with a bevelled border: a
+2026-10-13): an 18-pixel square at GUI scale 1 (26 pixels for a large
+result slot) with a bevelled border: a
 dark top row and left column (grey about 51), a light bottom row and right
 column (about 250), each a 17-pixel run, around a grey interior (about 135)
 that an item icon may cover completely. The border is therefore detected,
@@ -64,6 +65,7 @@ regular grid fills in slots whose border a stack count or the cursor hides
 from __future__ import annotations
 
 import math
+from collections import Counter
 from dataclasses import dataclass
 
 import numpy as np
@@ -78,6 +80,9 @@ DARK_SHARE = 0.85
 LIGHT_SHARE = 0.5
 OUTSIDE_DARK = 0.5  # share of the line just outside a dark side that may be dark too
 SCALES = (1, 2)  # GUI scales searched; the one with the most slots wins
+# Slot sizes in GUI pixels: the ordinary slot, and the large result slot of the crafting
+# table, furnace, anvil and the like (missed until 2026-10-13: the user saw it unlettered).
+SLOT_SIZES = (18, 26)
 ROW_TOLERANCE = 6  # px: slots whose tops differ by less are on the same row
 
 
@@ -132,12 +137,14 @@ def _runs(mask: npt.NDArray[np.bool_], length: int, axis: int) -> npt.NDArray[np
 
 
 def _candidates(
-    dark: npt.NDArray[np.bool_], light: npt.NDArray[np.bool_], scale: int
+    dark: npt.NDArray[np.bool_], light: npt.NDArray[np.bool_], scale: int, gui_size: int = 18
 ) -> list[tuple[float, int, int]]:
-    """``(score, x, y)`` of every top-left corner whose four border sides match at ``scale``."""
-    side = 17 * scale  # each border run
-    size = 18 * scale
+    """``(score, x, y)`` of every top-left corner of a ``gui_size`` slot matching at ``scale``."""
+    side = (gui_size - 1) * scale  # each border run
+    size = gui_size * scale
     h, w = dark.shape
+    if size >= min(h, w):
+        return []  # the frame is smaller than the slot
     top = _runs(dark, side, axis=1)  # [y, x]: dark run rightward from (x, y)
     left = _runs(dark, side, axis=0)  # dark run downward from (x, y)
     right = _runs(light, side, axis=0)  # light run downward
@@ -172,12 +179,13 @@ def detect(frame: npt.NDArray[np.uint8]) -> list[Slot]:
     dark, light = neutral & (grey <= DARK_MAX), neutral & (grey >= LIGHT_MIN)
     best: list[tuple[int, int, int]] = []
     for scale in SCALES:
-        found = _candidates(dark, light, scale)
-        found.sort(reverse=True)
         kept: list[tuple[int, int, int]] = []
-        for _, x, y in found:  # one corner per slot: drop near-duplicates of a better one
-            if all(abs(x - kx) > 2 * scale or abs(y - ky) > 2 * scale for kx, ky, _ in kept):
-                kept.append((x, y, 18 * scale))
+        for gui_size in SLOT_SIZES:
+            found = _candidates(dark, light, scale, gui_size)
+            found.sort(reverse=True)
+            for _, x, y in found:  # one corner per slot: drop near-duplicates of a better one
+                if all(abs(x - kx) > 2 * scale or abs(y - ky) > 2 * scale for kx, ky, _ in kept):
+                    kept.append((x, y, gui_size * scale))
         if len(kept) > len(best):
             best = kept
     rows: list[list[tuple[int, int, int]]] = []
@@ -280,7 +288,7 @@ def _hotbar_columns(slots: list[tuple[int, int, int]]) -> list[int]:
     """
     if not slots:
         return []
-    size = slots[0][2]
+    size = Counter(size for _, _, size in slots).most_common(1)[0][0]  # the ordinary slot
     edges: list[int] = []
     for x in sorted(x for x, _, _ in slots):
         if not edges or x - edges[-1] > ALIGN_PX:

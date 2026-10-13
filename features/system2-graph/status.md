@@ -1541,3 +1541,10 @@
     8xx-015420 now letter every inventory slot, and "S" on the preview is
     gone. Tests: 202 pass (the two new ones fail on the old detector).
   - Not fixed: menus at a GUI scale below 1 (1 of 20 clips).
+- **2026-10-13 (large result slots; user's catch; built, free):** the
+  detector looked only for 18-pixel slots, so the 26-pixel result slot of
+  the crafting table, furnace and villager trades had no letter. Slots of
+  both sizes are now found (`slots.SLOT_SIZES`); the large slot's border
+  matches the same bevel (scores 2.0 and 1.96 of 2). On the sample: found
+  in 77 menu frames; 10 frames still miss it under the cursor and an item
+  tooltip; 3 frames flagged as a menu show none yet (hotbar close-up).

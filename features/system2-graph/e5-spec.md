@@ -183,7 +183,10 @@ or the measure.
   slots whose border a stack count or the cursor hides are filled in from
   the inventory's grid (3 rows of 9, the hotbar 4 GUI pixels lower). On
   stage 1's 177 menu frames: 124 false slots removed (one real armour slot
-  lost in 2 frames), 254 hidden slots added.
+  lost in 2 frames), 254 hidden slots added. The large 26-pixel result
+  slot (crafting table, furnace, villager trades) is detected too (the
+  user saw it unlettered): found in 77 of the sample's menu frames; missed
+  where the cursor and an item tooltip cover it (10 frames).
 - **Engine:** per-call token limits (belief 1200, commands 1000, thinking
   +3000); one sampling seed (0) for every request; model length 6144;
   bfloat16.

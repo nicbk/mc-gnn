@@ -48,6 +48,7 @@ decision).
 | Memory: Qwen's own buffer, rewritten each call, chained per clip; long-horizon state lives there, not in a node System 1 sees | user | built (`annotate.py`, `prompts.py`) |
 | Memory size: "up to 512 tokens", which the user later called arbitrary and allowed to grow if useful. Now 300 words (≤ 512 tokens as measured); stage 1's memories reach 113 words | user; the word count is the agent's | built (`prompts.MEMORY_MAX_WORDS`) |
 | Qwen is prompted to keep where it has looked and where things went (user), plus progress and its plan (agent) | user + agent | built (belief prompt) |
+| Qwen is told, in one sentence, that its graph guides a controller that sees the same screen and acts on its commands (it draws no edges to the controller's nodes) | user, 2026-10-13 | built (`prompts.CONTROLLER_NOTE`, belief and command prompts) |
 | First tick: memory is the task plus "I have just started, so there are no earlier screenshots yet" — "for now, as long as it is sufficient" | user | built (`prompts.first_memory`); see "Open" |
 | Hallucinated beliefs must be addressed (stage 1: a bow the player did not hold, a plank "just placed" at the first tick) | user, 2026-10-13 | built as prompt guidance (agent's wording): name only what is seen or remembered, the held item is the highlighted hotbar slot; the first memory adds "I know nothing of what happened before". Checked by the review |
 | A missing or invalid memory keeps the previous one (never wiped) | agent fix, reported to the user | built, tested |

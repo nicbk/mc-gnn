@@ -92,6 +92,13 @@ EDGE_DIRECTION = (
     "command), and from a node that describes or affects another into that node."
 )
 
+# What the graph is for (user, 2026-10-13). Qwen draws no edges to the controller's nodes:
+# code adds the patch and action nodes and their edges (e5-spec.md, "System 1").
+CONTROLLER_NOTE = (
+    "Your graph guides a controller that sees the same screen and acts on your commands, so "
+    "keep to what matters for acting now."
+)
+
 CUSTOM_TYPES = (
     "Use these types whenever one fits, so your graphs stay consistent. If none fits, write "
     "your own type: a word or two."
@@ -104,6 +111,7 @@ close-up of it comes after the screenshots, with every slot numbered in its top-
 
 Your task: {task}
 Your memory from your previous look: "{memory}"
+{controller}
 
 Write what you believe now, as a graph of short nodes (a word or a phrase of at most \
 {max_words} words each) joined by typed edges, so that the graph shows how the task \
@@ -138,6 +146,7 @@ COMMAND_PROMPT = """These are first-person screenshots from Minecraft (Java Edit
 oldest first, spread over about a second. {frames}{record}
 
 Your task: {task}
+{controller}
 
 What you believe now, as a graph (node ids, types and texts; edges):
 {beliefs}
@@ -240,6 +249,7 @@ def belief_text(task: str, memory: str, n_images: int) -> str:
         memory=memory,
         max_words=MAX_TEXT_WORDS,
         types=_TYPES_TEXT,
+        controller=CONTROLLER_NOTE,
         direction=EDGE_DIRECTION,
         edges=_edge_bullets(BELIEF_EDGES),
         custom=CUSTOM_TYPES,
@@ -290,6 +300,7 @@ def command_text(
         n=n_images,
         frames=frames,
         record=record_text,
+        controller=CONTROLLER_NOTE,
         task=task,
         beliefs=_beliefs_for_prompt(beliefs),
         ask=ask,

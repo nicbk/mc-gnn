@@ -696,3 +696,9 @@ def test_reversed_edges_are_counted_for_the_direction_measure():
     d = edge_direction([row])
     assert (d["belief_default_edges"], d["belief_reversed"]) == (1, 1)
     assert (d["footage_links"], d["footage_links_reversed"]) == (1, 1)
+
+
+def test_both_prompts_say_what_the_graph_is_for():
+    assert prompts.CONTROLLER_NOTE in prompts.belief_text("Kill a sheep.", "m", 3)
+    for mode in ("footage", "choose"):
+        assert prompts.CONTROLLER_NOTE in prompts.command_text("Kill a sheep.", _beliefs(), mode, 3)

@@ -1378,3 +1378,34 @@
   - **Baseline** (stage 1's answers re-parsed): 39 of 508 default-type
     belief edges reversed (7.7%); 20 of 255 footage links reversed (7.8%).
   - **Tests:** 183 pass; ruff clean.
+- **2026-10-13 (controller sentence; handoff before compaction; nothing
+  launched):**
+  - **User:** add one sentence telling Qwen what the graph is for. Built:
+    `prompts.CONTROLLER_NOTE` ("Your graph guides a controller that sees the
+    same screen and acts on your commands, so keep to what matters for
+    acting now.") in the belief and command prompts. 184 tests pass.
+  - **Next (user: after compacting, launch stage 1 again):**
+    - **Launch:** `MODAL_TOKEN_ID="$MODAL_API_TOKEN_ID"
+      MODAL_TOKEN_SECRET="$MODAL_API_TOKEN_SECRET" uv run --no-sync modal run
+      --detach src/mcgnn/modal_e5.py::e5_stage1 --decodings instruct`.
+    - **Cloud-session setup it needs** (already done in this container; redo
+      in a new one): `uv sync --extra train`; `uv pip install
+      minestudio==1.1.6 --override <file with opencv-python-headless==4.8.0.76>
+      --prerelease=allow`; `uv pip install 'modal[api-proxy-support]==1.6.1'`
+      (the session's HTTPS proxy); Modal reads `MODAL_TOKEN_*`, the
+      environment has `MODAL_API_TOKEN_*`.
+    - **Cost:** about $0.45 expected (the sample is rebuilt for cents, since
+      its code hash follows the edited graph modules); hard stop 30 min,
+      about $2.2. Spend so far about $47.1.
+    - **Expected:** model loaded within about 5 min; belief valid ≥ 0.95;
+      footage and choose valid about 1.0, none cut off; footage tracking
+      camera up/down ≥ 0.8 (was 0.59), others about 0.9; `edge_direction`
+      reversed shares clearly below 7.7% (beliefs) and 7.8% (links);
+      `train_against_eval` choose about 2 commands per tick (was 1.03), little
+      "right click" outside menus; custom types used sometimes.
+    - **Stop if:** no model load by 12 min, an OOM or traceback, or the
+      first belief batch mostly cut off or invalid.
+    - **Then:** download `e5/annotations/<key>/records.jsonl` and the
+      sample's `sample.npz`, render `scripts/review_graphs.py`, review
+      hallucinations, close-ups and edges with the user; then stage 2
+      (300–500 clips, about $1) and the 30 s windows (not built).

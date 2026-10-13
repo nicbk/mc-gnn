@@ -1495,3 +1495,9 @@
     1.0). Tests: 200 pass.
   - **Detector faults seen while checking:** a false slot "S" on the
     inventory's player preview; some occupied slots undetected in one menu.
+- **2026-10-13 (legibility probe launched; user go-ahead; about $0.30,
+  hard stop 15 min ≈ $1.1):**
+  - **Legible if:** hotbar codes read exactly on ≥ 90% of close-ups; menu
+    codes ≥ 0.95 similarity; highlighted slot right on ≥ 80%; items
+    precision and recall ≥ 0.8.
+  - **Stop if:** no model load by 12 min, or a traceback.

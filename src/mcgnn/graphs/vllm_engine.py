@@ -19,12 +19,30 @@ that launch's profiling pass without compiling, so it is left as chosen.
 Prompts are rendered by Qwen's own chat template (``AutoProcessor``), thinking
 off, with the answer prefilled by the call's prefix: the same text the
 Hugging Face path builds (``mcgnn.system2.Watcher.watch_text``). Decoding is
-greedy. Every call's prompt and answer lengths, and whether it hit the token
-limit, are kept in ``stats`` for cost projections.
+one of ``DECODINGS`` (below). Every call's prompt and answer lengths, and
+whether it hit the token limit, are kept in ``stats`` for cost projections.
+
+**Decodings** (stage 1, 2026-10-13). Greedy decoding looped on 20% of belief
+answers, repeating one node until the token limit; the user asked to try
+the model card's two recommended set-ups (huggingface.co/Qwen/Qwen3.5-9B,
+"Best Practices", general tasks), each as one change against greedy:
+
+- ``instruct``: thinking off; temperature 0.7, top_p 0.8, top_k 20,
+  presence_penalty 1.5 (the card's setting against endless repetitions);
+- ``thinking``: thinking on; temperature 1.0, top_p 0.95, top_k 20,
+  presence_penalty 1.5. The chat template opens ``<think>`` and Qwen closes
+  it before answering, so the answer cannot be prefilled: it is parsed from
+  the text after ``</think>``, and a reasoning that never closes is an
+  invalid answer (counted in ``think_cut``). The reasoning is kept in the
+  answer's raw text for review.
+
+Sampled decodings use one fixed seed per request, so a rerun of the same
+request gives the same answer.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -42,8 +60,40 @@ if TYPE_CHECKING:
 # when the engine starts it, so it is set before ``LLM(...)`` (module docstring).
 NO_JIT_ENV = {"VLLM_USE_FLASHINFER_SAMPLER": "0"}
 THINK_OFF = "<think>\n\n</think>\n\n"  # what enable_thinking=False puts before the answer
+THINK_ON = "<think>\n"  # what enable_thinking=True ends the prompt with
+THINK_END = "</think>"
 BELIEF_MAX_TOKENS = 1200  # a word-level graph plus up to 350 words of memory
 COMMAND_MAX_TOKENS = 400
+THINK_TOKENS = 3000  # added to every call's answer limit when thinking (reasoning budget)
+SAMPLING_SEED = 0
+
+
+@dataclass(frozen=True)
+class Decoding:
+    """How Qwen decodes (see the module docstring, "Decodings").
+
+    ``top_k`` 0 considers every token (vLLM's convention). ``think_tokens``
+    is added to each call's answer limit and to the model length.
+    """
+
+    thinking: bool
+    temperature: float
+    top_p: float = 1.0
+    top_k: int = 0
+    presence_penalty: float = 0.0
+    think_tokens: int = 0
+
+
+DECODINGS = {
+    "greedy": Decoding(thinking=False, temperature=0.0),
+    "instruct": Decoding(
+        thinking=False, temperature=0.7, top_p=0.8, top_k=20, presence_penalty=1.5
+    ),
+    "thinking": Decoding(
+        thinking=True, temperature=1.0, top_p=0.95, top_k=20, presence_penalty=1.5,
+        think_tokens=THINK_TOKENS,
+    ),
+}  # fmt: skip
 
 
 @dataclass
@@ -55,6 +105,8 @@ class CallStats:
     output_tokens: int = 0
     truncated: int = 0  # answers that hit the token limit
     seconds: float = 0.0  # wall time of the batched generate calls
+    think_tokens: int = 0  # reasoning tokens, ``</think>`` included (thinking only)
+    think_cut: int = 0  # reasoning that never closed: no answer (thinking only)
 
     def as_dict(self) -> dict[str, Any]:
         """JSON-ready totals with per-call means."""
@@ -66,6 +118,8 @@ class CallStats:
             "truncated": self.truncated,
             "seconds": round(self.seconds, 2),
             "seconds_per_call": round(self.seconds / n, 4),
+            "think_tokens_mean": round(self.think_tokens / n, 1),
+            "think_cut": self.think_cut,
         }
 
 
@@ -75,11 +129,14 @@ class VllmEngine:
 
     Args:
         model_dir: a local snapshot of the pinned revision.
-        max_model_len: prompt plus answer tokens per call.
+        decoding: a key of ``DECODINGS``.
+        max_model_len: prompt plus answer tokens per call, before the
+            decoding's ``think_tokens`` are added.
         gpu_memory_utilization: vLLM's share of the GPU.
     """
 
     model_dir: str
+    decoding: str = "greedy"
     max_model_len: int = 6144
     gpu_memory_utilization: float = 0.90
     stats: dict[str, CallStats] = field(default_factory=dict)
@@ -92,35 +149,58 @@ class VllmEngine:
         from transformers import AutoProcessor
         from vllm import LLM
 
+        self.settings = DECODINGS[self.decoding]
         self.processor = AutoProcessor.from_pretrained(self.model_dir)
+        self.think_end_id = self.processor.tokenizer.convert_tokens_to_ids(THINK_END)
         self.llm = LLM(
             model=self.model_dir,
             dtype="bfloat16",
-            max_model_len=self.max_model_len,
+            max_model_len=self.max_model_len + self.settings.think_tokens,
             limit_mm_per_prompt={"image": 3},
             gpu_memory_utilization=self.gpu_memory_utilization,
             seed=0,
         )
 
     def render(self, messages: list[dict[str, Any]], prefix: str) -> str:
-        """The prompt text: chat template, thinking off, answer prefilled with ``prefix``."""
-        text = self.processor.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
-        )
-        if not text.endswith(THINK_OFF):
-            raise RuntimeError(f"thinking is not switched off; prompt ends with {text[-40:]!r}")
-        return text + prefix
+        """The prompt text from the chat template.
 
-    def _generate(self, kind: str, requests: list[dict[str, Any]], max_tokens: int) -> list[str]:
-        """Greedy answers to ``requests`` (vLLM prompt dicts), in order; updates ``stats``."""
+        Thinking off: the answer is prefilled with ``prefix``. Thinking on: the
+        prompt ends with the opened ``<think>``, and nothing is prefilled.
+        """
+        thinking = self.settings.thinking
+        text = self.processor.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True, enable_thinking=thinking
+        )
+        expected = THINK_ON if thinking else THINK_OFF
+        if not text.endswith(expected):
+            raise RuntimeError(f"expected the prompt to end with {expected!r}: {text[-40:]!r}")
+        return text if thinking else text + prefix
+
+    def _generate(
+        self, kind: str, requests: list[dict[str, Any]], max_tokens: int
+    ) -> list[tuple[str, str]]:
+        """``(answer, raw)`` per request (vLLM prompt dicts), in order; updates ``stats``.
+
+        ``answer`` is the text to parse: everything generated when thinking is
+        off; the text after ``</think>`` when it is on ("" if the reasoning
+        never closed). ``raw`` is everything generated.
+        """
         from vllm import SamplingParams
 
-        params = SamplingParams(temperature=0.0, max_tokens=max_tokens)
+        d = self.settings
+        params = SamplingParams(
+            temperature=d.temperature,
+            top_p=d.top_p,
+            top_k=d.top_k,
+            presence_penalty=d.presence_penalty,
+            seed=SAMPLING_SEED if d.temperature > 0 else None,
+            max_tokens=max_tokens + d.think_tokens,
+        )
         started = time.time()
         outputs = self.llm.generate(requests, params, use_tqdm=False)
         s = self.stats.setdefault(kind, CallStats())
         s.seconds += time.time() - started
-        texts, n_out, n_cut = [], 0, 0
+        texts, n_out, n_cut, n_think_cut = [], 0, 0, 0
         for out in outputs:
             done = out.outputs[0]
             s.calls += 1
@@ -128,14 +208,30 @@ class VllmEngine:
             s.output_tokens += len(done.token_ids)
             n_out += len(done.token_ids)
             n_cut += done.finish_reason == "length"
-            texts.append(done.text)
+            answer = done.text
+            if d.thinking:
+                ids = list(done.token_ids)
+                if self.think_end_id in ids:
+                    s.think_tokens += ids.index(self.think_end_id) + 1
+                    answer = done.text.split(THINK_END, 1)[1]
+                else:
+                    s.think_tokens += len(ids)
+                    n_think_cut += 1
+                    answer = ""
+            texts.append((answer, done.text))
         s.truncated += n_cut
+        s.think_cut += n_think_cut
         # One line per batch, for watching a paid run live.
         print(
             "BATCH", kind, len(requests), f"{time.time() - started:.1f}s",
-            f"out_mean={n_out / max(len(requests), 1):.0f}", f"truncated={n_cut}", flush=True,
+            f"out_mean={n_out / max(len(requests), 1):.0f}", f"truncated={n_cut}",
+            *([f"think_cut={n_think_cut}"] if d.thinking else []), flush=True,
         )  # fmt: skip
         return texts
+
+    def _prefix(self, prefix: str) -> str:
+        """What was prefilled before the generated answer ("" when thinking)."""
+        return "" if self.settings.thinking else prefix
 
     def beliefs(
         self,
@@ -154,10 +250,12 @@ class VllmEngine:
             pil = [Image.fromarray(f) for f in frames]
             requests.append({"prompt": text, "multi_modal_data": {"image": pil}})
         answers = self._generate("belief", requests, BELIEF_MAX_TOKENS)
+        prefix = self._prefix(prompts.BELIEF_PREFIX)
         out = []
-        for frames, answer in zip(images, answers, strict=True):
+        for frames, (answer, raw) in zip(images, answers, strict=True):
             h, w = frames[-1].shape[:2]
-            out.append(prompts.parse_belief(prompts.BELIEF_PREFIX + answer, w, h))
+            parsed = prompts.parse_belief(prefix + answer, w, h)
+            out.append(dataclasses.replace(parsed, text=prefix + raw))
         return out
 
     def commands(
@@ -173,9 +271,10 @@ class VllmEngine:
         ]
         kind = "choose" if all(g is None for g in given) else "link"
         answers = self._generate(kind, requests, COMMAND_MAX_TOKENS)
+        prefix = self._prefix(prompts.COMMAND_PREFIX)
         return [
-            prompts.parse_command(prompts.COMMAND_PREFIX + a, b, g)
-            for a, b, g in zip(answers, beliefs, given, strict=True)
+            dataclasses.replace(prompts.parse_command(prefix + a, b, g), text=prefix + raw)
+            for (a, raw), b, g in zip(answers, beliefs, given, strict=True)
         ]
 
     def stats_dict(self) -> dict[str, Any]:

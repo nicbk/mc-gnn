@@ -130,12 +130,15 @@ def _full_ticks(extract_keys: list[str], period: int) -> int:
     gpu=ANNOTATE_RES.gpu,
     cpu=ANNOTATE_RES.cpu,
     memory=ANNOTATE_RES.memory_mb,
-    timeout=25 * 60,
+    timeout=30 * 60,  # thinking answers run several times longer than greedy ones
     retries=0,
 )
-def e5_annotate(sample_key: str, period: int = 5) -> dict[str, Any]:
-    """Annotate a sample with Qwen's graphs on vLLM (``mcgnn.stages.graph_annotate``)."""
-    from mcgnn.graphs.vllm_engine import VllmEngine
+def e5_annotate(sample_key: str, period: int = 5, decoding: str = "greedy") -> dict[str, Any]:
+    """Annotate a sample with Qwen's graphs on vLLM (``mcgnn.stages.graph_annotate``).
+
+    ``decoding``: a key of ``mcgnn.graphs.vllm_engine.DECODINGS``; part of the key.
+    """
+    from mcgnn.graphs.vllm_engine import DECODINGS, VllmEngine
     from mcgnn.stages import graph_annotate
     from mcgnn.system2 import PINNED_REVISIONS, snapshot_dir
 
@@ -143,6 +146,7 @@ def e5_annotate(sample_key: str, period: int = 5) -> dict[str, Any]:
     config = {
         "model": SYSTEM2_MODEL, "revision": revision, "vllm": VLLM_VERSION, "period": period,
         "engine_code": runs.stage_code_hash("mcgnn.graphs.vllm_engine"),
+        "decoding": decoding, "decoding_settings": asdict(DECODINGS[decoding]),
     }  # fmt: skip
     key = runs.cache_key(
         "e5_annotate", config, runs.stage_code_hash("mcgnn.stages.graph_annotate"), sample_key
@@ -154,7 +158,7 @@ def e5_annotate(sample_key: str, period: int = 5) -> dict[str, Any]:
     if not (Path(weights) / ".complete").exists():  # cached by the E2 probe
         raise FileNotFoundError(f"no cached weights at {weights}")
     started = time.time()
-    engine = VllmEngine(weights)
+    engine = VllmEngine(weights, decoding=decoding)
     loaded = time.time() - started
     print("LOADED", round(loaded, 1), "s", flush=True)
     summary = graph_annotate.run(OUT_ROOT / "samples" / sample_key, out, engine, period)
@@ -166,7 +170,7 @@ def e5_annotate(sample_key: str, period: int = 5) -> dict[str, Any]:
     runs.write_record(out, {"stage": "e5_annotate", "config": config, "sample": sample_key,
                             "summary": summary})  # fmt: skip
     modal_app.volume.commit()
-    return {"key": key, **summary}
+    return {"key": key, "decoding": decoding, **summary}
 
 
 def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, Any]:
@@ -198,15 +202,27 @@ def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, A
     timeout=90 * 60,
     retries=0,
 )
-def e5_stage1(seed: int = 0) -> dict[str, Any]:
+def e5_stage1(seed: int = 0, decodings: str = "greedy") -> dict[str, Any]:
     """Stage 1: sample, annotate, print the summary and the projected full-annotation cost.
 
     A remote coordinator, so a detached launch runs both halves.
+    ``decodings``: comma-separated keys of ``mcgnn.graphs.vllm_engine.DECODINGS``,
+    each annotated on its own GPU in parallel, from the same sample.
     """
+    names = [d.strip() for d in decodings.split(",") if d.strip()]
     sample = e5_sample.remote(seed)
     print("SAMPLE", json.dumps(sample), flush=True)
-    annotated = e5_annotate.remote(sample["key"])
-    print("ANNOTATE", json.dumps(annotated), flush=True)
-    projected = projection(sample, annotated)
-    print("PROJECTION", json.dumps(projected), flush=True)
-    return {"sample": sample, "annotate": annotated, "projection": projected}
+    calls = {name: e5_annotate.spawn(sample["key"], 5, name) for name in names}
+    out: dict[str, Any] = {"sample": sample}
+    for name, call in calls.items():
+        try:  # one decoding failing must not lose the others' results
+            annotated = call.get()
+        except Exception as error:
+            print("FAILED", name, repr(error), flush=True)
+            out[name] = {"error": repr(error)}
+            continue
+        print("ANNOTATE", name, json.dumps(annotated), flush=True)
+        projected = projection(sample, annotated)
+        print("PROJECTION", name, json.dumps(projected), flush=True)
+        out[name] = {"annotate": annotated, "projection": projected}
+    return out

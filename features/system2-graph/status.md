@@ -1081,3 +1081,31 @@
   - Fixed (free): the projection's `l4_hours` field is `gpu_hours` (it was
     already priced at the H100 rate); `modal_e5` docstring says H100.
   - **Next: the user decides how to stop the loops** before any full run.
+- **2026-10-13 (decodings to stop the loops, user decision; built, free; not launched):**
+  - The user asked to try two set-ups against greedy: the model card's
+    recommended non-thinking settings, and thinking mode.
+  - **Built:** `mcgnn.graphs.vllm_engine.DECODINGS`:
+    - `greedy` (the run above);
+    - `instruct`: thinking off, temperature 0.7, top_p 0.8, top_k 20,
+      presence_penalty 1.5;
+    - `thinking`: thinking on, temperature 1.0, top_p 0.95, top_k 20,
+      presence_penalty 1.5, with 3000 extra tokens per call for the
+      reasoning.
+    - Both sampled set-ups use seed 0 per request. Thinking answers are
+      parsed from after `</think>` (the chat template opens `<think>`;
+      checked on Qwen3.5-9B's own template), and an unclosed reasoning is
+      an invalid answer (`think_cut`). The reasoning stays in `raw`.
+  - `e5_annotate` takes `decoding` (in its key); `e5_stage1 --decodings
+    instruct,thinking` annotates the cached sample with each on its own
+    H100 in parallel. A failing decoding prints `FAILED` without losing the
+    others. GPU hard stop raised to 30 min (thinking runs longer).
+  - **Tests:** `tests/test_vllm_engine.py` (6, fake vLLM): the settings
+    that reach vLLM, a JSON object inside the reasoning is not taken as the
+    answer, an unclosed reasoning is invalid, the reasoning is kept.
+  - **Command match explained** (from `records.jsonl` of the greedy run):
+    training commands are hindsight (the link call); the 1/100 is Qwen's
+    own choice against them (exact set of phrases per tick). On the 79
+    valid choose answers: 1 shares an exact phrase, 13 share a command
+    head. Qwen's choose call sees no frames, attaches directions and
+    manners to buttons ("attack forward fast", which hindsight never
+    produces), and gives the same first-tick answer for different clips.

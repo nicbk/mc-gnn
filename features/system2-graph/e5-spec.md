@@ -5,7 +5,8 @@ decided it, and where it is implemented, or that it is not built yet or
 awaits a decision. The reasoning, options and history behind each are in
 [e5-design.md](./e5-design.md); what ran and what it cost is in
 [status.md](./status.md); pass/fail criteria are in
-[acceptance.md](./acceptance.md) (E5).
+[acceptance.md](./acceptance.md) (E5); the order of the remaining work is in
+[e5-plan.md](./e5-plan.md).
 
 **Keeping it true:** a decision is recorded here when it is made, in the
 same change as the code that implements it (AGENTS.md, "Record a decision

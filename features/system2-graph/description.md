@@ -45,4 +45,4 @@ same information?
   fully connected vs graph transformer vs GCN over Qwen's edges. Design and
   the user's decisions: [e5-design.md](./e5-design.md). **The decided design,
   one row per decision with where it is built: [e5-spec.md](./e5-spec.md)**
-  (start there).
+  (start there). What comes next, in order: [e5-plan.md](./e5-plan.md).

@@ -1,0 +1,78 @@
+[project]
+name = "mcgnn"
+version = "0.1.0"
+description = "Minecraft agents with GNN-based routing between frozen perception, reasoning and control (CS 224W project)."
+authors = [
+    { name = "Nicolás Kennedy", email = "nicolas@nicbk.com" }
+]
+requires-python = ">=3.10"
+license = "Apache-2.0"
+# Core dependencies stay light: this is all the Colab notebook installs
+# (research/coding-conventions/python-tooling.md).
+dependencies = [
+    "modal>=1.6.1",
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+# Training and feature extraction (runs in Modal GPU images).
+train = [
+    "torch>=2.8",
+    "transformers>=4.56",
+    # >=1.2 waits out Hub rate limits (HTTP 429) instead of failing; the gate
+    # downloads ~11k clip files from Modal's shared IPs.
+    "huggingface_hub>=1.2",
+    # Pinned to MineStudio 1.1.6's own pin so the two extras can coexist.
+    "av==13.1.0",
+    "pandas>=2.2",
+    "pyarrow>=17",
+    # The graph arms (mcgnn.fusion); 2.8.0 checked to import and train with torch 2.8.0.
+    "torch_geometric==2.8.0",
+]
+# The Minecraft simulator (MineStudio 1.1.6) is deliberately NOT an extra:
+# it pins opencv-python-headless==4.8.0.74, a yanked release that uv refuses to
+# lock. Per research/coding-conventions/python-tooling.md, the simulator image
+# installs it directly instead (see SIM_PACKAGES in src/mcgnn/modal_app.py).
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1",
+    "ruff>=0.17",
+    "basedpyright>=1.40",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "C4", "PERF", "RUF", "NPY", "PT", "TC", "D"]
+# F722: jaxtyping shape strings are not forward references (jaxtyping FAQ).
+# PERF203: per-item try/except is used deliberately where one failure must not
+# hide the others (closing resources, talking to worker processes).
+ignore = ["F722", "D203", "D213", "PERF203"]
+# Shapes are documented as (B, T, H, W) with "×" for products, e.g. 11×11 bins.
+allowed-confusables = ["×", "–"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
+
+[tool.basedpyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-m", "not sim and not gpu and not slow", "--strict-markers"]
+markers = [
+    "sim: needs the real Minecraft simulator (MineStudio)",
+    "gpu: needs a GPU",
+    "slow: takes more than a few seconds",
+]

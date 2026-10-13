@@ -1,0 +1,85 @@
+{
+ "what": "Visual audit of qwen3.5-9b's 59 round-0 sheep 'misses' in E2b (frames f071e3aba4a3cdfc, run qwen3.5-9b-2c4d23575c9d)",
+ "labeller": "the agent, from 480x270 tiles (outputs/grounding_probe/review/audit_*.png); one labeller, not blind to the model's point",
+ "categories": {
+  "target_sheep_truth_wrong": "Qwen's point is on a sheep that SAM's mask only partly covers, or SAM's mask is on grass, water or a pig",
+  "other_sheep": "Qwen's point is on a different sheep from the one SAM tracks",
+  "qwen_wrong": "Qwen's point is not on a sheep (a pig, a chicken, the hand, a heart particle, empty ground)",
+  "unclear_or_no_sheep_visible": "night frames, no sheep clearly visible, or an animal that may be a pink sheep or a pig"
+ },
+ "labels": {
+  "target_sheep_truth_wrong": [
+   4,
+   10,
+   11,
+   13,
+   19,
+   32,
+   43,
+   62,
+   86,
+   89,
+   90,
+   91,
+   92,
+   93,
+   105,
+   106,
+   108,
+   110,
+   111,
+   113,
+   130,
+   131,
+   148,
+   149
+  ],
+  "other_sheep": [
+   40,
+   75,
+   109,
+   116,
+   134,
+   135,
+   136,
+   137,
+   146
+  ],
+  "qwen_wrong": [
+   7,
+   8,
+   37,
+   45,
+   59,
+   64,
+   95,
+   96,
+   107,
+   147
+  ],
+  "unclear_or_no_sheep_visible": [
+   21,
+   24,
+   25,
+   27,
+   31,
+   36,
+   42,
+   44,
+   46,
+   47,
+   58,
+   79,
+   85,
+   101,
+   112,
+   114
+  ]
+ },
+ "counts": {
+  "target_sheep_truth_wrong": 24,
+  "other_sheep": 9,
+  "qwen_wrong": 10,
+  "unclear_or_no_sheep_visible": 16
+ }
+}

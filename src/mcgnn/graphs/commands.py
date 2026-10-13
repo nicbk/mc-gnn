@@ -1,0 +1,263 @@
+"""Command subgraphs: the fixed vocabulary, and the training commands from the next second.
+
+E5 (features/system2-graph/e5-design.md). A command is a ``command`` head
+node with ``direction`` and ``manner`` argument nodes, joined by fixed edges
+(``direction_of``, ``manner_of``):
+
+    "turn camera" ← "left" (direction_of), "turn camera" ← "fast" (manner_of)
+
+The words are shared across heads ("left" for the camera, walking and the
+menu cursor), so what System 1 learns about one combination can carry over
+to another.
+
+**Training commands come from the future** (user decision, 2026-10-13): at a
+System 2 tick at step ``t`` they describe what the player actually did over
+steps ``t … t + period - 1`` (the next second), from the extracted labels.
+They are exact by construction; ``clip_commands`` is checked on known action
+arrays in ``tests/test_graphs.py``.
+
+Thresholds (degrees and shares of the period's ticks):
+
+- camera, or the menu cursor when a menu is open at the tick: an axis whose
+  net move is at least ``TURN_DEG`` (15°, as ``mcgnn.instructions``) gives a
+  direction; the larger axis sets the manner: under ``SLOW_DEG`` "slow", at
+  least ``FAST_DEG`` "fast", else none. On the calibration clips 37% of 1 s
+  windows turn at least 30° and 15% at least 60° (status.md, 2026-10-12);
+- walking: a movement key held on at least ``HOLD_SHARE`` of the ticks;
+- attack: held on at least ``mcgnn.instructions.ATTACK_SHARE`` (outside
+  menus), any press inside a menu ("click");
+- sneak: held on at least ``HOLD_SHARE``; jump, sprint, use, drop, hotbar and
+  inventory keys: pressed on any tick.
+
+The menu cursor uses the same degree thresholds as the camera. The cursor
+moves in the camera action's units; whether they suit it is a stage-1 review
+item.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from functools import cache
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from mcgnn.graphs.schema import Graph, Node
+from mcgnn.instructions import ATTACK_SHARE, TURN_DEG
+
+if TYPE_CHECKING:
+    import numpy.typing as npt
+
+SLOW_DEG = 30.0
+FAST_DEG = 60.0
+HOLD_SHARE = 0.5
+
+HEADS = (
+    "turn camera", "move cursor", "walk", "jump", "sneak", "sprint", "attack", "use",
+    "drop", "click", "right click", "open inventory", "close inventory",
+    *(f"select hotbar {k}" for k in range(1, 10)),
+)  # fmt: skip
+DIRECTIONS = ("left", "right", "up", "down", "forward", "back")
+MANNERS = ("slow", "fast")
+VOCABULARY = HEADS + DIRECTIONS + MANNERS  # every text a command subgraph may contain
+
+_WALK = {"forward": "forward", "back": "back", "left": "left", "right": "right"}
+
+
+@dataclass(frozen=True)
+class Command:
+    """One command: a head from ``HEADS`` with its direction and manner arguments."""
+
+    head: str
+    directions: tuple[str, ...] = ()
+    manner: str | None = None
+
+    def __post_init__(self) -> None:
+        """Reject anything outside the vocabulary."""
+        if self.head not in HEADS:
+            raise ValueError(f"unknown command head {self.head!r}")
+        if any(d not in DIRECTIONS for d in self.directions):
+            raise ValueError(f"unknown direction in {self.directions}")
+        if self.manner is not None and self.manner not in MANNERS:
+            raise ValueError(f"unknown manner {self.manner!r}")
+
+    def phrase(self) -> str:
+        """The command as one line of text (for review sheets and prompts)."""
+        return " ".join([self.head, *self.directions, *([self.manner] if self.manner else [])])
+
+
+@cache
+def key_masks() -> dict[str, npt.NDArray[np.bool_]]:
+    """``(8641,)`` bool per key: which VPT button classes hold it.
+
+    Keys: forward, back, left, right, jump, sneak, sprint, attack, use, drop,
+    hotbar.1 … hotbar.9, and inventory (VPT gives the inventory key a class
+    of its own).
+    """
+    from minestudio.utils.vpt_lib.action_mapping import CameraHierarchicalMapping
+
+    from mcgnn.camera import N_BINS
+
+    combos = CameraHierarchicalMapping(n_camera_bins=N_BINS).BUTTONS_IDX_TO_COMBINATION
+    rows = [combos[i] for i in range(len(combos))]
+    names = ["forward", "back", "left", "right", "jump", "sneak", "sprint", "attack", "use"]
+    names += ["drop", *(f"hotbar.{k}" for k in range(1, 10))]
+    masks = {k: np.array([isinstance(c, tuple) and k in c for c in rows]) for k in names}
+    masks["inventory"] = np.array([c == "inventory" for c in rows])
+    return masks
+
+
+def _turn(pitch: float, yaw: float) -> tuple[tuple[str, ...], str | None]:
+    """Directions and manner of a net move (degrees; negative pitch looks up)."""
+    directions = []
+    if abs(yaw) >= TURN_DEG:
+        directions.append("left" if yaw < 0 else "right")
+    if abs(pitch) >= TURN_DEG:
+        directions.append("up" if pitch < 0 else "down")
+    if not directions:
+        return (), None
+    size = max(abs(pitch), abs(yaw))
+    manner = "slow" if size < SLOW_DEG else "fast" if size >= FAST_DEG else None
+    return tuple(directions), manner
+
+
+def period_commands(
+    buttons: npt.NDArray[np.integer],
+    camera_deg: npt.NDArray[np.floating],
+    menu_open: bool,
+) -> list[Command]:
+    """The commands for one period of the player's actions.
+
+    Args:
+        buttons: ``(steps, ticks)`` VPT button classes of the period.
+        camera_deg: ``(steps, ticks, 2)`` [pitch, yaw] degrees of the period.
+        menu_open: whether a menu is open at the period's first step.
+
+    Returns:
+        The commands, in ``HEADS`` order; empty if the player did nothing
+        that passes a threshold.
+    """
+    masks = key_masks()
+    b = np.asarray(buttons, dtype=np.int64).reshape(-1)
+    share = {k: float(m[b].mean()) for k, m in masks.items()}
+    pressed = {k: bool(m[b].any()) for k, m in masks.items()}
+    pitch, yaw = (float(v) for v in np.asarray(camera_deg, dtype=np.float64).sum((0, 1)))
+    out: list[Command] = []
+    directions, manner = _turn(pitch, yaw)
+    if directions:
+        out.append(Command("move cursor" if menu_open else "turn camera", directions, manner))
+    if not menu_open:
+        walk = tuple(
+            _WALK[k] for k in ("forward", "back", "left", "right") if share[k] >= HOLD_SHARE
+        )
+        if walk:
+            out.append(Command("walk", walk))
+        if pressed["jump"]:
+            out.append(Command("jump"))
+        if share["sneak"] >= HOLD_SHARE:
+            out.append(Command("sneak"))
+        if pressed["sprint"]:
+            out.append(Command("sprint"))
+        if share["attack"] >= ATTACK_SHARE:
+            out.append(Command("attack"))
+        if pressed["use"]:
+            out.append(Command("use"))
+        if pressed["drop"]:
+            out.append(Command("drop"))
+    else:
+        if pressed["attack"]:
+            out.append(Command("click"))
+        if pressed["use"]:
+            out.append(Command("right click"))
+    if pressed["inventory"]:
+        out.append(Command("close inventory" if menu_open else "open inventory"))
+    out += [Command(f"select hotbar {k}") for k in range(1, 10) if pressed[f"hotbar.{k}"]]
+    return out
+
+
+@dataclass
+class ClipCommands:
+    """A clip's training commands: ``ticks[i]`` are the commands at step ``steps[i]``."""
+
+    steps: list[int] = field(default_factory=list)
+    ticks: list[list[Command]] = field(default_factory=list)
+
+
+def clip_commands(
+    buttons: npt.NDArray[np.integer],
+    camera_deg: npt.NDArray[np.floating],
+    gui_open: npt.NDArray[np.integer],
+    period: int,
+) -> ClipCommands:
+    """Hindsight commands at each System 2 tick of a clip (steps ``0, period, …``).
+
+    Args:
+        buttons: ``(S, ticks)`` VPT button classes per step.
+        camera_deg: ``(S, ticks, 2)`` degrees per step and tick.
+        gui_open: ``(S,)`` whether a menu is open at each step.
+        period: steps per System 2 tick.
+
+    Returns:
+        The commands of the next ``period`` steps (fewer at the clip's end)
+        at every tick.
+    """
+    out = ClipCommands()
+    for start in range(0, len(buttons), period):
+        window = slice(start, start + period)
+        out.steps.append(start)
+        out.ticks.append(
+            period_commands(buttons[window], camera_deg[window], bool(gui_open[start]))
+        )
+    return out
+
+
+def command_graph(commands: list[Command], prefix: str = "c") -> Graph:
+    """Commands as a subgraph: head and argument nodes, joined by the fixed edges.
+
+    Node ids are ``<prefix><n>`` in order, so the same commands always give
+    the same graph.
+    """
+    graph = Graph()
+    n = 0
+
+    def node(ntype: str, text: str) -> str:
+        nonlocal n
+        n += 1
+        graph.nodes.append(Node(f"{prefix}{n}", ntype, text))
+        return f"{prefix}{n}"
+
+    for command in commands:
+        head = node("command", command.head)
+        for d in command.directions:
+            graph.edges.append((node("direction", d), head, "direction_of"))
+        if command.manner:
+            graph.edges.append((node("manner", command.manner), head, "manner_of"))
+    return graph
+
+
+def parse_command_graph(graph: Graph) -> tuple[list[Command], list[str]]:
+    """The commands a command subgraph spells out, and anything outside the vocabulary.
+
+    Used on Qwen's own commands (its choice at evaluation, and the commands
+    it would have chosen in the annotation), so they can be compared with
+    the hindsight ones.
+    """
+    problems: list[str] = []
+    args: dict[str, tuple[list[str], list[str]]] = {
+        n.id: ([], []) for n in graph.nodes if n.type == "command"
+    }
+    texts = {n.id: n.text for n in graph.nodes}
+    for a, b, t in graph.edges:
+        if b in args and t == "direction_of":
+            args[b][0].append(texts[a])
+        elif b in args and t == "manner_of":
+            args[b][1].append(texts[a])
+    commands = []
+    for head_id, (directions, manners) in args.items():
+        try:
+            commands.append(
+                Command(texts[head_id], tuple(directions), manners[0] if manners else None)
+            )
+        except ValueError as e:
+            problems.append(str(e))
+    return commands, problems

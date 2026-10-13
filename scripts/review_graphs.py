@@ -1,0 +1,159 @@
+"""Review sheets for annotated clips (E5, stages 1-2): frames beside the graph Qwen wrote.
+
+One PNG per clip, one row per System 2 tick:
+
+- **left:** the frames the belief call saw: the two older ones small, the
+  newest at full size as Qwen saw it (menu slots numbered), with Qwen's
+  object boxes drawn on it;
+- **middle:** the graph, one band per node type (task at the top, commands at
+  the bottom), edges as lines labelled with their type. Belief nodes are
+  white; the linked training commands (the player's actual next second)
+  are green; dropped parts of the answer are listed under "problems";
+- **right:** the memory Qwen wrote, the commands Qwen would have chosen, and
+  the player's actual commands.
+
+The checklist the sheets are reviewed against is in
+features/system2-graph/e5-design.md ("Staged generation").
+
+    python scripts/review_graphs.py <records.jsonl> <frames.npz> <out_dir>
+
+``frames.npz`` holds ``frames`` ``(N, H, W, 3)`` uint8 with ``clip_ids`` and
+``steps`` ``(N,)`` naming each frame (written by the annotation stage).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+THUMB = (320, 180)  # the two older frames, stacked
+FULL = (640, 360)  # the newest frame, full size, so slot numbers can be read
+GRAPH_W, TEXT_W = 620, 360
+ROW_H = 360
+BANDS = (
+    ("task",), ("subgoal",), ("object",), ("property", "location", "event"),
+    ("command",), ("direction", "manner"),
+)  # fmt: skip
+BELIEF, COMMAND, EDGE, TEXT = (235, 235, 235), (120, 230, 120), (150, 150, 150), (230, 230, 230)
+
+
+def wrap(text: str, width: int) -> list[str]:
+    """Greedy word wrap to ``width`` characters."""
+    lines, line = [], ""
+    for word in text.split():
+        if len(line) + len(word) + 1 > width:
+            lines.append(line)
+            line = word
+        else:
+            line = f"{line} {word}".strip()
+    return [*lines, line] if line else lines
+
+
+def draw_graph(
+    d: ImageDraw.ImageDraw, x0: int, y0: int, nodes: list[dict], edges: list[dict]
+) -> None:
+    """Nodes in type bands, edges as labelled lines."""
+    band_h = ROW_H // len(BANDS)
+    band_of = {t: b for b, types in enumerate(BANDS) for t in types}
+    placed = [n for n in nodes if n["type"] in band_of]
+    where: dict[str, tuple[float, float]] = {}
+    # One column per node, in order, so edges between bands run diagonally and their
+    # labels do not pile up on one vertical line.
+    for k, n in enumerate(placed):
+        x = x0 + (k + 0.5) * GRAPH_W / max(len(placed), 1)
+        y = y0 + (band_of[n["type"]] + 0.5) * band_h
+        where[n["id"]] = (x, y)
+    for e in edges:
+        if e["from"] in where and e["to"] in where:
+            (xa, ya), (xb, yb) = where[e["from"]], where[e["to"]]
+            d.line((xa, ya, xb, yb), fill=EDGE, width=1)
+            d.text(((xa + xb) / 2, (ya + yb) / 2), e["type"], fill=(200, 200, 120))
+    for n in nodes:
+        if n["id"] not in where:
+            continue
+        x, y = where[n["id"]]
+        colour = COMMAND if n["type"] in ("command", "direction", "manner") else BELIEF
+        label = n["text"] + (f" [{n['slot']}]" if n.get("slot") is not None else "")
+        left, top, right, bottom = d.textbbox((x, y), label, anchor="mm")
+        d.rectangle((left - 3, top - 2, right + 3, bottom + 2), fill=(30, 30, 30), outline=colour)
+        d.text((x, y), label, fill=colour, anchor="mm")
+
+
+def sheet(rows: list[dict], frames: dict[tuple[int, int], np.ndarray]) -> Image.Image:
+    """The review sheet of one clip's ticks."""
+    from mcgnn.graphs.slots import Slot, mark
+
+    width = THUMB[0] + FULL[0] + GRAPH_W + TEXT_W
+    image = Image.new("RGB", (width, ROW_H * len(rows)), (15, 15, 15))
+    d = ImageDraw.Draw(image)
+    for r, row in enumerate(rows):
+        y0 = r * ROW_H
+        shown = [frames.get((row["clip_index"], s)) for s in row["frame_steps"]]
+        for i, frame in enumerate(shown[:-1]):
+            if frame is not None:
+                image.paste(Image.fromarray(frame).resize(THUMB), (0, y0 + i * THUMB[1]))
+        last = shown[-1]
+        if last is not None:
+            slots = [Slot(n, x, y, size) for n, x, y, size in row.get("slots", [])]
+            image.paste(Image.fromarray(mark(last, slots)), (THUMB[0], y0))
+            for n in row["belief"]["nodes"]:
+                if n.get("box"):
+                    x1, y1, x2, y2 = n["box"]
+                    box = (THUMB[0] + x1, y0 + y1, THUMB[0] + x2, y0 + y2)
+                    d.rectangle(box, outline=(255, 220, 0), width=2)
+                    d.text((box[0], box[3] + 1), n["text"], fill=(255, 220, 0))
+        d.text(
+            (THUMB[0] + 4, y0 + 4), f"step {row['step']} (frames {row['frame_steps']})", fill=TEXT
+        )
+        nodes = row["belief"]["nodes"] + row["linked"]["nodes"]
+        edges = row["belief"]["edges"] + row["linked"]["edges"]
+        draw_graph(d, THUMB[0] + FULL[0], y0, nodes, edges)
+        lines = ["memory: " + row["memory_out"]]
+        lines += ["Qwen would: " + "; ".join(row["chosen_phrases"] or ["(nothing)"])]
+        lines += ["player did: " + "; ".join(row["hindsight_phrases"] or ["(nothing)"])]
+        problems = row["belief"]["problems"] + row["linked"]["problems"]
+        valid = row["belief_valid"] and row["linked_valid"]
+        lines += [
+            f"problems ({'valid' if valid else 'INVALID'}): " + "; ".join(problems or ["none"])
+        ]
+        text = [w for line in lines for w in wrap(line, 56)]
+        tx = THUMB[0] + FULL[0] + GRAPH_W + 6
+        for k, line in enumerate(text[: ROW_H // 12]):
+            d.text((tx, y0 + 2 + 12 * k), line, fill=TEXT)
+        d.line((0, y0 + ROW_H - 1, width, y0 + ROW_H - 1), fill=(60, 60, 60))
+    return image
+
+
+def main() -> None:
+    """Script entry point (see the module docstring)."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("records")
+    parser.add_argument("frames")
+    parser.add_argument("out_dir")
+    args = parser.parse_args()
+    with np.load(args.frames) as z:
+        clip_ids = [str(c) for c in z["clip_ids"]]
+        index = {c: i for i, c in enumerate(dict.fromkeys(clip_ids))}
+        frames = {
+            (index[c], int(s)): f for c, s, f in zip(clip_ids, z["steps"], z["frames"], strict=True)
+        }
+    by_clip: dict[str, list[dict]] = defaultdict(list)
+    for line in Path(args.records).read_text().splitlines():
+        row = json.loads(line)
+        row["clip_index"] = index.get(row["clip_id"], -1)
+        by_clip[row["clip_id"]].append(row)
+    out = Path(args.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    for clip_id, rows in by_clip.items():
+        rows.sort(key=lambda r: r["step"])
+        sheet(rows, frames).save(out / f"{clip_id}.png")
+    print(f"{len(by_clip)} sheets in {out}")
+
+
+if __name__ == "__main__":
+    main()

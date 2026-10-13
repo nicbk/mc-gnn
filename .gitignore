@@ -1,0 +1,23 @@
+# Secrets (see research/compute-infrastructure/candidates.md, "Secrets")
+.env
+.env.*
+!.env.example
+
+# Local environments and caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Data, features, checkpoints and results live on the Modal Volume, never in git
+data/
+outputs/
+*.mp4
+*.npz
+*.npy
+*.safetensors
+*.pt
+
+# Predecessor research kept locally for reference only; to be deleted
+research-previous-project/

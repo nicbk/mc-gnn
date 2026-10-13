@@ -1,0 +1,246 @@
+"""The task graph's schema: node types, edge types, and parsing of System 2's answers.
+
+E5 (features/system2-graph/e5-design.md). Every System 2 tick produces one
+graph of short text nodes (a word or a very short phrase each) joined by
+typed edges, so that the structure itself says how information flows from
+the task down to the next action.
+
+**Belief nodes** are written by Qwen from the frames up to now and its
+memory (causal):
+
+| Type | Holds | Example |
+|---|---|---|
+| ``task`` | a piece of the overall goal | "obtain", "wool" |
+| ``subgoal`` | what is being done now | "kill" |
+| ``object`` | a thing in the world or a menu, optionally boxed or on a numbered slot | "sheep" |
+| ``property`` | a quality of an object | "close", "hurt" |
+| ``location`` | where something is | "left", "behind", "out of view" |
+| ``event`` | something that just happened | "left the view", "was hit" |
+
+**Command nodes** say what to do over the next second, from a fixed
+vocabulary (``mcgnn.graphs.commands``): a ``command`` head ("turn camera",
+"walk", "attack") with ``direction`` ("left") and ``manner`` ("fast")
+arguments. In training they are the player's actual next second; at
+evaluation Qwen chooses them. Either way Qwen links them into its belief
+graph (the second call of a tick, ``mcgnn.graphs.prompts``).
+
+Node features are the frozen text embedding of the node's text; the node's
+type and the edge types are separate learned embeddings in System 1.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+BELIEF_TYPES = ("task", "subgoal", "object", "property", "location", "event")
+COMMAND_TYPES = ("command", "direction", "manner")
+NODE_TYPES = BELIEF_TYPES + COMMAND_TYPES
+
+# Edges among belief nodes (Qwen's): source type(s) → target type(s), by meaning.
+BELIEF_EDGES = {
+    "part_of": "a subgoal or task piece is part of a larger task piece",
+    "needs": "a task or subgoal needs an object",
+    "target_of": "an object is what a subgoal acts on",
+    "property_of": "a property describes an object",
+    "location_of": "a location says where an object is",
+    "event_of": "an event happened to an object",
+}
+# Edges of command subgraphs: arguments to their head (fixed, from the vocabulary) and the
+# head into the belief graph (Qwen's links).
+COMMAND_EDGES = {
+    "direction_of": "a direction argument of a command",
+    "manner_of": "a manner argument of a command",
+    "serves": "a command serves a subgoal or task piece",
+    "acts_on": "a command acts on an object",
+}
+EDGE_TYPES = tuple(BELIEF_EDGES) + tuple(COMMAND_EDGES)
+MAX_TEXT_WORDS = 4  # a node is a word or a very short phrase
+MAX_NODES = 40  # per graph; a longer answer is cut, and flagged
+COORD_SCALE = 1000.0  # Qwen's relative coordinates
+
+
+@dataclass
+class Node:
+    """One node: its type, its text, and for objects an optional box or menu slot.
+
+    ``box``: ``(x1, y1, x2, y2)`` pixels of the frame Qwen saw last; ``slot``:
+    the number of a menu slot marked on that frame (Set-of-Mark).
+    """
+
+    id: str
+    type: str
+    text: str
+    box: tuple[float, float, float, float] | None = None
+    slot: int | None = None
+
+
+@dataclass
+class Graph:
+    """A task graph: nodes in order, edges as ``(source id, target id, type)``.
+
+    ``problems`` lists what was wrong in the answer it was parsed from (and
+    dropped or cut); an empty list means it was taken exactly as written.
+    """
+
+    nodes: list[Node] = field(default_factory=list)
+    edges: list[tuple[str, str, str]] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+    def ids(self) -> set[str]:
+        """The node ids."""
+        return {n.id for n in self.nodes}
+
+    def of_type(self, *types: str) -> list[Node]:
+        """The nodes of the given types, in order."""
+        return [n for n in self.nodes if n.type in types]
+
+    def to_json(self) -> dict[str, Any]:
+        """A JSON-ready dict (the stored form, and what the second call is shown)."""
+        nodes = []
+        for n in self.nodes:
+            row: dict[str, Any] = {"id": n.id, "type": n.type, "text": n.text}
+            if n.box is not None:
+                row["box"] = [round(v, 1) for v in n.box]
+            if n.slot is not None:
+                row["slot"] = n.slot
+            nodes.append(row)
+        return {
+            "nodes": nodes,
+            "edges": [{"from": a, "to": b, "type": t} for a, b, t in self.edges],
+            "problems": list(self.problems),
+        }
+
+    @classmethod
+    def from_json(cls, obj: dict[str, Any]) -> Graph:
+        """Inverse of ``to_json``."""
+        nodes = [
+            Node(
+                str(n["id"]),
+                str(n["type"]),
+                str(n["text"]),
+                tuple(n["box"]) if n.get("box") is not None else None,  # type: ignore[arg-type]
+                n.get("slot"),
+            )
+            for n in obj["nodes"]
+        ]
+        edges = [(str(e["from"]), str(e["to"]), str(e["type"])) for e in obj["edges"]]
+        return cls(nodes, edges, list(obj.get("problems", [])))
+
+    def merged(self, other: Graph) -> Graph:
+        """This graph plus ``other``'s nodes and edges (ids must not clash)."""
+        clash = self.ids() & other.ids()
+        if clash:
+            raise ValueError(f"node ids in both graphs: {sorted(clash)}")
+        return Graph(
+            self.nodes + other.nodes, self.edges + other.edges, self.problems + other.problems
+        )
+
+
+def first_json_object(text: str) -> dict[str, Any]:
+    """The first JSON object in ``text`` (markdown fences and trailing text ignored)."""
+    text = re.sub(r"```(?:json)?", "", text)
+    start = text.find("{")
+    if start < 0:
+        raise ValueError("no JSON object")
+    obj, _ = json.JSONDecoder().raw_decode(text[start:])
+    if not isinstance(obj, dict):
+        raise ValueError("not a JSON object")
+    return obj
+
+
+def _box(value: Any, width: int, height: int) -> tuple[float, float, float, float]:
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        raise ValueError("a box must be [x1, y1, x2, y2]")
+    v = [min(max(float(x), 0.0), COORD_SCALE) for x in value]
+    x1, x2 = sorted((v[0] / COORD_SCALE * width, v[2] / COORD_SCALE * width))
+    y1, y2 = sorted((v[1] / COORD_SCALE * height, v[3] / COORD_SCALE * height))
+    return x1, y1, x2, y2
+
+
+def parse_nodes(
+    raw: Any,
+    allowed_types: tuple[str, ...],
+    width: int,
+    height: int,
+    known_ids: set[str] | None = None,
+) -> tuple[list[Node], list[str]]:
+    """Validate a list of node dicts; return the nodes kept and the problems found.
+
+    A node is dropped (with a problem noted) if its id is missing or repeated,
+    its type is not in ``allowed_types``, or its text is empty. Text longer
+    than ``MAX_TEXT_WORDS`` words is kept but flagged. A bad box or slot is
+    dropped from the node, which is kept.
+    """
+    problems: list[str] = []
+    nodes: list[Node] = []
+    seen = set(known_ids or ())
+    if not isinstance(raw, list):
+        return [], ["nodes is not a list"]
+    for item in raw:
+        if not isinstance(item, dict):
+            problems.append("a node is not an object")
+            continue
+        nid, ntype, text = item.get("id"), item.get("type"), item.get("text")
+        if not isinstance(nid, str) or not nid or nid in seen:
+            problems.append(f"node id missing or repeated: {nid!r}")
+            continue
+        if ntype not in allowed_types:
+            problems.append(f"node {nid}: type {ntype!r} not allowed")
+            continue
+        if not isinstance(text, str) or not text.strip():
+            problems.append(f"node {nid}: empty text")
+            continue
+        text = " ".join(text.split())
+        if len(text.split()) > MAX_TEXT_WORDS:
+            problems.append(f"node {nid}: text longer than {MAX_TEXT_WORDS} words")
+        node = Node(nid, ntype, text)
+        if item.get("bbox_2d") is not None:
+            try:
+                node.box = _box(item["bbox_2d"], width, height)
+            except (TypeError, ValueError):
+                problems.append(f"node {nid}: bad bbox_2d")
+        if item.get("slot") is not None:
+            if isinstance(item["slot"], int) and not isinstance(item["slot"], bool):
+                node.slot = item["slot"]
+            else:
+                problems.append(f"node {nid}: bad slot")
+        seen.add(nid)
+        nodes.append(node)
+    if len(nodes) > MAX_NODES:
+        problems.append(f"{len(nodes)} nodes, cut to {MAX_NODES}")
+        nodes = nodes[:MAX_NODES]
+    return nodes, problems
+
+
+def parse_edges(
+    raw: Any, allowed_types: tuple[str, ...], ids: set[str]
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Validate a list of edge dicts against the node ids; return edges kept and problems.
+
+    An edge is dropped if an end is not a node, its type is not allowed, it
+    is a self-loop, or it repeats an earlier edge.
+    """
+    problems: list[str] = []
+    edges: list[tuple[str, str, str]] = []
+    if not isinstance(raw, list):
+        return [], ["edges is not a list"]
+    for item in raw:
+        if not isinstance(item, dict):
+            problems.append("an edge is not an object")
+            continue
+        edge = (item.get("from"), item.get("to"), item.get("type"))
+        a, b, t = edge
+        if a not in ids or b not in ids:
+            problems.append(f"edge {a!r} -> {b!r}: unknown node")
+        elif t not in allowed_types:
+            problems.append(f"edge {a} -> {b}: type {t!r} not allowed")
+        elif a == b:
+            problems.append(f"edge {a} -> {b}: self-loop")
+        elif edge in edges:
+            problems.append(f"edge {a} -> {b} ({t}) repeated")
+        else:
+            edges.append((str(a), str(b), str(t)))
+    return edges, problems

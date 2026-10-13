@@ -1,0 +1,366 @@
+"""E5 stage 0: the graph schema, hindsight commands, prompts and causal annotation."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from mcgnn.graphs import commands as cmd
+from mcgnn.graphs import prompts
+from mcgnn.graphs.annotate import ClipInput, annotate_clips, task_sentence, watch_frame_steps
+from mcgnn.graphs.schema import Graph, Node
+
+pytest.importorskip("minestudio", exc_type=ImportError)  # the VPT button table
+
+
+def _class(*keys: str) -> int:
+    """The VPT button class holding exactly ``keys`` (no camera)."""
+    from minestudio.utils.vpt_lib.action_mapping import CameraHierarchicalMapping
+
+    combos = CameraHierarchicalMapping(n_camera_bins=11).BUTTONS_IDX_TO_COMBINATION
+    for i in range(len(combos)):
+        c = combos[i]
+        if isinstance(c, tuple) and set(c) - {"none"} == set(keys):
+            return i
+    raise KeyError(keys)
+
+
+INVENTORY = 8640  # VPT's inventory class (its own class, not a tuple)
+
+
+def _period(buttons_per_tick: int, yaw_per_tick: float = 0.0, pitch_per_tick: float = 0.0):
+    buttons = np.full((5, 4), buttons_per_tick, dtype=np.int64)
+    camera = np.zeros((5, 4, 2))
+    camera[..., 0], camera[..., 1] = pitch_per_tick, yaw_per_tick
+    return buttons, camera
+
+
+# -- hindsight commands --------------------------------------------------------------------------
+def test_inventory_class_is_the_inventory_key():
+    assert cmd.key_masks()["inventory"][INVENTORY]
+    assert cmd.key_masks()["inventory"].sum() == 1
+
+
+def test_camera_turns_get_directions_and_manners():
+    none = _class()
+    b, c = _period(none, yaw_per_tick=-4.0)  # 80 deg left over the second
+    assert cmd.period_commands(b, c, False) == [cmd.Command("turn camera", ("left",), "fast")]
+    b, c = _period(none, yaw_per_tick=1.0)  # 20 deg right: slow
+    assert cmd.period_commands(b, c, False) == [cmd.Command("turn camera", ("right",), "slow")]
+    b, c = _period(none, yaw_per_tick=2.0, pitch_per_tick=-2.0)  # 40 deg right and up
+    assert cmd.period_commands(b, c, False) == [cmd.Command("turn camera", ("right", "up"))]
+    b, c = _period(none, yaw_per_tick=0.5)  # 10 deg: not a turn
+    assert cmd.period_commands(b, c, False) == []
+
+
+def test_keys_give_walk_attack_jump_and_menu_commands():
+    walk_attack = _class("forward", "attack")
+    b, c = _period(walk_attack)
+    assert cmd.period_commands(b, c, False) == [
+        cmd.Command("walk", ("forward",)), cmd.Command("attack")
+    ]  # fmt: skip
+    b, c = _period(_class())
+    b[2, 1] = _class("jump")  # one tick of jump is a jump
+    assert cmd.period_commands(b, c, False) == [cmd.Command("jump")]
+    b[0, 0] = INVENTORY
+    assert cmd.Command("open inventory") in cmd.period_commands(b, c, False)
+    # In a menu the camera moves the cursor, attack clicks, and the key closes it.
+    b, c = _period(_class(), yaw_per_tick=-1.0)
+    b[1, 0] = _class("attack")
+    b[3, 3] = INVENTORY
+    assert cmd.period_commands(b, c, True) == [
+        cmd.Command("move cursor", ("left",), "slow"), cmd.Command("click"),
+        cmd.Command("close inventory"),
+    ]  # fmt: skip
+    # Attack on fewer than ATTACK_SHARE of the ticks outside a menu is no command.
+    b, c = _period(_class())
+    b[0, :2] = _class("attack")  # 2 of 20 ticks
+    assert cmd.period_commands(b, c, False) == []
+
+
+def test_clip_commands_use_the_next_period_from_each_tick():
+    buttons = np.full((12, 4), _class(), dtype=np.int64)
+    camera = np.zeros((12, 4, 2))
+    camera[5:10, :, 1] = -4.0  # steps 5-9 turn left 80 deg
+    out = cmd.clip_commands(buttons, camera, np.zeros(12, dtype=np.uint8), 5)
+    assert out.steps == [0, 5, 10]
+    assert out.ticks[0] == []
+    assert out.ticks[1] == [cmd.Command("turn camera", ("left",), "fast")]
+    assert out.ticks[2] == []  # the last tick covers only steps 10-11
+
+
+def test_command_graph_round_trips_and_rejects_unknown_words():
+    commands = [cmd.Command("turn camera", ("left", "up"), "fast"), cmd.Command("attack")]
+    graph = cmd.command_graph(commands)
+    assert [n.text for n in graph.nodes] == ["turn camera", "left", "up", "fast", "attack"]
+    assert ("c2", "c1", "direction_of") in graph.edges
+    back, problems = cmd.parse_command_graph(graph)
+    assert back == commands
+    assert problems == []
+    with pytest.raises(ValueError, match="unknown command head"):
+        cmd.Command("fly")
+
+
+# -- parsing ---------------------------------------------------------------------------------------
+def test_parse_belief_keeps_valid_parts_and_lists_problems():
+    text = prompts.BELIEF_PREFIX + (
+        '{"id": "n1", "type": "subgoal", "text": "kill"}, '
+        '{"id": "n2", "type": "object", "text": "sheep", "bbox_2d": [500, 500, 600, 1000]}, '
+        '{"id": "n3", "type": "colour", "text": "white"}, '
+        '{"id": "n4", "type": "property", "text": "a very long description of it"}], '
+        '"edges": [{"from": "n2", "to": "n1", "type": "target_of"}, '
+        '{"from": "n2", "to": "n9", "type": "target_of"}, '
+        '{"from": "n4", "to": "n2", "type": "likes"}], '
+        '"memory": "Sheep ahead."}'
+    )
+    answer = prompts.parse_belief(text, 640, 360)
+    assert answer.valid
+    assert [n.id for n in answer.graph.nodes] == ["n1", "n2", "n4"]
+    assert answer.graph.nodes[1].box == (320.0, 180.0, 384.0, 360.0)
+    assert answer.graph.edges == [("n2", "n1", "target_of")]
+    assert len(answer.graph.problems) == 4  # bad type, long text, unknown node, bad edge type
+    assert answer.memory == "Sheep ahead."
+    bad = prompts.parse_belief("no json at all", 640, 360)
+    assert not bad.valid
+    assert bad.memory == prompts.NO_MEMORY
+
+
+def test_memory_is_cut_to_the_limit():
+    long = " ".join(["word"] * (prompts.MEMORY_MAX_WORDS + 10))
+    answer = prompts.parse_belief(json.dumps({"nodes": [], "edges": [], "memory": long}), 640, 360)
+    assert len(answer.memory.split()) == prompts.MEMORY_MAX_WORDS
+    assert any("memory cut" in p for p in answer.graph.problems)
+
+
+def _beliefs() -> Graph:
+    return Graph(
+        [Node("n1", "subgoal", "kill"), Node("n2", "object", "sheep")],
+        [("n2", "n1", "target_of")],
+    )
+
+
+def test_parse_command_choose_mode_enforces_the_vocabulary():
+    text = (
+        '{"nodes": [{"id": "c1", "type": "command", "text": "turn camera"}, '
+        '{"id": "c2", "type": "direction", "text": "left"}, '
+        '{"id": "c3", "type": "command", "text": "dance"}], '
+        '"edges": [{"from": "c2", "to": "c1", "type": "direction_of"}, '
+        '{"from": "c1", "to": "n2", "type": "acts_on"}, '
+        '{"from": "n2", "to": "c1", "type": "serves"}]}'
+    )
+    answer = prompts.parse_command(text, _beliefs(), None)
+    assert [n.text for n in answer.graph.nodes] == ["turn camera", "left"]
+    assert answer.graph.edges == [("c2", "c1", "direction_of"), ("c1", "n2", "acts_on")]
+    assert any("dance" in p for p in answer.graph.problems)
+    assert cmd.parse_command_graph(answer.graph)[0] == [cmd.Command("turn camera", ("left",))]
+
+
+def test_parse_command_link_mode_keeps_the_given_commands_and_only_links():
+    given = [cmd.Command("walk", ("forward",)), cmd.Command("attack")]
+    text = (
+        '{"edges": [{"from": "c1", "to": "n2", "type": "acts_on"}, '
+        '{"from": "c3", "to": "n1", "type": "serves"}, '
+        '{"from": "c2", "to": "c3", "type": "direction_of"}]}'
+    )
+    answer = prompts.parse_command(text, _beliefs(), given)
+    assert [n.text for n in answer.graph.nodes] == ["walk", "forward", "attack"]
+    assert ("c1", "n2", "acts_on") in answer.graph.edges
+    assert ("c3", "n1", "serves") in answer.graph.edges
+    assert ("c2", "c1", "direction_of") in answer.graph.edges  # the given argument edge
+    assert ("c2", "c3", "direction_of") not in answer.graph.edges  # Qwen may not rewire it
+    broken = prompts.parse_command("nonsense", _beliefs(), given)
+    assert not broken.valid
+    assert [n.text for n in broken.graph.nodes] == ["walk", "forward", "attack"]  # kept
+
+
+def test_given_command_ids_avoid_belief_ids():
+    beliefs = Graph([Node("c1", "object", "sheep")])
+    answer = prompts.parse_command('{"edges": []}', beliefs, [cmd.Command("attack")])
+    assert [n.id for n in answer.graph.nodes] == ["cmd1"]
+
+
+def test_every_prompt_example_parses_cleanly():
+    """The examples in the prompts are what Qwen copies the format from."""
+    belief_example = (
+        prompts.BELIEF_PROMPT.split("for example:\n")[1].replace("{{", "{").replace("}}", "}")
+    )
+    belief_example = belief_example.replace("\\\n", "")
+    answer = prompts.parse_belief(belief_example, 640, 360)
+    assert answer.valid
+    assert answer.graph.problems == []
+    assert len(answer.graph.nodes) == 4
+    assert len(answer.graph.edges) == 3
+    beliefs = Graph([Node("n2", "object", "sheep")])
+    chose = prompts.parse_command(prompts.CHOOSE_EXAMPLE, beliefs, None)
+    assert chose.graph.problems == []
+    assert cmd.parse_command_graph(chose.graph)[0] == [cmd.Command("turn camera", ("right",))]
+    linked = prompts.parse_command(prompts.LINK_EXAMPLE, beliefs, [cmd.Command("attack")])
+    assert linked.graph.problems == []
+
+
+def test_prompts_render_with_their_inputs():
+    text = prompts.belief_text("Kill a sheep.", "nothing yet", 3)
+    assert "Kill a sheep." in text
+    assert "3 consecutive" in text
+    assert "{" not in text.split("for example:")[0].replace('{"', "").replace("{x", "")
+    messages = prompts.belief_messages("Kill a sheep.", "nothing yet", 3)
+    assert [c["type"] for c in messages[0]["content"]] == ["image", "image", "image", "text"]
+    choose = prompts.command_text("Kill a sheep.", _beliefs(), None)
+    assert '"turn camera"' in choose
+    assert "Choose what to do" in choose
+    link = prompts.command_text("Kill a sheep.", _beliefs(), [cmd.Command("attack")])
+    assert "already decided" in link
+    assert '"attack"' in link
+    assert "Choose" not in link
+
+
+# -- causal annotation -------------------------------------------------------------------------
+def test_watch_frame_steps_match_the_agent_and_never_look_ahead():
+    assert watch_frame_steps(0, 5) == [0, 0, 0]
+    assert watch_frame_steps(5, 5) == [1, 3, 5]
+    assert watch_frame_steps(20, 5) == [16, 18, 20]
+    for step in range(40):
+        assert max(watch_frame_steps(step, 5)) == step
+
+
+class _FakeEngine:
+    """Echoes its inputs: the belief graph names the frames seen; memory counts calls."""
+
+    def __init__(self):
+        self.memories: list[list[str]] = []
+        self.given: list[list] = []
+
+    def beliefs(self, images, tasks, memories):
+        self.memories.append(list(memories))
+        out = []
+        for frames, memory in zip(images, memories, strict=True):
+            seen = int(frames[-1][0, 0, 0])  # each fake frame carries its step
+            n = 0 if memory == prompts.NO_MEMORY else int(memory.split()[-1])
+            text = json.dumps({
+                "nodes": [{"id": "n1", "type": "event", "text": f"saw {seen}"}],
+                "edges": [], "memory": f"calls {n + 1}",
+            })  # fmt: skip
+            out.append(prompts.parse_belief(text, 4, 4))
+        return out
+
+    def commands(self, tasks, beliefs, given):
+        self.given.append(list(given))
+        return [
+            prompts.parse_command('{"edges": []}', b, g)
+            for b, g in zip(beliefs, given, strict=True)
+        ]
+
+
+def test_annotation_is_causal_in_lockstep_and_chains_memory():
+    requested: dict[str, list[int]] = {"a": [], "b": []}
+
+    def source(name):
+        def frame_at(step):
+            requested[name].append(step)
+            return np.full((4, 4, 3), step, dtype=np.uint8)
+
+        return frame_at
+
+    def hindsight(n_steps):
+        buttons = np.full((n_steps, 4), _class(), dtype=np.int64)
+        camera = np.zeros((n_steps, 4, 2))
+        camera[:, :, 1] = -4.0
+        return cmd.clip_commands(buttons, camera, np.zeros(n_steps, dtype=np.uint8), 5)
+
+    clips = [
+        ClipInput("a", "Kill a sheep.", 24, source("a"), lambda s: False, hindsight(24)),
+        ClipInput("b", "Mine iron ore.", 12, source("b"), lambda s: False, hindsight(12)),
+    ]
+    engine = _FakeEngine()
+    records = annotate_clips(clips, engine, 5)
+    assert [(r.clip_id, r.step) for r in records] == [
+        ("a", 0),
+        ("b", 0),
+        ("a", 5),
+        ("b", 5),
+        ("a", 10),
+        ("b", 10),
+        ("a", 15),
+        ("a", 20),
+    ]
+    for r in records:
+        assert max(r.frame_steps) == r.step  # the newest frame is the tick's own
+        assert r.belief.graph.nodes[0].text == f"saw {r.step}"
+    assert max(requested["b"]) == 10
+    # Each clip's memory chain: calls 1, 2, 3 ... in order, per clip.
+    assert engine.memories[0] == [prompts.NO_MEMORY, prompts.NO_MEMORY]
+    assert engine.memories[1] == ["calls 1", "calls 1"]
+    assert engine.memories[3] == ["calls 3"]  # tick 15: only clip a is left
+    # Every tick asks for Qwen's own choice and then links the player's commands.
+    assert engine.given[0] == [None, None]
+    assert engine.given[1][0] == [cmd.Command("turn camera", ("left",), "fast")]
+    row = records[0].to_json()
+    assert row["hindsight_phrases"] == ["turn camera left fast"]
+    assert row["linked"]["nodes"][0]["text"] == "turn camera"
+
+
+def test_task_sentences():
+    assert task_sentence("kill_entity:sheep") == "Kill a sheep."
+    assert task_sentence("mine_block:iron_ore") == "Mine iron ore."
+    assert task_sentence("craft_item:iron_ingot") == "Make an iron ingot."
+    with pytest.raises(ValueError, match="no task sentence"):
+        task_sentence("use_item:bucket")
+
+
+# -- menu slots (Set-of-Mark) ----------------------------------------------------------------------
+def _menu_frame(cols: int = 9, rows: int = 2, x0: int = 100, y0: int = 80) -> np.ndarray:
+    """A grey menu with ``rows`` × ``cols`` bevelled 18 px slots, drawn as Minecraft does."""
+    frame = np.full((360, 640, 3), 198, dtype=np.uint8)
+    for r in range(rows):
+        for c in range(cols):
+            x, y = x0 + 18 * c, y0 + 18 * r
+            frame[y, x : x + 17] = 51  # dark top
+            frame[y : y + 17, x] = 51  # dark left
+            frame[y + 17, x + 1 : x + 18] = 250  # light bottom
+            frame[y + 1 : y + 18, x + 17] = 250  # light right
+            frame[y + 1 : y + 17, x + 1 : x + 17] = 135  # interior
+    frame[y0 + 1 : y0 + 17, x0 + 1 : x0 + 17] = (180, 120, 60)  # an item covering slot 1
+    return frame
+
+
+def test_slots_are_found_numbered_in_reading_order():
+    from mcgnn.graphs.slots import detect, slot_at
+
+    slots = detect(_menu_frame())
+    assert len(slots) == 18
+    assert [(s.number, s.x, s.y) for s in slots[:2]] == [(1, 100, 80), (2, 118, 80)]
+    assert (slots[9].x, slots[9].y) == (100, 98)  # second row starts at 10
+    assert slot_at(slots, 109.0, 89.0).number == 1  # the covered slot is still found
+    assert slot_at(slots, 50.0, 50.0) is None
+
+
+def test_menu_marks_only_with_an_open_menu_and_enough_slots():
+    from mcgnn.graphs.slots import menu_marks
+
+    frame = _menu_frame()
+    shown, slots = menu_marks(frame, menu_open=False)
+    assert shown is frame
+    assert slots == []
+    shown, slots = menu_marks(frame, menu_open=True)
+    assert len(slots) == 18
+    assert shown.shape == frame.shape
+    assert not np.array_equal(shown, frame)
+    _, none = menu_marks(_menu_frame(cols=4, rows=1), menu_open=True)
+    assert none == []  # 4 slots are not a menu
+
+
+def test_annotation_numbers_slots_only_on_menu_steps():
+    def frame_at(step):
+        return _menu_frame() if step >= 5 else np.zeros((360, 640, 3), dtype=np.uint8)
+
+    clip = ClipInput(
+        "m", "Make a crafting table.", 10, frame_at, lambda s: s >= 5,
+        cmd.clip_commands(np.full((10, 4), _class(), dtype=np.int64), np.zeros((10, 4, 2)),
+                          np.zeros(10, dtype=np.uint8), 5),
+    )  # fmt: skip
+    records = annotate_clips([clip], _FakeEngine(), 5)
+    assert records[0].slots == []
+    assert len(records[1].slots) == 18
+    assert records[1].to_json()["slots"][0] == [1, 100, 80, 18]

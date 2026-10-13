@@ -1,0 +1,976 @@
+# Status: System 2 Grounded Graph
+
+**State:** In progress (user + Claude Code session, 2026-10-12).
+
+## Log
+
+- **2026-10-12:**
+  - Unit created after the user approved the programme. The user asked
+    for every experiment to run today, with fast, parallel jobs.
+  - Spend at the start: about $14.56; cap $30.
+  - **Deviation:** one unit with five experiments, instead of one folder
+    per experiment, to keep it to a single day.
+- **2026-10-12 (implementation, free):**
+  - `mcgnn/targets/` (geometry, tracker, hindsight, batch) and the stage
+    `stages/targets.py` + `configs/targets.py`.
+  - `mcgnn/fusion.py`: the PyG heterogeneous graph and the five E1 arms
+    (`b0`, `feature`, `graph`, `graph_full`, `graph_random`; all have the
+    same parameter count).
+  - `mcgnn/aim.py`: step-level aiming metrics, jitter, the off-screen
+    slice, and the cosine toward the next click.
+  - Training reads targets (`TrainConfig.fusion`, `target_drop`,
+    `target_shift`, `train_fraction`).
+  - The agent keeps a `TargetSet` per episode and calls the System 2
+    pointer every 5 steps (`EvalConfig.system2`).
+  - New Modal app `modal_s2.py`; it includes the base app. Entry points:
+    `system2_e0` (targets), `system2_e1` (8 arms in parallel) and
+    `system2_e3` (online).
+  - PyG 2.8.0 imports and runs with torch 2.8.0.
+  - Two background agents are writing `scripts/modal_target_check.py`
+    (E0's SAM 2 check) and `scripts/modal_qwen_probe.py` with
+    `mcgnn/system2.py` (E2).
+- **2026-10-12 (E0 + E1 launched, app `ap-kHdQo3yXyHfrv6zhoIRgX1`):**
+  - The user approved E0 and E1 together. Estimate:
+    - E0: about $0.4 for targets, plus about $0.15 for the SAM 2 check
+      (launched separately once the targets exist);
+    - E1: about $6.5–8.
+  - Entry point `modal_s2.py::system2_e0_e1`.
+  - Data keys, checked on the Volume:
+    - extracts `b9ddf4c6…` (gate) and `812311e6…` (kill supplement);
+    - targets `7dd31a51…` and `67f89077…`.
+  - Adding PyG rebuilt the image's pip layer. That re-resolves
+    `transformers>=4.56` and `torch>=2.8`, so check the versions recorded in
+    the run records.
+- **2026-10-12 21:23 UTC: E1 stopped (user asked for a progress check):**
+  - **E0's targets failed the stage's own sanity checks.** Records `5b4a0ced…`
+    (base) and `777afb41…` (supplement); $0.11; 80 s and 218 s wall.
+    - The keys differ from those listed at launch because TrackerConfig moved
+      before the launch. The launch-time waiter used the old keys, so the
+      SAM 2 check and the Qwen probe never started.
+    - World steps visible: 99.9%. Off-screen with a bearing: 48 of 73,875.
+    - Bearing slope (expected about −1): −0.19 pitch, −0.06 yaw.
+    - Downloaded supplement shard 0:
+      - 90% of hindsight masks hit the 80-patch cap;
+      - 87% include a centre patch;
+      - the centroid moves about 2 patches per step.
+    - **Diagnosis:** the region growth floods. With `grow_sim` 0.5, most of
+      the frame around the crosshair clears the threshold. The "target" is
+      then a centre-locked blob that ignores the camera. The likely cause is
+      a large shared component in DINOv3's tokens, which makes unrelated
+      patches look similar (the feature std is only 0.23, from the gate
+      notes).
+  - E1 was stopped after epoch 0 of the first arms: 8 A100 containers for
+    about 7 min. **Estimated cost about $4.2.** Spend is now about $18.9.
+  - **Lesson:** a run chained on unchecked inputs pays for training on bad
+    data. The targets stage's own checks (coverage, bearing slope) were in
+    its record before E1 started, but nothing gated E1 on them. **Fix:** the
+    entry point refuses to train unless the targets record passes
+    thresholds written down beforehand.
+- **2026-10-12 (E0 calibration run):**
+  - **First attempt** (`ap-NBLSuoal…`, stopped at 12 of 77 clips, about
+    $0.08):
+    - SAM 2's mask at the hit step was empty or about 48 px on 10 of 12
+      clips.
+    - The hit-step frames were inspected by eye: in 11 of 12 the crosshair
+      is on the sheep. In every clip an attack starts at frame 82, five
+      frames before the event.
+    - **Cause:** a point prompt on the crosshair's centre makes SAM segment
+      the white "+" overlay itself.
+    - **Fix:** four positive points on the crosshair's diagonals, 6 px out.
+      Checked locally on CPU: 9 of 12 single-frame masks are the sheep; 3
+      are genuinely ambiguous (the crosshair is beside the sheep, or a hurt
+      sheep at close range). Forward and backward propagation follow the
+      sheep.
+  - **Rerun** (`ap-69LIzHH6…`): 77 clips (37 train / 40 val players), with
+    0 empty masks at the hit step. 412 s, **$0.135**.
+    - Outputs in `outputs/target_check/f59324c35e7ede1b/`: tokens, frames,
+      SAM masks and 8 videos.
+  - **The crosshair probably also poisoned the DINOv3 tracker.** The white
+    "+" sits in the same four centre patches in every frame, so a template
+    seeded there can lock onto the screen centre.
+    - New option `TrackerConfig.skip_crosshair`: those patches are never
+      picked as the match.
+    - Centring the tokens fixes the flooding on the 40 tuning clips:
+      without centring, visible 99.8% and 74 patches; with it, 85.7% and
+      19 patches.
+  - Spend: about $19.1.
+- **2026-10-12 (E0 tuning, free, local; `scripts/tune_tracker.py`):**
+  - 72 settings were tuned on 40 training-player clips, with SAM 2 as
+    ground truth.
+  - **Chosen** (best hit − false_visible on train):
+    - centred tokens; grow 0.5; keep 0.45; redetect 0.65; at most 40
+      patches; crosshair not skipped.
+    - `skip_crosshair` lowers hits by about 5 points and false visibility
+      by about 4.
+  - **Held-out (37 clips):**
+    - the centroid lies in SAM's mask on 69% of SAM-visible steps.
+      **Below the pre-registered 80%: E0 fails as written;**
+    - false visible 44%;
+    - IoU 0.48.
+    - Delivered targets (refreshed every 5 steps), all 77 clips: visible
+      on 67% of steps; they overlap SAM on 66% of SAM-visible steps.
+  - **Camera scale (open question):**
+    - SAM's own centroid bearing slope is −0.35 (pitch) and −0.38 (yaw),
+      not −1. The tuned tracker's is −0.42 and −0.32, so it now moves with
+      the object.
+    - Phase correlation of the background gives 2.65 px per recorded
+      degree of yaw (correlation −0.56 at zero lag), against 4.49 for a 70°
+      vertical field of view.
+    - So either the field of view is wider, or the recorded degrees
+      overstate the in-game rotation. **To check:** the simulator's own px
+      per degree, which decides whether trained camera magnitudes transfer.
+  - The gates were recalibrated to the SAM-measured slope: [−0.6, −0.2],
+    mean size ≤ 0.75 × cap.
+  - **User decision:** "Proceed with what you think is best judgment".
+    Proceeding with the tuned tracker:
+    - crafting targets are exact; sheep targets are about 2/3 right;
+    - every arm gets the same information.
+  - Each epoch now prints a `WATCH` line: the arm, the validation loss, and
+    sheep/crafting aim.
+  - **E0 + E1 relaunched 22:02 UTC.** Expected first outputs:
+    - targets: visible 55–90%, slopes in [−0.6, −0.2], 10–30 patches;
+    - E1 epoch 0: validation loss about 6.7–6.9, about 170 s per epoch.
+- **2026-10-12 (E2 result; app `ap-PPuOpHhr…`, about $0.21):**
+  - **First launch** failed at model load: `device_map=` needs `accelerate`,
+    which the image lacks. Fixed (load, then `.to(device)`) and the real
+    `Pointer.__init__` was checked locally with a tiny saved Qwen3.5.
+  - **Results:** 286 held-out frames (136 sheep, 150 crafting); greedy
+    decoding; 0–1000 coordinates.
+
+    | | Sheep: in mask ±1 patch (bar 0.70) | Menu: 1st click ≤20 px (bar 0.60) | JSON valid (bar 0.98) | s/frame, batch 8 | Peak GPU |
+    |---|---|---|---|---|---|
+    | 4B | 0.62 [0.53, 0.69] | 0.03 (median 108 px) | 0.97 | 0.73 | 10.0 GiB |
+    | 9B | 0.69 [0.61, 0.76] | 0.09 (median 51 px) | 0.94 | 0.78 | 19.1 GiB |
+
+  - **E2 fails as pre-registered.**
+  - The sheep scores are against the tracker's hindsight masks, which are
+    themselves about 70% right, so they understate Qwen.
+  - **Menus, by eye:** Qwen answers round generic coordinates — (300, 300),
+    (500, 450), (309, 300) — not grounded in the slots. In the one case where
+    its point lands on the right slot it is within 12 px, so the coordinate
+    conversion is right.
+  - **Linear attention fell back** to the PyTorch reference path: fla 0.5.2
+    fails to import on Python 3.10 (`cannot import name 'Mapping' from
+    'collections'`). The latencies above are therefore pessimistic.
+- **2026-10-12 (E1 result; app `ap-NYagHeZV…`, stopped at 22:31 UTC over budget):**
+  - **Targets (kill events only):**
+
+    | | Base | Kill supplement |
+    |---|---|---|
+    | Record | `8c620827…` | `8df11dc3…` |
+    | Visible | 76% | 81% |
+    | Bearing slope (pitch / yaw) | −0.51 / −0.24 | −0.48 / −0.24 |
+    | Mean size | 19 patches | 20 patches |
+
+    - Both pass the gates.
+    - **The earlier base run with mine clips was blocked by the gate:** yaw
+      slope −0.15. Identical blocks attract the tracker. Mine clips now get
+      no world targets.
+  - **E1:**
+    - every arm's per-epoch numbers are in `e1_watch.jsonl` and
+      `e1_epochs.jsonl`;
+    - one seed;
+    - held-out target-task clips.
+
+    | Full data, epoch 4 (final) | Val loss | Sheep err / never-move | Sheep dir cos | Menu click cos |
+    |---|---|---|---|---|
+    | b0 | 6.246 | 0.967 | 0.311 | 0.171 |
+    | feature (ROCKET-style) | 6.273 | 0.969 | 0.302 | 0.086 |
+    | graph | 6.221 | 0.963 | 0.357 | 0.222 |
+    | graph_full | 6.214 | 0.957 | 0.384 | 0.223 |
+    | graph_random (epoch 3) | 6.282 | 0.972 | 0.312 | 0.166 |
+    | graph at epoch 3, for comparison | 6.281 | 0.972 | 0.308 | 0.161 |
+
+    - **Quarter data, matched epochs 8–9:** no separation (sheep err
+      0.976–0.986).
+    - **E1 fails its pre-registered bar.** The best arm cuts sheep aiming
+      error by about 1% against B0, against the 25% required.
+    - **Structure does not help:**
+      - graph_full ≥ graph;
+      - graph_random ≈ graph at matched epoch 3.
+      - The small gain over B0 (menu click cosine +0.05, sheep direction
+        cosine +0.05–0.07) comes from the target information. Every
+        non-B0 arm gets it through the node scalars.
+    - **Counterfactual** (graph checkpoint after epoch 1): moving the click
+      target or the bearing does not change the predicted move's direction.
+      Not rerun on the final weights.
+  - **Human ceiling:** on 77 sheep clips, a human step move points toward a
+    visible target with mean cosine 0.32, and toward an off-screen
+    dead-reckoned bearing with −0.03. Per-step direction is mostly jitter,
+    so offline aiming metrics cap low.
+  - **Cost.** E1 cost about $12.8: 8 × about 21.5 min of A100 + 8 cpu +
+    200 GiB, about $4.47/h each.
+    - The estimate was $6.5–8. It assumed about 10 min per arm, ignored the
+      200 GiB memory price (36% of the rate) and the quarter arms' 20
+      validations.
+    - Spend since $14.56: first E1 $4.3, calibrations $0.22, targets $0.21,
+      E2 $0.26, E1 about $12.8. **About $32.4 in all, over the $30 cap.**
+  - E3/E4 not run: over budget, and E2 shows that Qwen cannot point in
+    menus.
+- **2026-10-12 (scope correction, after the user asked):** E1's "structure
+  does not help" covers only the hand-specified grounding graph. That is a
+  hindsight target attached to its mask's patches, against fully connected
+  or random edges, with no Qwen involved.
+  - **The user's original design was not tested.** That design is
+    Qwen-authored text nodes, a text memory, Qwen-chosen edges, and graph
+    rollout across calls (E4).
+  - E2 measured only single-frame pointing.
+  - **Quoted to the user,** from measured rates, if the cap is raised:
+    - E4 on the target-task clips: annotation about $0.3–0.5, plus about
+      $1.5 per training arm;
+    - a simulator camera-scale check first, under $0.10.
+- **2026-10-12 (correction: the trained policies DO use the targets; free,
+  local `scripts/counterfactual_targets.py --visible`):**
+  - **Method:** the user questioned the null, given ROCKET-1. Final full-data
+    checkpoints, sheep clip 6xx-025017. A visible 2×2 entity target was
+    placed left, right, up or down of centre, with the frames held fixed.
+  - **Result:** cosine between the change in expected camera move and the
+    target's bearing.
+
+    | Arm | Left | Right | Up | Down |
+    |---|---|---|---|---|
+    | feature | +0.75 | +0.41 | +0.93 | +0.99 |
+    | graph | +0.79 | +0.72 | +0.88 | +0.94 |
+    | graph_full | +0.92 | +0.95 | +0.94 | +0.96 |
+    | b0 | 0 by design | | | |
+
+    - On the crafting clip, the menu-click counterfactual is mixed.
+  - **Reading:** the wiring works and the policies learned to turn toward the
+    target, as ROCKET-1 predicts.
+  - **The offline E1 metric was the wrong instrument.** Human per-step moves
+    point toward a visible target with cosine 0.32, so agreement with them
+    has a low ceiling. **E1's "fail" says little about online control.**
+  - The right test is online: proposed E3 sheep-only, graph_full + Qwen
+    pointer against b0. A 3-trial quick check is about $0.5; 30 trials
+    each is about $3. Needs the user to raise the cap.
+- **2026-10-12 (state before compaction; nothing is running on Modal):**
+  - **Spend: about $32.4** (cap $30, already exceeded; the project ceiling
+    is $50). The user intends to launch the next steps, but **confirm the
+    new cap figure before any paid launch.** The proposal was about $42.
+  - **The user's order after compaction:**
+    1. **E2b:** Iterative Narrowing pointer (built, not launched). Code:
+       `mcgnn/system2.py` (`Pointer.refine`, `Pointer.narrow`,
+       `Pointer.point_narrowed`) and probe arms `qwen3.5-4b+in` and
+       `qwen3.5-9b+in` in `scripts/modal_qwen_probe.py`; tests in
+       `tests/test_system2.py`.
+       - **Ground truth to be redone before launch (agreed direction):**
+         - crafting: the query "the crafting table in the result slot" on
+           menu frames in the 1–2 s before the last click before the craft
+           event (that click is the result slot, so its exact position is
+           the truth);
+         - sheep: frames from the 77 calibration clips, with SAM 2 masks as
+           the truth; any part of the mask counts;
+           (`/vol/checks/target-check/f59324c35e7ede1b/sam_masks.npz`,
+           local copy in `outputs/target_check/`);
+         - keep the old next-click score as a separate "planning" number.
+       - About $0.5 for both models.
+    2. **E3 online, sheep:** the best pointer + tracker + a target-conditioned
+       policy, against b0. Entry point `modal_s2.system2_e3(b0_key,
+       best_key, …)`.
+       - **Metrics: closed loop only** — success, steps to the kill, and the
+         share of steps with the sheep near the crosshair. **No
+         human-agreement metrics; the user rejected them even as sanity
+         checks.**
+       - Quick check about $0.5; 30 trials about $3.
+       - **Unverified at eval:**
+         - the camera-scale mismatch between the simulator and the data;
+         - fla is broken on Python 3.10, so Qwen is slow;
+         - the sim image may need nothing extra, because Pointer loads
+           without `accelerate`.
+    3. **ROCKET-1-like baseline:** the user wants it built properly, roughly
+       a fully connected graph with a tracked object and no text nodes.
+       `graph_full` from E1 is the closest existing arm (key `ccd6…` is
+       `graph`; recompute others via `modal_s2.e1_config`).
+    4. **E4:** the user's Qwen-written text graph with memory, compared
+       against that baseline, online.
+  - **The user's open question for after compaction:** if Qwen points well,
+    do we still need SAM-2, or a custom-trained tracker? The current tracker
+    is DINOv3 patch similarity, tuned (`TrackerConfig` defaults), 69%
+    agreement with SAM 2.
+  - Rules learned today: see memories `monitor-paid-runs-for-sanity` and
+    `estimate-from-measured-rates`; gates in `stages/targets.GATES`.
+- **2026-10-12 (E2b built, free; not launched):**
+  - **Design.** `scripts/modal_grounding_probe.py`, plus `Pointer.ground` and
+    `GROUND_PROMPT` in `mcgnn.system2`. Qwen is told what to point at; there
+    is no planning.
+    - Each frame gets a first point on the whole frame and 2 narrowing
+      rounds. Every round is scored, so round 0 against round 2 is the
+      narrowing comparison (same prompt, frames and model).
+    - E2's next-click score stays the separate "planning" number; the `+in`
+      arms of `modal_qwen_probe.py` are not needed.
+  - **Truths:**
+    - **Sheep, query "a sheep":** the SAM 2 pixel masks of calibration run
+      `f59324c35e7ede1b` (77 clips; steps with ≥ 40 mask pixels). Hit: within
+      10 px of the mask. A different sheep counts as a miss.
+    - **Result slot, query "the crafting table in the crafting result
+      slot":** every `craft_item:crafting_table` clip.
+      - The last menu click at or before frame 87 is the result-slot click.
+        Checked on 8 public 7xx clips: it was at frame 81–82 every time.
+      - Frames: the unbroken run before that click where the slot is not
+        empty-slot grey (RGB 139), at most 2 s, with the cursor ≥ 24 px away
+        (no tooltip).
+      - On the 8 clips, 6 give frames, and all 6 show the table in the slot
+        (`result_slot_frames`). The other 2 had the cursor on the slot as
+        soon as the item appeared.
+      - Hit: within 8 px of the click.
+  - **Pass (fixed now, last round):** sheep ≤ 10 px ≥ 0.80; slot ≤ 8 px ≥ 0.60.
+  - **Gate:** the GPUs are not launched if either task has < 50 frames.
+  - **Expected first output:** `prepare` gives 150 sheep frames from about
+    75 clips, and slot frames from about 75% of crafting clips.
+  - **Tests:** `tests/test_grounding_probe.py` and a `ground` test in
+    `tests/test_system2.py`; 107 tests pass; ruff clean.
+  - **Estimate:** prepare (8 CPU) about $0.03, plus 4B and 9B on one L4 each
+    for about 6–9 min, about $0.12–0.18 each. **About $0.35 in all.** The
+    worst case at the hard stops is $1.15.
+- **2026-10-12 (budget):** the user said "you can increase the cap as needed"
+  and approved the E2b launch. The working cap is now $42; the project ceiling
+  is still $50. Each paid launch still gets its own estimate and go-ahead.
+- **2026-10-12 (E3 fixes, free; not launched):**
+  - **`modal_s2.system2_e3(trials, narrow_rounds, system2, workers)`:**
+    - runs the sheep task only (`E3_TASK`);
+    - the evaluation's default temperatures for both arms;
+    - b0 against `E3_ARM = "graph_full"`.
+    - The two eval configs differ only in `system2` and
+      `system2_narrow_rounds` (a test asserts this).
+  - **Keys recomputed, never typed.** `modal_app.train_key` was factored out
+    of `train`. It reproduces E1's `graph` key `ccd6bc89…`, so the code is
+    unchanged since E1.
+    - b0 = `b8e6ba29…` (record complete).
+    - graph_full = `4c1f097d…`: all 5 epochs and `policy.pt` are there, but
+      there is **no `record.json`** (E1 was stopped during the final summary).
+    - `system2_e3` reruns `train` for an arm in this state. It resumes after
+      the last epoch, so it only writes the summary and record (one A100,
+      about 5–8 min). It refuses an arm that was never trained.
+  - **Pointer:** `EvalConfig.system2_prompt` ("ground" by default, or "plan")
+    and `system2_narrow_rounds`. `system2.GroundedPointer` asks
+    `Pointer.ground("a sheep")` on tasks in `GROUND_QUERIES` and `point` on
+    the others.
+  - **Tests:** the orchestrator (stubbed Modal), the adapter, and an
+    agent-level test that the sheep target is seeded at the narrowed point.
+    112 pass in a local venv with MineStudio
+    (`/private/tmp/claude-501/mcgnn-testvenv`; MineStudio needs
+    `--override opencv-python-headless==4.8.0.76`).
+  - **Not measured by E3:** time with the sheep near the crosshair. It needs
+    the sheep's simulator position; not built.
+- **2026-10-12 (E2b results; app `ap-V9OtpoNnCoDfQglAfWkMxD`, about $0.33):**
+  - **Frames** `f071e3aba4a3cdfc`: 150 sheep frames (77 clips) and 150
+    result-slot frames (150 of the 281 qualifying crafting clips).
+  - **Pre-registered metrics, both FAIL.**
+
+    | Model, round | Sheep ≤ 10 px (bar 0.80) | Slot ≤ 8 px (bar 0.60) | Slot ≤ 20 px |
+    |---|---|---|---|
+    | 4B, round 0 | 0.35 | 0.00 | 0.01 |
+    | 4B, round 2 | 0.43 | 0.07 | 0.26 |
+    | 9B, round 0 | 0.61 | 0.00 | 0.05 |
+    | 9B, round 2 | 0.61 | 0.07 | 0.23 |
+
+  - **Result slot: a real grounding failure.** Predicted against true
+    position has slope about 0 on both axes; the 9B answers x ≈ 448 px on
+    almost every frame (true about 392). The truth was checked by eye
+    before the run.
+  - **Sheep: the SAM truth is the main cause of the 9B's misses.**
+    - Per-axis fit, predicted against SAM's centroid: slope 0.6 (x) and
+      0.4 (y).
+    - Visual audit of all 59 round-0 misses
+      (`features/system2-graph/e2b_sheep_audit.json`; one labeller, the
+      agent, not blind to the point):
+      - 24 on the target sheep, where SAM's mask is partial or is on
+        grass, water or a pig (SAM drifts away from the hit step);
+      - 9 on another sheep;
+      - 10 genuine Qwen errors (pig, chicken, hand, heart particle);
+      - 16 unclear (night, no sheep visible, a pink animal).
+    - **Re-scored "points at a sheep": 9B 124/150 = 0.83** with the unclear
+      counted as misses, and 0.93 without them.
+    - This metric was chosen after seeing the results, so it is evidence,
+      not a pass.
+  - **Narrowing:** no gain for the 9B on sheep (0.61 → 0.61). It can move a
+    correct point off a close-up sheep (e.g. #11: onto the hand). It helps
+    the 4B a little (0.35 → 0.43). The slot gain (0 → 0.07) is too small to
+    matter.
+  - **Latency** (torch reference path; fla still fails on `collections.Mapping`):
+    all 3 rounds, batch 8: 4B 1.66 s/frame, 9B 1.14 s/frame. Peak GPU
+    memory: 9B 18.8 GiB, 4B 9.8 GiB.
+  - **Decision for E3:** 9B, no narrowing (`narrow_rounds=0`), sheep only.
+    The 9B with DINOv3, the policy and up to 6 frames per call should fit
+    the L4's 22.5 GiB, but this is unverified; the quick check will show.
+  - **Spend: about $32.7** (working cap $42).
+- **2026-10-12 (E2b against the Iterative Narrowing paper; checked against
+  arXiv 2411.13591 and the authors' code, ant-8/GUI-Grounding-via-Iterative-
+  Narrowing `eval-qwen.ipynb`, `region_traverser.py`):**
+  - **Paper's setting.** ScreenSpot only, n = 3, one prediction per round.
+    - Every image, the full screenshot included, is resized to a 999×999
+      square (PIL default resampling) before the model sees it.
+    - Each window is half the width and height (1/1.2 width for portrait),
+      clamped inside the *previous* window.
+    - The prompt asks for (x, y) in [0, 1], with the answer prefilled.
+    - Results:
+      - Qwen2-VL-7B 42.89 → 69.1;
+      - InternVL-2-4B 4.32 → 6.53;
+      - ShowUI-2B 75.1 → 79.56;
+      - OS-Atlas-7B 82.47 → 83.33. OS-Atlas drops on web (90.87/74.27 →
+        86.96/72.33) and ShowUI on mobile.
+    - Stated limitation: context is lost as the window shrinks. Gains are
+      largest for generalist models.
+    - The released `eval_row_baseline` overwrites x with y
+      (`x = y * current_region.size[1]`). It is unclear whether the
+      reported baselines came from this cell.
+  - **Our deviations:**
+    1. Frames are 640×360 native, so a crop shows no detail the full frame
+       lacks; ScreenSpot screenshots are much larger than 999 px.
+    2. Our crops keep the aspect ratio and are upscaled with nearest
+       neighbour; theirs are squashed to a 999 px square.
+    3. `narrow_window` clamps to the frame, not to the previous window.
+    4. Coordinates are Qwen3.5's 0–1000, not floats in [0, 1].
+  - **Per-frame effect of narrowing (round 0 → round 2):**
+    - 4B sheep: 20 gained, 7 lost;
+    - 9B sheep: 8 gained, 8 lost (the point moves a median 20 px);
+    - 9B slot ≤ 20 px: 30 gained, 2 lost (0.05 → 0.23). The earlier "too
+      small to matter" holds only at 8 px.
+  - **Reading:** not a reproduction. The direction matches the paper's own
+    pattern: gains for the weaker model, none for the stronger, losses when
+    context is cut. Our implementation has not been checked against the
+    published number. That needs ScreenSpot with Qwen2-VL-7B through
+    `Pointer.refine`.
+- **2026-10-12 (E3 quick check launched; the user said "run E3"):**
+  - **Command:** `modal_s2.py::system2_e3 --trials 3 --narrow-rounds 0
+    --system2 Qwen/Qwen3.5-9B`. Estimate $0.65–0.9.
+  - **Expected:**
+    - the graph_full record is completed (resume; best val loss about 6.214;
+      5–8 min);
+    - then two evaluations, 3 sheep trials each, with 0 errors and no OOM;
+    - the arm logs Qwen calls (≤ about 45).
+  - **Stop if:** the training job runs over 15 min, an evaluation over
+    20 min, or there is an OOM or traceback.
+- **2026-10-12 (E3 quick check stopped; app `ap-BbfqyEZnwuoInr3LQ8zMmU`):**
+  - **What happened.** The `graph_full` record-completion step loaded data
+    for about 20 min on the A100 with no output. In the container: RSS 91.5
+    → 99.9 GB in about 2 min (about 4 GB/min), 684% CPU, GPU idle.
+  - **Why.** The training data are 164 GB (extracts `b9ddf4c6…` 80.6 GB,
+    `812311e6…` 83.0 GB), so the step needed about 40 min and about $3.
+    That is far over the $0.37–0.60 quoted, which wrongly took load time
+    from E1's per-arm wall time.
+  - Stopped at 17:42 PDT. No evaluation ran. **Cost about $1.5.**
+    **Spend about $34.2.**
+  - `results/4c1f097d…/work/attempts.json` now exists, so a rerun of
+    `train` for graph_full refuses to start until it is removed on purpose.
+  - Options put to the user: a minimal, explicitly flagged record (CPU, about
+    $0.01) and then the evaluations (about $0.27); or the full completion
+    (about $3).
+- **2026-10-12 (graph_full record written by hand; the user chose the fastest
+  option):** `results/4c1f097d…/record.json`.
+  - It is flagged `summary.summary_incomplete`, with the reason.
+  - `encoder`, `ticks_per_step` and `extract_keys` come from b0's record.
+  - `best_val_loss` 6.2138 comes from E1's epoch-4 WATCH line.
+  - `per_target_event_val` is null.
+  - Note: E1 b0's `load_seconds` was 176 s; this time the same load ran 20+
+    min, so Volume reads were about 13× slower.
+- **2026-10-12 (E3 quick check result; app `ap-oFXvCBI4WqAbiqd96svZ3Q`, about $0.24):**
+  - **Results:**
+    - `graph_full` with the 9B and no narrowing: **1/3** (the kill took 47
+      steps);
+    - b0: **0/3**;
+    - same worlds; 33 Qwen calls, 49.7 s; no OOM; one SIGBUS launch crash,
+      retried.
+  - **Videos** (`outputs/e3/quick/`):
+    - **World 0:** `graph_full` approaches and kills the sheep. B0 turns
+      away into water.
+    - **graph_full's two failures:** the sheep is close at step 12, then
+      lost; the agent faces a dirt wall, or stays in the inventory screen.
+    - The diamond sword is present in every trial. MineStudio's "can't set
+      up init inventory" is a false alarm from its own check.
+  - **The user's reading:** the agent turns to the sheep too slowly, and
+    cannot turn in a principled direction once the sheep leaves the view.
+  - **Bug found:** `GROUND_PROMPT` has no "not visible" answer. When the
+    sheep is off-screen, Qwen points elsewhere, and `TargetSet.refresh`
+    re-seeds there, discarding the bearing. Not fixed yet.
+  - **Spend: about $34.5.**
+- **2026-10-12 (E4 discussion; nothing built or launched):**
+  - **The user decided:**
+    - build E4 now (overriding the E3 gate);
+    - keep DINOv3's class and register tokens (regenerate if needed);
+    - System 2 writes causal graphs, and a Qwen judge confirms them;
+    - add a pre-training stage, so System 1 learns how to respond to text
+      combined with vision over many behaviours.
+  - The full record, the responses and the open questions are in
+    [e4-design.md](./e4-design.md).
+- **2026-10-12 (E4 scrutiny, free):**
+  - **Calibration clips:**
+    - 37% of 1 s windows turn ≥ 30° (15% ≥ 60°);
+    - only 20 sheep edge-exits in 77 clips; the player turned toward the
+      exit 12 times, away 6.
+  - **So:** instruction-following ("turn left") is learnable from every
+    clip; "sheep went left, so turn left" is not, from the sheep clips alone.
+  - **Proposed: E4-min**, gated. Details in
+    [e4-design.md](./e4-design.md) ("Scrutiny and the fast, gated plan").
+- **2026-10-12 (E4-min built and tested, free; nothing launched):**
+  - **Null fix:** `GROUND_PROMPT` may answer `{"point_2d": null}`, which keeps
+    the tracker's bearing. A test checks that `refresh(None)` leaves slot 0
+    unchanged.
+  - **`mcgnn.instructions`:**
+    - 7 phrases plus "none";
+    - hindsight labels from the next 1 s of camera moves (15° and 60°
+      bins), held per tick, dropped 30% of the time with their own
+      generator;
+    - mapping from a tracker bearing or a Qwen view.
+  - **Phrase embeddings:** Qwen3-Embedding-0.6B @97b0c614, last-token pooling,
+    L2-normalised, computed locally. Stored as the generated module
+    `mcgnn/instruction_embeddings.py`, because Modal's
+    `add_local_python_source` ships only `.py` files (checked in Modal's
+    source) and cache keys hash only `.py` sources.
+  - **Policy and graph:** `PolicyConfig.instructions` adds a text node
+    (`instr ─instructs→ action`). The table is a checkpoint buffer.
+  - **Training:** `TrainConfig.instructions` / `instruction_drop`.
+  - **Agent:** `instruction_source` "tracker" or "qwen", and
+    `system2.Watcher`: 3 frames since the last call plus Qwen's own note;
+    answers point, exit side and memory. Instruction logs are saved per
+    trial (`instructions.jsonl`).
+  - **Gates:**
+    - **G2** `scripts/steering_check.py`: a known-answer test shows it
+      passes a trained follower and fails an untrained policy.
+    - **G1** `scripts/modal_watch_probe.py`: 20 SAM exits (10 left, 10
+      right) and 40 of 298 controls. It also measures latency and peak GPU
+      memory at batch 6.
+  - **`modal_s2.system2_e4(stage)`:** `train` → `sanity` (requires
+    `results/<T>/g2.json` to pass) → `full` (requires a clean sanity run).
+    - All arms use the same Watcher for targets; they differ only in the
+      policy (R/T) and the instruction source.
+    - R is found by its record (`find_trained`), because E4-min's edits
+      changed the train code hash.
+    - The data keys are unchanged: `b9ddf4c6`, `812311e6`, `8c620827`,
+      `8df11dc3`.
+  - **Checked locally:**
+    - the real Qwen3.5-9B processor batches 3-image Watcher prompts (660
+      image tokens, about 950 tokens per prompt);
+    - a small policy learns to reverse its turn when only the instruction
+      flips.
+  - **Tests:** 140 pass (`/private/tmp/claude-501/mcgnn-testvenv`); ruff clean.
+- **2026-10-12 (E4-min launched, user go-ahead: G1 + training, about $1.7–4.4):**
+  - **Expected:**
+    - **training:** epoch-0 val loss about 6.7–6.9, final about 6.2 (as E1's
+      graph_full);
+    - **G1:** 20 exits, 40 controls, no OOM.
+  - **Stop:** if the data load passes 45 min, or on any OOM or traceback.
+- **2026-10-12 (G1 result; app `ap-69Nuw5E6Kbvxi3q2ncCEsT`, about $0.05):**
+  - **Pre-registered metric: FAIL.** Exit side right on 3/20.
+  - **But the truth is mostly invalid.** Rendered cases
+    (`outputs/watch_probe/g1_exits_*.png`):
+    - SAM's mask was on a pig in several cases;
+    - in others the sheep is still in view in the last frame (Qwen said
+      "visible", correctly);
+    - one is a hit (red tint), not an exit;
+    - only about 4–5 are genuine exits.
+    - SAM losing its mask is not the sheep leaving the view.
+  - **Valid findings:**
+    - **JSON invalid 8/60:** my format line (`"left", "right", "up",
+      "down" or null`) was copied into the answer. **Fixed:** a one-line
+      JSON example, plus a test that the example parses.
+    - **Peak GPU memory 19.55 GiB** at 6 calls × 3 images, about 8.8 s per
+      batch. **Fixed:** `WATCH_BATCH = 3` per forward pass.
+    - **Controls:** visible 0.80; point ≤ 10 px 0.60; false exit side 0.125.
+  - **Decision:** do not re-run G1 on this truth. The 3-trial sanity run
+    shows the Qwen arm's instructions per tick against its videos. The
+    tracker arm does not depend on Qwen's exit judgement.
+  - **Lesson saved to memory:** inspect reference truth before scoring.
+- **2026-10-12 (E4 training, app `ap-Ba8T1HgnfJ7tDl2604jeE8`):** epoch 0 val
+  loss 6.647, at the low end of the expected 6.7–6.9 (the instruction
+  carries next-move information). Data loading was fast this time.
+- **2026-10-12 (warning: E4 T's epoch metrics are not evidence):**
+  - Validation windows carry the hindsight instruction with no dropout, and
+    it is computed from the next 1 s of the player's camera moves. The model
+    is told the answer it is scored on.
+  - So T's val loss (6.65 → 6.32 → 6.11 → 6.02) and direction cosines
+    (0.13 → 0.57) are inflated by leakage. They are not comparable with R
+    (E1's graph_full, final 6.21 / 0.38), and are human-agreement metrics
+    anyway (rejected by the user).
+  - Use: only that training is healthy (loss falls, no NaNs).
+  - **Evidence comes from:** G2 steering (frames fixed, only the
+    instruction changes), then online closed-loop runs with tracker or Qwen
+    instructions (never hindsight).
+- **2026-10-12 (G2 result; GPU run 67 s, about $0.02, after one aborted run):**
+  - **Aborted run:** about 15 min of L4, about $0.4. It was my bug:
+    indexing an `.npz` re-reads the whole array, so each window read about
+    0.5 GB. The same bug made the local CPU run slow. Fixed in
+    `mcgnn.evaluation.steering` (arrays read once).
+  - **FAIL on the pre-set thresholds, but direction is steered on average.**
+    - Mean (pitch, yaw) per step: ahead (0.3, −1.0); left (0.3, −6.7);
+      left a lot (0.0, −7.8); right (0.2, +4.6); right a lot (−0.0, +4.7);
+      up (−2.8, −0.6); down (4.4, −1.7).
+    - lot_sign 0.66 (bar 0.90); lot_further 0.37 (bar 0.80); up_above_down
+      1.00 (bar 0.80).
+  - **Reading:**
+    - left against right differs by about 12°/step (about 60°/s);
+    - it is not reliable per window;
+    - the "a lot" magnitude is not learned.
+  - **Per the gate, nothing goes online without the user's decision.**
+  - **Spend: about $36.5.**
+- **2026-10-12 (E4 sanity run launched; the user agreed to go online despite
+  G2):**
+  - `system2_e4 --stage sanity --trials 3 --g2-override "<reason>"`; the
+    override is recorded in the summary.
+  - About $0.45.
+  - **Expected:** no OOM; about 45 Qwen calls per arm; T arms give a mix of
+    instructions.
+  - **Then:** review videos and instruction logs with the user before the
+    30-trial run.
+- **2026-10-12 (E4-min sanity result; app `ap-FKssor9lnS9rqLyP3n9Poz`, about $0.50):**
+  - **Results:** R 1/3; T+tracker 0/3; T+qwen 0/3. 0 errors, no OOM (2
+    SIGBUS launches retried). Qwen calls: 33 / 45 / 45.
+  - The SANITY lines showed `instructions: {}`: the coordinator read the
+    logs before reloading its Volume view. Fixed (`_vol().reload()`).
+  - **Measured turning** (frame-to-frame image shift over the second after
+    each tick; `/private/tmp/claude-501/e4_turns.py`):
+    - **T+tracker:** "left" −47°, "right" +46° (n = 6, 7); left and right
+      are symmetric.
+    - **T+qwen:** "turn left a lot" −29° (n = 25); "turn right a lot" +18°
+      (n = 6).
+    - About half of a player's "a lot" (≥ 60°/s).
+  - **What failed:**
+    1. **T+tracker:** the tracker had no target on 12/15 ticks in trial 2,
+       and its bearing went stale ("ahead" after the sheep left on the
+       right), while Qwen's notes were right.
+    2. **T+qwen:** Qwen's note locks in. "The sheep went out of view on the
+       left" was repeated for 10–12 ticks, so "turn left a lot" never ended.
+    3. **The policy obeys weakly:** e.g. trial 1, steps 15–45, the view
+       barely changes while it is told "turn left a lot". It also misses a
+       close sheep on the left at step 5.
+    4. **The BC habit:** it opens the inventory late in an episode.
+  - **The user's observation:** the agent does not turn to face the sheep.
+  - **Proposed (awaiting the user):**
+    - stronger instruction conditioning (add the instruction vector to each
+      step vector after the graph; merge "a lot" into the plain phrases);
+      retrain about $1.6, then G2 must pass;
+    - a memory that cannot lock in (keep the last sighting and its age;
+      after about 2 s without seeing the sheep, no instruction);
+    - then a sanity rerun, about $0.5.
+  - **Spend: about $37.0.**
+- **2026-10-12 (E4-min fixes; T2 training launched, user go-ahead):**
+  - **Vocabulary:** 6 phrases (none, ahead, left, right, up, down). "A lot"
+    was dropped (not learned), and the embeddings were regenerated.
+  - **Policy:** `PolicyConfig.instruction_skip`. The instruction vector is
+    also added to each step's vector after the temporal stack, straight to
+    the action heads. `e4_config()` sets it, giving T2 = `b38e3df7…`.
+  - **G2 criteria, revised with the vocabulary** (set before the run):
+    - "left"/"right" turn the right way on ≥ 90% of windows;
+    - both turn ≥ 5°/step (25°/s) on ≥ 80%;
+    - up above down on ≥ 80%.
+  - **Agent:** the Qwen arm turns toward an exit side for at most
+    `EXIT_TICKS = 2` ticks without a sighting. Then it stops and clears
+    Qwen's note; only a newly seen exit starts another turn. A test covers
+    it.
+  - **Tests:** 142 pass; data keys unchanged.
+  - **Plan:** train (about $1.6), then G2 on GPU (must pass), then the
+    3-trial sanity run (about $0.5) with videos.
+- **2026-10-12 (simulator camera scale, resolved; 3 runs about $0.02):**
+  - `modal_s2.camera_scale` / `mcgnn.evaluation.camera_scale` sends known
+    camera actions in the sheep world.
+  - **Simulator:** yaw 4.6 px/deg (4.5–5.0 for 1–10°/tick; bursts of 4–20°
+    give 4.5, symmetric); pitch 4.55. The field of view predicts 4.49, so
+    the simulator turns by exactly the degrees sent.
+  - **The first two runs read 0** because the static HUD dominated the
+    phase correlation. Fixed: a world-area crop and a Hann window, checked
+    on a synthetic shift.
+  - **Recorded data, re-measured with the same method** (calibration val
+    frames): bimodal, with modes near 0 and around 4.6 px/deg.
+    - The best frame alignment (label of step s against frames s → s+1)
+      puts 33% at the 4.5 mode; no menu was open.
+    - The earlier "2.65" was an average of real 4.5s and failed 0s,
+      the same artifact.
+  - **Conclusion:** data degrees equal simulator degrees. Camera scale does
+    not explain weak turning. The 0-shift data steps are unexplained, but
+    they are not a scale factor.
+- **2026-10-12 (T2 trained, `b38e3df7…`, about $1.53; G2 on GPU, about $0.02):**
+  - **turn_sign 0.97** (pass; T was 0.66 under the old criterion).
+  - **turn_strength 0.43** (fail; bar 0.80 at ≥ 5°/step each side).
+  - **up_above_down 1.00** (pass).
+  - Mean move per step: left −8.5°, right +5.9°, ahead −1.2°.
+  - The direct path fixed direction. Turns are often too gentle, and
+    right turns weaker than left.
+  - **Per the gate, the sanity run waits for the user's decision.**
+  - **Spend: about $38.7.**
+- **2026-10-12 (T2 sanity run; app `ap-XHZeXdDMiB2EQzC4CVewR9`, about $0.47):**
+  - **Results:**
+    - T+qwen **1/3** (kill in 51 steps);
+    - R 0/3;
+    - T+tracker 0/3.
+    - 0 errors.
+  - **Instructions:**
+    - T+tracker: none on 38/45 ticks (the tracker rarely held the sheep;
+      to investigate);
+    - T+qwen: left 9, right 4, ahead 5, down 2, none 13.
+  - n = 3: noise. **Spend: about $39.2.**
+  - **T3 built** (147 tests pass):
+    - a second instruction slot, "Attack." / "Walk forward.", labelled from
+      attack (≥ 25% of the next 1 s) and forward (≥ 50%) via VPT's button
+      combinations (4,320 / 2,880 of 8,641 classes);
+    - at evaluation, "Attack." when the target is within 80 px of the
+      crosshair and covers ≥ 6 patches, else "Walk forward." when seen;
+    - 12 epochs; trained on an H100 (`train.with_options`);
+    - G2 adds attack and forward lift checks (≥ 0.10 on ≥ 80% of windows);
+    - T2 still loads (its vocabulary is 6).
+  - **Quote corrected:** 12 epochs on the H100 is about 26–33 min, $2.6–3.3
+    (not 15 min / $1.5). Launched; the user said "do what works" and that
+    the cap can rise as needed.
+- **2026-10-12 (bug found in the T2 sanity logs, fixed; affects every arm):**
+  - **The bug.** Qwen's note locked in for R and T+tracker too. The
+    give-up rule ran only in the Qwen-instruction branch, but every arm
+    gets its targets from the same watch call.
+    - T+tracker's notes said "went out of view on the left/right" for up to
+      14 ticks.
+    - Believing its note, Qwen never pointed again, so the tracker never
+      re-seeded. That is the 38/45 "none" ticks.
+  - **Fix:** the rule is in `Agent._watch`. After `EXIT_TICKS` exit reports
+    without a sighting, the note and exit are cleared for every arm. A test
+    covers it (R-style policy, no instructions).
+  - **Consequence:** all earlier E4 sanity runs (both rounds) ran every arm
+    with this handicap. Comparisons between arms are still like for like,
+    but absolute rates are depressed.
+- **2026-10-12 (T3 on the H100, app `ap-nNDVTqWaCW5Da6CVsRi6xt`):**
+  - **At 3:42:** loading data, 83 GB of 164 GB, about 22 GB/min, GPU 0%.
+  - **Break-even:** the H100 container costs about $0.00165/s against the
+    A100's $0.00124/s (1.33×), so it pays only if an epoch takes < 133 s
+    (A100: 177 s of training).
+  - **Rule for the user's "not wasting" instruction:** stop and rerun on the
+    A100 if epoch 0 takes ≥ 160 s; keep it otherwise.
+  - **Epoch 0 on the H100:** 93.8 s training + 16.8 s validation, against
+    the A100's 177 + 31 s. That is 1.9× faster, about $0.18/epoch against
+    $0.26: below break-even, so kept.
+  - Whole run about 31 min (about 7.5 min of it the data load), about $3.0.
+- **2026-10-12 (T3 trained on the H100, `def04edd…`, about $2.86; G2 about $0.02):**
+  - **Action slot works:**
+    - attack_lift 0.96 (mean +0.31 probability);
+    - forward_lift 0.86 (mean +0.28).
+  - **Camera regressed against T2:**
+    - turn_sign 0.83 (T2 0.97);
+    - turn_strength 0.19 (T2 0.43);
+    - mean left −6.5°/step, right +5.2°/step;
+    - up/down 1.00.
+  - T3 changed two things (the action slot and 12 epochs), so the cause is
+    not identified.
+  - **Next:** sanity run on T3 with the note fix for every arm. G2 is
+    overridden under the user's "do what works".
+  - **Spend: about $42.1.**
+- **2026-10-12 (T3 sanity run; app `ap-L5XcfBXrYMFTX7mIyhpJNf`, about $0.51):**
+  - **Results:**
+    - R 0/3;
+    - **T3+tracker 1/3** (68 steps);
+    - **T3+qwen 1/3** (49 steps).
+    - Both T3 wins are in world 1, which no arm had won before. 0 errors.
+  - **Instructions:**
+    - T3+tracker: attack 22, ahead 21, forward 8, up 8, right 1, none 8
+      (the note fix works; was none 38/45);
+    - T3+qwen: attack 14, ahead 14, left 6, right 5, forward 3, down 1,
+      none 23.
+  - **Videos** (`outputs/e4/sanity3/`):
+    - **Qwen trial 1 (kill):** "ahead + Attack." on a close, centred sheep;
+      the hit lands within 2.5 steps; "right + Walk forward" chases; killed
+      by about step 12.
+    - **Qwen trial 0 (fail):** approaches and hits the sheep (red tint at
+      step 15+2.5). The hit sheep flees out of view on the left; the agent
+      turns left, then sticks on dirt walls (BC habit).
+  - **Rule flaw:** "Attack." was also given for a far, small sheep. The size
+      check counts the tracker region, which can include background. Left
+      unchanged for the 30-trial run (same code as sanity).
+  - **Launched the 30-trial run** for all 3 arms under "do what works":
+    about $1.7; spend about $42.6 → about $44.3.
+- **2026-10-12 (E4-min 30-trial result; app `ap-ZsT19LvM6hmSaJBq8yksfs`, about $2.6):**
+
+  | Arm | Kills | Rate (Wilson 95%) | Median steps to kill |
+  |---|---|---|---|
+  | R (graph_full, E1, 5 epochs) | 5/30 | 0.17 (0.07–0.34) | 44 |
+  | T3 + tracker instructions | 12/30 | 0.40 (0.25–0.58) | 76 |
+  | **T3 + Qwen instructions** | **16/30** | **0.53 (0.36–0.70)** | 132 |
+
+  - Same 30 worlds per arm, 0 errors. Paired tests (exact McNemar) and
+    Fisher:
+    - **T3+qwen vs R: 13 worlds won only by T3+qwen, 2 only by R, p = 0.007**
+      (Fisher 0.006);
+    - T3+tracker vs R: 10 vs 3, p = 0.09;
+    - T3+qwen vs T3+tracker: 8 vs 4, p = 0.39 (not separable).
+  - R's few kills are fast (median 44 steps): easy worlds. The T3 arms also
+    win longer episodes (Qwen median 132), consistent with re-finding and
+    chasing.
+  - **Attribution caveat.** T3 differs from R in four ways at once:
+    - the instruction node;
+    - the direct path;
+    - the action slot;
+    - 12 against 5 epochs.
+    - The gain cannot yet be credited to the instructions alone.
+    - Cheapest isolating control: the same T3 checkpoint with every
+      instruction blank at evaluation (about $0.9).
+  - **Spend: about $45.2** (the 30-trial run cost about $2.6, against the
+    $1.7 quoted; per-arm evaluation was about $0.86, not $0.55).
+- **2026-10-12 (state before compaction; nothing is running on Modal):**
+  - **Headline:** E4-min, T3 + Qwen instructions, kills the sheep 16/30
+    (0.53) against R 5/30 (0.17). Paired McNemar p = 0.007; T3+tracker
+    12/30. Details in the 30-trial entry above. Not yet attributed (four
+    differences against R).
+  - **Checkpoints:**
+    - R = `4c1f097d…` (E1 graph_full, hand-written record);
+    - T3 = `def04edd…` (2 instruction slots, skip path, 12 epochs, H100);
+    - T2 = `b38e3df7…`; T1 = `b07e0cd0…` (old vocabulary, does not load
+      with the current code).
+  - **Videos:** `outputs/e4/full/{qwen,tracker,R}/` (results.json,
+    instructions.jsonl; qwen videos downloaded). T3+qwen eval =
+    `2bf2f9dd…`, tracker = `c0ba3985…`, R = `a9224f56…`.
+  - **Architecture:** described to the user (System 2 = Qwen3.5-9B Watcher
+    every 5 steps plus the DINOv3 `TargetSet` tracker every step; System 1 =
+    DINOv3 tokens → router → PyG graph with instr nodes → temporal → instr
+    skip → heads).
+  - **Open items, proposed:**
+    1. **Blank-instruction control** (same T3, every instruction none at
+       evaluation, 30 trials, about $0.9). It isolates the instructions
+       from the longer training and the architecture. Needs an
+       `instruction_source` "none" option, not built yet.
+    2. **The "Attack." rule:** the close check uses the tracker region size,
+       which bleeds into background, so far sheep get "Attack.". Could use
+       Qwen's view or the SAM size.
+    3. **Generality:**
+       - `GROUND_QUERIES` covers sheep only; the Watcher refuses other
+         tasks; derive queries from the event key;
+       - `TrackerConfig` is tuned on sheep only;
+       - mining fails on identical textures (more frequent Qwen
+         re-seeding, or SAM 2);
+       - check other mobs with SAM, reviewing the truth first.
+    4. **Unbuilt parts of the full E4:** free-text nodes, Qwen-chosen edges,
+       graph memory, the class token.
+  - **The user will comment after compacting.**
+  - **Spend: about $45.2** of the $50 ceiling (the user allowed raising the
+    working cap as needed).
+  - **Local test venv:** `/private/tmp/claude-501/mcgnn-testvenv` (MineStudio
+    with `--override opencv-python-headless==4.8.0.76`). 148 tests;
+    `uv run ruff` clean.
+  - **Analysis scripts** (scratch):
+    - `/private/tmp/claude-501/e4_turns.py` (measured yaw per instruction
+      from video);
+    - `e4_instr_sheet.py` (frame sheets labelled with instructions);
+    - `e4_checks.py`, `g1_sheet.py`.
+- **2026-10-13 (E4.1: System 2 fixes after the 30-trial videos; built and tested, free;
+  nothing launched):**
+  - **The user's observations:**
+    1. the agent follows and hits the sheep unless it leaves the view
+       quickly; Qwen must make the agent look where it went, and the tracker
+       must not lock onto something else against Qwen's instructions;
+    2. the time limit (300 ticks, 15 s) looks too short; the agent walks slowly.
+  - **Free analysis of the T3+qwen run** (`outputs/e4/full/qwen/`; frame
+    sheets of trials 0 and 2, made with `/private/tmp/claude-501/e4_instr_sheet.py`):
+    - **Kill times:** 8 of the 16 kills came after 180 ticks; two at 286 and
+      296. A longer budget would very likely add kills.
+    - **"Slow to walk" is largely our "Attack." rule.** 7 of 14 failures hold
+      "ahead + Attack." for most ticks. Trial 2's video: after the first hit,
+      the sheep is far but centred, the agent is told "Attack." for about 10 s
+      and swings in place instead of walking.
+      - The rule's size check (≥ 6 tracker patches) was never calibrated.
+      - SAM 2 masks of the 77 calibration clips: at the hit step the sheep
+        is 152 px tall (25th percentile 117) and covers 32 patches (25th
+        percentile 20); 2 s before the hit, 74 px and 16 patches.
+    - **Lost sheep:** trial 0's video: after the hit, Qwen's note "went out of
+      view on the left" repeats with no sheep in any frame; the two-tick
+      limit (`EXIT_TICKS`) cuts each turn short; the agent faces a dirt wall,
+      turning left, stopping, turning left again.
+    - The tracker's own behaviour was not logged, so interference could not
+      be measured from this run. That is now logged.
+  - **Built (each default-off option is noted):**
+    - **System 2 authoritative over the tracker** (every arm with a
+      `Watcher`): `TargetSet(reacquire=False)` never re-acquires by
+      appearance anywhere in the view; `TargetSet.lose()` applies Qwen's "not
+      in view"; only Qwen's next sighting re-seeds it.
+    - **Search memory in code** (`mcgnn/evaluation/search.py`, replaces
+      `EXIT_TICKS`). Qwen decides whether the target is seen and which edge it
+      left by; code keeps where:
+      1. a fresh exit (seen within the last tick) starts a sweep that way;
+      2. otherwise, with no sweep under way, turn toward the last confirmed
+         bearing;
+      3. a sweep continues until 360° turned;
+      4. never seen: sweep right once.
+      - An exit claimed with no recent sighting is a stale note: dropped,
+        and the note cleared (every arm).
+      - Found by a test: an older bearing must not turn a sweep back against
+        a newer exit.
+    - **"Attack." rule recalibrated:** the `Watcher` asks for `bbox_2d` (the
+      Qwen-VL grounding format; Qwen3.5 support unverified, so the sanity run
+      reports the parse rate); "Attack." when the box is ≥ 100 px tall and
+      its centre within 80 px of the crosshair. The tracker arm uses ≥ 20
+      patches.
+    - **Step budget:** `EvalConfig.max_steps_override` may be used in real
+      runs. Results also report `successes_within_published` (kills by tick
+      300, from the same trials), so the published protocol's number is kept
+      (`research/benchmarks/task-suite.md`).
+    - **Instrumentation:**
+      - `steps.jsonl` per evaluation holds one row per step: the tracked
+        target, Qwen's answer, the instruction, and the action (camera,
+        attack, forward, inventory);
+      - `scripts/overlay_video.py` draws it on the rollout videos, checked on
+        a synthetic log;
+      - SANITY/RESULT lines include a `watch` summary: parse rate, share
+        seen, median box height, share searching.
+    - **Blank-instruction control:** `instruction_source="none"`, arm `T+none`.
+    - **Classifier-free guidance** on the instruction (`mcgnn/guidance.py`,
+      `EvalConfig.instruction_guidance`, default 1 = off), as STEVE-1 uses for
+      its goal (arXiv 2306.00937, App. C.1). It targets T3's weak turning
+      (G2 turn_strength 0.19). G2 can be run at several scales
+      (`system2_e4_g2 --guidances 1,2,3`, files `g2-w<w>.json`).
+    - **`system2_e4`** gains `--arms` (adds `T+none`), `--max-steps` and
+      `--guidance`. The full stage needs a clean sanity run with the same
+      arms and settings.
+  - **Tests:** 161 pass (new: `test_search.py`, `test_guidance.py`, the gated
+    tracker, box parsing, the calibrated rule, blank and guided agents, and
+    orchestrator arms/settings). `ruff` is clean on the changed files.
+  - **Not attributable separately:** gating, search, the attack rule and the
+    longer budget change together. Against the old T3+qwen (16/30 by tick
+    300), the comparison is "System 2 v1 against v2" at the published cap.
+- **2026-10-13 (E5 design discussion; nothing built or launched):** the user
+  proposed Qwen-written task graphs in place of the task token, with
+  fully connected, graph transformer and GCN arms. Decisions so far and the
+  proposals are in [e5-design.md](./e5-design.md):
+  - Qwen writes the training graphs;
+  - belief nodes are causal;
+  - command nodes come from the next second's actions;
+  - long-horizon memory stays in Qwen's buffer;
+  - the budget may rise, with staged generation.
+  - **Research:** vLLM ≥ 0.17.0 supports Qwen3.5 but needs torch 2.10
+    (our image is on 2.8), hence a proposed separate System 2 service.
+- **2026-10-13 (E5 stage 0 built, free; nothing launched):** decisions in
+  [e5-design.md](./e5-design.md).
+  - **`mcgnn/graphs/`:**
+    - `schema.py`: node and edge types; `Graph`; strict parsing that keeps
+      the valid parts and lists every problem;
+    - `commands.py`: the command vocabulary as word-level subgraphs (head ←
+      direction/manner); hindsight commands from the next second's labels;
+      `key_masks` (now also behind `instructions.button_masks`);
+    - `prompts.py`: the belief call (images, task, memory up to 350 words)
+      and the command call (choose / link, one template);
+    - `annotate.py`: causal, lockstep annotation (frames requested per step,
+      never after the tick; memory chained per clip), and task sentences
+      ("Make …" for `craft_item`, which includes smelting);
+    - `slots.py`: menu slots found by their bevelled border and numbered
+      (Set-of-Mark), only when a menu is open.
+  - **Slot detection, checked on E2b's 150 crafting frames** (true
+    result-slot click known):
+    - the click is inside a detected slot in 123/150;
+    - of the 27 misses, 15 are tooltips covering the slot, 11 are
+      recipe-book clicks (not slots), and 1 is unexplained;
+    - most frames show 43–48 slots (46 expected).
+    - On world frames, edges of wool and birch gave false slots in 3/150, so
+      numbering runs only when the game reports a menu open.
+    - One dim inventory frame gave only 4 slots (not chased).
+  - **`scripts/review_graphs.py`:** a review sheet per clip (the older frames
+    small, the newest at full size with Qwen's slot numbers and boxes, the
+    graph, the memory, Qwen's commands against the player's). Checked on a
+    fake annotation of real frames.
+  - **Tests:** `tests/test_graphs.py` (18): causality, lockstep and memory
+    chain, hindsight commands on known actions, parsing, every prompt
+    example parsing cleanly, slots. Full suite 179 pass; `ruff` clean on the
+    changed files.
+  - **For stage 1 to check:**
+    - whether Qwen reads the small slot numbers at 640×360;
+    - whether the menu cursor's thresholds (camera degrees) suit it;
+    - the share of answers that parse;
+    - output length (cost).
+- **2026-10-13 (E5 stage-1 runner built and shaken out, free; not launched):**
+  details and estimate in [e5-design.md](./e5-design.md), "Stage 1".
+  - 181 tests pass; ruff clean.
+  - **Side effect:** the tracker edits (E4.1) changed the targets stage's
+    code hash, so `data_keys()` now gives new targets keys (`ed80903f…`,
+    `266b0e46…`) and `system2_e4` would refuse to run. The cached targets
+    `8c620827…`/`8df11dc3…` are untouched. E4 runs are dropped (user,
+    2026-10-13), so this is left as is.

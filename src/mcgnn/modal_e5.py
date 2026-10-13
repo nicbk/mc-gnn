@@ -1,0 +1,212 @@
+"""Modal functions of E5 (features/system2-graph/e5-design.md): annotating clips with Qwen graphs.
+
+A separate app file (AGENTS.md, "Manage complexity through folder structure").
+It includes the base app and reads the cached extractions it made.
+
+    uv run modal run --detach src/mcgnn/modal_e5.py::e5_stage1
+
+``e5_stage1`` runs the two halves of a staged annotation and prints one
+summary:
+
+1. ``e5_sample`` (CPU, the base image): about 20 training clips across event
+   groups, decoded and checked against the stored labels
+   (``mcgnn.stages.graph_sample``);
+2. ``e5_annotate`` (one L4, its own vLLM image): every tick through both
+   Qwen calls, then a throughput check (``mcgnn.stages.graph_annotate``).
+
+Both are cached by key (config, code, inputs, model revision); a record is
+written last. Each has a timeout as its hard stop and ``retries=0``. The
+review is local: download ``records.jsonl`` and ``sample.npz``, then
+``scripts/review_graphs.py``.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+import modal
+
+from mcgnn import costs, modal_app, runs
+from mcgnn.configs.pack import PackConfig
+from mcgnn.modal_app import VOLUME_MOUNT, Resources
+
+app = modal.App("mcgnn-e5", image=modal_app.image)
+app.include(modal_app.app)
+
+# vLLM 0.30.0 (2026-09-22; Qwen3.5 is supported from 0.17.0) brings its own PyTorch,
+# newer than MineStudio's, hence a separate image. Python 3.12: no fla import problem.
+VLLM_VERSION = "0.30.0"
+vllm_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install(f"vllm=={VLLM_VERSION}", "pillow")
+    .add_local_python_source("mcgnn")
+)
+SYSTEM2_MODEL = "Qwen/Qwen3.5-9B"
+SAMPLE_RES = Resources(cpu=4.0, memory_mb=16 * 1024)
+# Generation dominates (a word-level graph plus memory is several hundred output tokens),
+# so a GPU with more memory bandwidth and room for larger batches may cost less per call
+# despite its rate: H100 by default, measured by the throughput check before any full run.
+ANNOTATE_RES = Resources(cpu=4.0, memory_mb=32 * 1024, gpu="H100")
+EXTRACT_SHARDS = (8, 4)  # the base extraction's shards, the kill supplement's
+OUT_ROOT = modal_app.VOLUME_ROOT / "e5"
+
+
+def _sources() -> dict[str, Any]:
+    """The cached extractions (and their labels and packs) that training uses."""
+    from mcgnn.modal_s2 import data_keys
+
+    keys = data_keys()
+    return {
+        "extracts": list(keys["extracts"]),
+        "labels": [modal_app._labels_key(k) for k in keys["extracts"]],
+        "packs": list(keys["packs"]),
+    }
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=SAMPLE_RES.cpu,
+    memory=SAMPLE_RES.memory_mb,
+    timeout=20 * 60,
+    retries=0,
+)
+def e5_sample(seed: int = 0) -> dict[str, Any]:
+    """Stage-1 sample (``mcgnn.stages.graph_sample``), cached by key."""
+    from mcgnn.configs.extract import FeatureConfig
+    from mcgnn.stages import graph_sample
+
+    cfg = graph_sample.GraphSampleConfig(seed=seed)
+    src = _sources()
+    key = runs.cache_key(
+        "e5_sample", cfg, runs.stage_code_hash("mcgnn.stages.graph_sample"),
+        ",".join(src["extracts"] + src["labels"]),
+    )[:16]  # fmt: skip
+    out = OUT_ROOT / "samples" / key
+    if (record := runs.read_record(out)) is not None:
+        return {"key": key, **record["summary"], "cached": True}
+    started = time.time()
+    summary = graph_sample.run(
+        cfg,
+        [modal_app._result_dir(k) for k in src["extracts"]],
+        [modal_app._result_dir(k) for k in src["labels"]],
+        [modal_app._result_dir(k) for k in src["packs"]],
+        list(EXTRACT_SHARDS),
+        [PackConfig().n_packs] * 2,
+        FeatureConfig().ticks_per_step,
+        out,
+    )
+    seconds = time.time() - started
+    summary["full_ticks"] = _full_ticks(src["extracts"], cfg.period)
+    summary["cost_usd_est"] = costs.estimate_cost(
+        seconds, None, SAMPLE_RES.cpu, SAMPLE_RES.memory_mb / 1024
+    )
+    runs.write_record(out, {"stage": "e5_sample", "config": asdict(cfg), "sources": src,
+                            "summary": summary})  # fmt: skip
+    modal_app.volume.commit()
+    return {"key": key, **summary}
+
+
+def _full_ticks(extract_keys: list[str], period: int) -> int:
+    """System 2 ticks over every training clip: the size of a full annotation."""
+    import numpy as np
+
+    total = 0
+    for k in extract_keys:
+        for path in sorted((modal_app._result_dir(k) / "shards").glob("shard-*.labels.npz")):
+            with np.load(path) as z:
+                n = z["n_steps"][~z["is_val"].astype(bool)]
+                total += int(sum(math.ceil(int(s) / period) for s in n))
+    return total
+
+
+@app.function(
+    image=vllm_image,
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    gpu=ANNOTATE_RES.gpu,
+    cpu=ANNOTATE_RES.cpu,
+    memory=ANNOTATE_RES.memory_mb,
+    timeout=25 * 60,
+    retries=0,
+)
+def e5_annotate(sample_key: str, period: int = 5) -> dict[str, Any]:
+    """Annotate a sample with Qwen's graphs on vLLM (``mcgnn.stages.graph_annotate``)."""
+    from mcgnn.graphs.vllm_engine import VllmEngine
+    from mcgnn.stages import graph_annotate
+    from mcgnn.system2 import PINNED_REVISIONS, snapshot_dir
+
+    revision = PINNED_REVISIONS[SYSTEM2_MODEL]
+    config = {
+        "model": SYSTEM2_MODEL, "revision": revision, "vllm": VLLM_VERSION, "period": period,
+        "engine_code": runs.stage_code_hash("mcgnn.graphs.vllm_engine"),
+    }  # fmt: skip
+    key = runs.cache_key(
+        "e5_annotate", config, runs.stage_code_hash("mcgnn.stages.graph_annotate"), sample_key
+    )[:16]
+    out = OUT_ROOT / "annotations" / key
+    if (record := runs.read_record(out)) is not None:
+        return {"key": key, **record["summary"], "cached": True}
+    weights = snapshot_dir(str(modal_app.VOLUME_ROOT / "hf-cache"), SYSTEM2_MODEL, revision)
+    if not (Path(weights) / ".complete").exists():  # cached by the E2 probe
+        raise FileNotFoundError(f"no cached weights at {weights}")
+    started = time.time()
+    engine = VllmEngine(weights)
+    loaded = time.time() - started
+    print("LOADED", round(loaded, 1), "s", flush=True)
+    summary = graph_annotate.run(OUT_ROOT / "samples" / sample_key, out, engine, period)
+    seconds = time.time() - started
+    summary["load_seconds"] = round(loaded, 1)
+    summary["cost_usd_est"] = costs.estimate_cost(
+        seconds, ANNOTATE_RES.gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024
+    )
+    runs.write_record(out, {"stage": "e5_annotate", "config": config, "sample": sample_key,
+                            "summary": summary})  # fmt: skip
+    modal_app.volume.commit()
+    return {"key": key, **summary}
+
+
+def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, Any]:
+    """Cost of annotating every training clip, from the bulk seconds per call.
+
+    Belief plus link calls on every tick; Qwen's own choice (for comparison)
+    is priced separately, at the link call's rate (both are text only).
+    """
+    bulk = annotated["bulk"]
+    per_tick = bulk["belief_bulk"]["seconds_per_call"] + bulk["link_bulk"]["seconds_per_call"]
+    seconds = per_tick * sample["full_ticks"]
+    rate = costs.estimate_cost(
+        1.0, ANNOTATE_RES.gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024
+    )
+    choose = bulk["link_bulk"]["seconds_per_call"] * sample["full_ticks"]
+    return {
+        "full_ticks": sample["full_ticks"],
+        "l4_hours": round(seconds / 3600, 2),
+        "usd": round(seconds * rate, 2),
+        "usd_with_choice": round((seconds + choose) * rate, 2),
+    }
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=modal_app.COORD_RES.cpu,
+    memory=modal_app.COORD_RES.memory_mb,
+    nonpreemptible=modal_app.COORD_RES.nonpreemptible,
+    timeout=90 * 60,
+    retries=0,
+)
+def e5_stage1(seed: int = 0) -> dict[str, Any]:
+    """Stage 1: sample, annotate, print the summary and the projected full-annotation cost.
+
+    A remote coordinator, so a detached launch runs both halves.
+    """
+    sample = e5_sample.remote(seed)
+    print("SAMPLE", json.dumps(sample), flush=True)
+    annotated = e5_annotate.remote(sample["key"])
+    print("ANNOTATE", json.dumps(annotated), flush=True)
+    projected = projection(sample, annotated)
+    print("PROJECTION", json.dumps(projected), flush=True)
+    return {"sample": sample, "annotate": annotated, "projection": projected}

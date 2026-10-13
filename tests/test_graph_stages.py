@@ -1,0 +1,185 @@
+"""E5 stages 1-2 end to end on a tiny synthetic extraction, with a fake System 2.
+
+The sample stage reads the stored formats (extract shard labels, camera
+degrees, packs with real encoded video) and the annotation stage drives the
+same code the GPU runs, with a fake engine in place of vLLM. This is the free
+shake-out before any paid run (AGENTS.md, "Spending money is a decision").
+"""
+
+from __future__ import annotations
+
+import io
+import json
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pytest
+
+from mcgnn.graphs import prompts
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+pytest.importorskip("minestudio", exc_type=ImportError)
+
+TICKS = 4
+N_FRAMES = 48  # 12 decision steps
+
+
+def _clip_bytes(seed: int, gui_from_step: int) -> tuple[bytes, bytes]:
+    """A clip's parquet (GameWAM layout) and an H.264 video of ``N_FRAMES`` frames."""
+    import av
+    import pandas as pd
+
+    rng = np.random.default_rng(seed)
+    actions = np.zeros((N_FRAMES, 22), dtype=np.float32)
+    actions[:, 1] = -4.0  # turning left 4 degrees per tick: "turn camera left fast"
+    actions[:, 2] = (rng.random(N_FRAMES) < 0.9).astype(np.float32)  # forward
+    state = np.zeros((N_FRAMES, 6), dtype=np.float32)
+    state[gui_from_step * TICKS :, 5] = 1.0  # a menu open from that step
+    table = pd.DataFrame({"action": list(actions), "observation.state": list(state)})
+    parquet = io.BytesIO()
+    table.to_parquet(parquet)
+    video = io.BytesIO()
+    with av.open(video, mode="w", format="mp4") as container:
+        stream = container.add_stream("libx264", rate=20)
+        stream.width, stream.height, stream.pix_fmt = 64, 36, "yuv420p"
+        for i in range(N_FRAMES):
+            frame = np.full((36, 64, 3), (i * 5) % 255, dtype=np.uint8)
+            for packet in stream.encode(av.VideoFrame.from_ndarray(frame, format="rgb24")):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    return parquet.getvalue(), video.getvalue()
+
+
+def _fake_extraction(root: Path) -> tuple[Path, Path, Path]:
+    """One extract shard of 3 training clips (plus 1 validation), its labels and its pack."""
+    from mcgnn.stages.extract import _decode_clip, _init_decoder
+
+    _init_decoder()
+    extract, labels, packs = root / "extract", root / "labels", root / "pack"
+    for d in (extract / "shards", labels / "shards", packs / "packs"):
+        d.mkdir(parents=True)
+    clips = [
+        ("c-sheep", "kill_entity:sheep", False, 99),
+        ("c-iron", "mine_block:iron_ore", False, 99),
+        ("c-table", "craft_item:crafting_table", False, 6),
+        ("c-val", "kill_entity:sheep", True, 99),
+    ]
+    blob, entries, offset = io.BytesIO(), [], 0
+    buttons, camera, gui, degrees, starts, n_steps = [], [], [], [], [], []
+    for i, (cid, _event, _val, gui_from) in enumerate(clips):
+        parquet, video = _clip_bytes(i, gui_from)
+        blob.write(parquet + video)
+        entries.append({
+            "row": {"clip_id": cid}, "parquet": [offset, len(parquet)],
+            "video": [offset + len(parquet), len(video)],
+        })  # fmt: skip
+        offset += len(parquet) + len(video)
+        decoded = _decode_clip(parquet, video, TICKS)
+        starts.append(sum(n_steps))
+        n_steps.append(len(decoded["frames"]))
+        buttons.append(decoded["buttons"])
+        camera.append(decoded["camera"])
+        gui.append(decoded["gui_open"])
+        deg = np.zeros((n_steps[-1], TICKS, 2), dtype=np.float32)
+        deg[..., 1] = -4.0
+        degrees.append(deg)
+    (packs / "packs" / "pack-000.bin").write_bytes(blob.getvalue())
+    (packs / "packs" / "pack-000.index.json").write_text(json.dumps(entries))
+    np.savez(
+        extract / "shards" / "shard-000.labels.npz",
+        buttons=np.concatenate(buttons), camera=np.concatenate(camera),
+        gui_open=np.concatenate(gui), clip_ids=np.array([c[0] for c in clips]),
+        events=np.array([c[1] for c in clips]), is_val=np.array([c[2] for c in clips]),
+        starts=np.array(starts), n_steps=np.array(n_steps),
+    )  # fmt: skip
+    np.save(labels / "shards" / "shard-000.camera_deg.npy", np.concatenate(degrees))
+    return extract, labels, packs
+
+
+LINK_ANSWER = '{"edges": [{"from": "c1", "to": "n2", "type": "acts_on"}]}'
+
+
+class _Engine:
+    """Answers every call with a fixed valid graph; keeps ``stats`` like ``VllmEngine``."""
+
+    def __init__(self):
+        from mcgnn.graphs.vllm_engine import CallStats
+
+        self.stats: dict[str, CallStats] = {}
+        self._stats = CallStats
+
+    def _count(self, kind: str, n: int) -> None:
+        s = self.stats.setdefault(kind, self._stats())
+        s.calls += n
+        s.seconds += 0.1 * n
+
+    def beliefs(self, images, tasks, memories):
+        self._count("belief", len(images))
+        text = json.dumps({
+            "nodes": [{"id": "n1", "type": "subgoal", "text": "kill"},
+                      {"id": "n2", "type": "object", "text": "sheep", "bbox_2d": [0, 0, 500, 500]}],
+            "edges": [{"from": "n2", "to": "n1", "type": "target_of"}], "memory": "seen",
+        })  # fmt: skip
+        return [prompts.parse_belief(text, 64, 36) for _ in images]
+
+    def commands(self, tasks, beliefs, given):
+        self._count("choose" if all(g is None for g in given) else "link", len(beliefs))
+        return [
+            prompts.parse_command(LINK_ANSWER, b, g) for b, g in zip(beliefs, given, strict=True)
+        ]
+
+    def stats_dict(self):
+        return {k: v.as_dict() for k, v in self.stats.items()}
+
+
+def test_sample_then_annotate_end_to_end(tmp_path: Path):
+    from mcgnn.stages import graph_annotate, graph_sample
+
+    extract, labels, packs = _fake_extraction(tmp_path)
+    cfg = graph_sample.GraphSampleConfig(
+        groups=(
+            graph_sample.Group("sheep", "kill_entity:sheep", 2),  # only 1 training sheep clip
+            graph_sample.Group("mining", "mine_block:", 1),
+            graph_sample.Group("crafting", "craft_item:", 1),
+        )
+    )
+    out = tmp_path / "sample"
+    summary = graph_sample.run(cfg, [extract], [labels], [packs], [1], [1], TICKS, out)
+    assert summary["n_clips"] == 3  # the validation clip is never drawn
+    assert summary["n_frames"] == 36
+    assert summary["menu_frames"] == 6  # the crafting clip's menu from step 6
+    meta = json.loads((out / "sample.json").read_text())["clips"]
+    assert {m["clip_id"] for m in meta} == {"c-sheep", "c-iron", "c-table"}
+    sheep = next(m for m in meta if m["clip_id"] == "c-sheep")
+    assert sheep["task"] == "Kill a sheep."
+    assert sheep["tick_steps"] == [0, 5, 10]
+    assert sheep["hindsight"][0][0] == ["turn camera", ["left"], "fast"]
+    assert ["walk", ["forward"], None] in sheep["hindsight"][0]
+
+    graph_annotate.BULK = 7
+    result = graph_annotate.run(out, tmp_path / "annotation", _Engine(), 5)
+    lines = (tmp_path / "annotation" / "records.jsonl").read_text().splitlines()
+    rows = [json.loads(x) for x in lines]
+    assert len(rows) == 9  # 3 clips × 3 ticks
+    assert result["quality"]["belief_valid"] == 1.0
+    assert result["quality"]["ticks_with_commands_linked"] == "9/9"
+    assert result["calls"]["belief"]["calls"] == 9
+    assert result["bulk"]["belief_bulk"]["calls"] == 7
+    assert result["bulk"]["link_bulk"]["calls"] == 7
+    table_rows = [r for r in rows if r["clip_id"] == "c-table"]
+    assert table_rows[2]["hindsight_phrases"][0].startswith("move cursor")  # menu open at step 10
+
+
+def test_choose_is_seeded_and_disjoint():
+    from mcgnn.stages.graph_sample import ClipRef, Group, choose
+
+    refs = [ClipRef(f"c{i}", "kill_entity:sheep" if i < 5 else "kill_entity:cow", 0, 0, i, 24)
+            for i in range(10)]  # fmt: skip
+    groups = (Group("sheep", "kill_entity:sheep", 3), Group("kills", "kill_entity:", 4))
+    a, b = choose(refs, groups, 0), choose(refs, groups, 0)
+    assert a == b
+    assert len({r.clip_id for r in a}) == 7
+    assert sum(r.event == "kill_entity:sheep" for r in a[:3]) == 3

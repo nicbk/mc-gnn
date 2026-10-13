@@ -1611,3 +1611,11 @@
     ends, not as nodes. Tests: 209 pass.
   - **Also seen:** 6 of 115 memories (mostly first ticks) copy prompt text
     ("After the screenshots comes a close-up…").
+- **2026-10-13 (history wording; user; built, free):** the user asked
+  whether the history was used in training. It is not: only the choose
+  call (evaluation commands) gets it; the footage call (training
+  commands) never does (`command_text` refuses; a test checks it). The
+  stuck "attack" was in the choose call. The user's wording replaces
+  "continue an action under way": use the earlier commands only to carry
+  a longer action through to its end when it still fits what is seen,
+  otherwise change course.

@@ -212,9 +212,14 @@ RECORD_ASK = (
 # history exactly, rather than Qwen in its memory, and every command counts, since
 # holding attack to mine is the same problem as holding a turn (agent's choices).
 HISTORY_TICKS = 3
+# Evaluation only: the footage call (training commands) is never shown a history. Stage 1
+# (2026-10-13) chose "attack" on nearly every tick under "continue an action under way";
+# the user's wording: use the earlier commands only to carry a whole trajectory through
+# where it still fits, and otherwise change course.
 HISTORY_CONTINUE = (
-    "If an action is under way (such as turning toward something or mining a block), "
-    "continue it unless what you see now calls for a change."
+    "Use these only to carry a longer action through to its end when it still fits what you "
+    "see now (such as turning until something comes into view, or mining a block until it "
+    "breaks). Otherwise, change course as needed."
 )
 
 

@@ -112,7 +112,8 @@ decision).
 | The budget may rise, but generation is staged, with manual checks before anything at scale | user | stage 1 built; stages 2–3 not built |
 | Stage 1: about 20 recorded clips (about 100 calls) plus 3 simulator rollouts; every graph reviewed by the user and the agent | user (the plan of e5-design.md, "Staged generation") | built (`stages/graph_sample.py`); not yet run or reviewed |
 | Training graphs must match evaluation graphs: rollouts annotated like the clips and compared | user | built, compared task by task (`graph_annotate.by_source`) |
-| Stage 2: 300–500 clips; statistics against thresholds, 30 random graphs reviewed, recorded clips against simulator frames | user (the plan) | not built |
+| Stage 2: 300–500 clips; statistics against thresholds, 30 random graphs reviewed, recorded clips against simulator frames | user (the plan) | built (`graph_sample.STAGE2_GROUPS`: about 400 clips stage 1 did not use, and 12 rollouts from two other runs; `modal_e5.e5_stage2`; `scripts/review_graphs.py --random 30`); not run |
+| The stage-2 gate: pass levels fixed before stage 2 runs; stage 3 refuses to start unless stage 2's summary passes them all | AGENTS.md rule; the levels are the agent's, awaiting review | built (`stages/graph_gate.py`); stage 3's refusal is built with stage 3 |
 | Stage 3: full annotation, cached per clip, resumable, starting only if stage 2's record passes | user (the plan) | not built |
 | Clip length: keep GameWAM's 4.8 s event clips and add a few hundred 30 s windows from the raw VPT segments, for multi-step tasks where memory and subgoals matter | user (option 3 of e5-design.md, "Window length") | not built |
 | Every training run records the quantity of data and what it covers (clips, decision steps and hours, by event family and event, training and validation), next to its training time, GPU and cost, so architectures and prior approaches are compared at a known amount of data and compute | user | built (`mcgnn/data_card.py`, in the train stage's metrics) |
@@ -194,6 +195,12 @@ or the measure.
   head's action edge is always `controls`, whatever Qwen wrote; one action
   edge per node (Qwen's first type wins); a slot's patches are those it
   overlaps by ≥ 20% of its area.
+- **Stage 2's sample and gate:** the group counts (`STAGE2_GROUPS`, stage
+  1's mix 20 times larger), the 12 rollouts (`STAGE2_SIM`), and the pass
+  levels (`graph_gate.STAGE2_LEVELS`: belief valid ≥ 0.95, footage valid
+  ≥ 0.98, each action channel ≥ 0.85, recorded directions lost ≤ 8%,
+  belief edges lost ≤ 2%, footage links lost ≤ 15%, vision edges on ≥ 90%
+  of ticks). Mobs given a slot are tracked, not gated (user).
 - **Engine:** per-call token limits (belief 1200, commands 1000, thinking
   +3000); one sampling seed (0) for every request; model length 6144;
   bfloat16.

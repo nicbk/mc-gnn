@@ -1720,3 +1720,22 @@
       skeleton on a hotbar slot's patches.
     - footage links written from command to belief and reversed by the
       parser: 56 of 288 (last 22 of 278).
+- **2026-10-13 (stage 2 built; user: "track in stage 2, continue"; free):**
+  - **Sample:** about 400 clips (`STAGE2_GROUPS`, stage 1's mix 20 times
+    larger) drawn from the clips stage 1 did not use, so prompts tuned on
+    stage 1 are checked on others, and 12 rollouts (6 sheep, 6 crafting
+    table) from two evaluation runs stage 1 did not use.
+  - **Storage:** one compressed file per clip (`clips/<clip_id>.npz`, a
+    third of the raw size) instead of one array, and annotation in chunks
+    of 100 clips, so neither job holds a large sample in memory (stage 3
+    needs this too).
+  - **Gate** (`stages/graph_gate.py`), levels set from the stage-1 runs
+    before stage 2: checked with known answers, the run before the
+    direction fix fails 4 levels and the last run passes all.
+  - **Tracked, not gated:** mobs given a slot (`kill_targets_on_slots`;
+    last stage-1 run: 15).
+  - **Review:** `scripts/review_graphs.py <records> <sample_dir> <out>
+    --random 30` renders 30 ticks drawn at random.
+  - **Dry run** on the stage-1 sample converted to the new layout, with a
+    fake engine: 4 chunks, 115 records, gate, 30 random ticks on 17
+    sheets. Tests: 211 pass.

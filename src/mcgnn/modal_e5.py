@@ -73,15 +73,17 @@ def _sources() -> dict[str, Any]:
     volumes={VOLUME_MOUNT: modal_app.volume},
     cpu=SAMPLE_RES.cpu,
     memory=SAMPLE_RES.memory_mb,
-    timeout=20 * 60,
+    timeout=40 * 60,  # stage 2: about 400 clips at about 1 s each, plus the rollouts
     retries=0,
 )
-def e5_sample(seed: int = 0) -> dict[str, Any]:
-    """Stage-1 sample (``mcgnn.stages.graph_sample``), cached by key."""
+def e5_sample(seed: int = 0, stage: int = 1) -> dict[str, Any]:
+    """The sample of stage ``stage`` (``mcgnn.stages.graph_sample.STAGES``), cached by key."""
+    from dataclasses import replace
+
     from mcgnn.configs.extract import FeatureConfig
     from mcgnn.stages import graph_sample
 
-    cfg = graph_sample.GraphSampleConfig(seed=seed)
+    cfg = replace(graph_sample.STAGES[stage], seed=seed)
     src = _sources()
     key = runs.cache_key(
         "e5_sample", cfg, runs.stage_code_hash("mcgnn.stages.graph_sample"),
@@ -132,7 +134,7 @@ def _full_ticks(extract_keys: list[str], period: int) -> int:
     gpu=ANNOTATE_RES.gpu,
     cpu=ANNOTATE_RES.cpu,
     memory=ANNOTATE_RES.memory_mb,
-    timeout=30 * 60,  # thinking answers run several times longer than greedy ones
+    timeout=45 * 60,  # stage 2: about 2,000 ticks; thinking answers run several times longer
     retries=0,
 )
 def e5_annotate(
@@ -303,3 +305,30 @@ def e5_stage1(seed: int = 0, decodings: str = "greedy") -> dict[str, Any]:
         print("PROJECTION", name, json.dumps(projected), flush=True)
         out[name] = {"annotate": annotated, "projection": projected}
     return out
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=modal_app.COORD_RES.cpu,
+    memory=modal_app.COORD_RES.memory_mb,
+    nonpreemptible=modal_app.COORD_RES.nonpreemptible,
+    timeout=100 * 60,
+    retries=0,
+)
+def e5_stage2(seed: int = 0, decoding: str = "instruct") -> dict[str, Any]:
+    """Stage 2 (e5-plan.md): sample about 400 clips, annotate them, and check the gate.
+
+    Prints the summary, the projected cost of the full annotation, and the
+    gate (``mcgnn.stages.graph_gate``) that stage 3 refuses to start without.
+    """
+    from mcgnn.stages import graph_gate
+
+    sample = e5_sample.remote(seed, 2)
+    print("SAMPLE", json.dumps(sample), flush=True)
+    annotated = e5_annotate.remote(sample["key"], 5, decoding)
+    print("ANNOTATE", json.dumps(annotated), flush=True)
+    projected = projection(sample, annotated)
+    print("PROJECTION", json.dumps(projected), flush=True)
+    gate = graph_gate.check(annotated["quality"])
+    print("GATE", json.dumps(gate), flush=True)
+    return {"sample": sample, "annotate": annotated, "projection": projected, "gate": gate}

@@ -164,7 +164,7 @@ def test_simulator_clips_take_the_frame_starting_each_step_and_carry_no_labels(t
     assert summary["n_clips"] == 0
     assert summary["n_sim_clips"] == 1
     assert summary["n_frames"] == 12  # a 48-frame video has 12 four-tick steps (fewer than 24)
-    with np.load(out / "sample.npz") as z:
+    with np.load(out / "clips" / "sim-0-kill_entity-sheep.npz") as z:  # one file per clip
         brightness = z["frames"][:, 18, 32, 0].astype(int)
         assert z["gui_open"].sum() == 0  # no slots on plain frames: no menu
     assert np.abs(brightness - np.arange(12) * TICKS * 5).max() <= 3  # frame 4 s starts step s
@@ -250,3 +250,34 @@ def test_sample_refuses_extractions_with_no_clips(tmp_path: Path):
             graph_sample.GraphSampleConfig(), [tmp_path / "missing"], [tmp_path], [tmp_path],
             [1], [1], TICKS, tmp_path / "out",
         )  # fmt: skip
+
+
+def test_stage_2_leaves_out_stage_1_clips():
+    from mcgnn.stages.graph_sample import STAGE1_GROUPS, ClipRef, Group, choose
+
+    refs = [ClipRef(f"c{i}", "kill_entity:sheep", 0, 0, i, 24) for i in range(30)]
+    stage1 = {c.clip_id for c in choose(refs, STAGE1_GROUPS, 0)}
+    rest = [c for c in refs if c.clip_id not in stage1]
+    stage2 = choose(rest, (Group("sheep", "kill_entity:sheep", 100),), 0)
+    assert len(stage1) == 4
+    assert len(stage2) == 26  # every other clip, none of stage 1's
+    assert not stage1 & {c.clip_id for c in stage2}
+
+
+def test_the_gate_passes_a_good_summary_and_names_what_fails():
+    from mcgnn.stages import graph_gate
+
+    quality = {
+        "belief_valid": 0.97, "written_valid": 1.0,
+        "tracking": {"written": {"balanced_accuracy": dict.fromkeys(graph_gate.CHANNELS, 0.9)}},
+        "format": {"directions_lost": 5, "directions_recorded": 100, "edges_lost": 6,
+                   "belief_edges": 1000, "footage_links_lost": 20, "footage_links": 300},
+        "routing": {"ticks_with_vision": 0.95},
+    }  # fmt: skip
+    assert graph_gate.check(quality)["passed"]
+    quality["format"]["directions_lost"] = 17  # 17%: the regression stage 1 caught
+    quality["tracking"]["written"]["balanced_accuracy"]["camera_x"] = 0.8
+    result = graph_gate.check(quality)
+    assert not result["passed"]
+    failed = [name for name, v in result["levels"].items() if not v["passed"]]
+    assert failed == ["footage follows camera_x", "recorded directions lost"]

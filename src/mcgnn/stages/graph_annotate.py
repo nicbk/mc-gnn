@@ -47,16 +47,27 @@ BULK = 192  # requests per batch in the throughput check
 ARGUMENT_EDGES = ("direction_of", "manner_of")  # in a command subgraph; every other edge is a link
 
 
-def load_clips(sample_dir: Path) -> list[ClipInput]:
-    """The sample's clips as ``ClipInput``s (frames held in memory)."""
+CHUNK = 100  # clips annotated together: one batch per call per tick, frames of these in memory
+
+
+def clip_ids(sample_dir: Path) -> list[str]:
+    """The sample's clip ids, in its order."""
+    return [m["clip_id"] for m in json.loads((sample_dir / "sample.json").read_text())["clips"]]
+
+
+def load_clips(sample_dir: Path, only: list[str] | None = None) -> list[ClipInput]:
+    """The sample's clips (or those in ``only``) as ``ClipInput``s.
+
+    Each clip's frames are read from ``clips/<clip_id>.npz`` when first asked
+    for and kept with the clip, so memory holds only the clips in use.
+    """
     meta = json.loads((sample_dir / "sample.json").read_text())["clips"]
-    with np.load(sample_dir / "sample.npz") as z:
-        frames, clip_ids = z["frames"], [str(c) for c in z["clip_ids"]]
-        steps, gui = z["steps"], z["gui_open"]
-    where = {(c, int(s)): i for i, (c, s) in enumerate(zip(clip_ids, steps, strict=True))}
+    wanted = set(only) if only is not None else None
     clips = []
     for m in meta:
         cid = m["clip_id"]
+        if wanted is not None and cid not in wanted:
+            continue
         labels = (  # stored under "hindsight" by the sample stage; None for simulator clips
             cmd.ClipCommands(
                 list(m["tick_steps"]),
@@ -68,18 +79,45 @@ def load_clips(sample_dir: Path) -> list[ClipInput]:
             if m["hindsight"] is not None
             else None
         )
+        stored = _ClipFrames(sample_dir / "clips" / f"{cid}.npz")
         clips.append(
             ClipInput(
                 cid,
                 m["task"],
                 int(m["n_steps"]),
-                lambda s, cid=cid: frames[where[(cid, s)]],
-                lambda s, cid=cid: bool(gui[where[(cid, s)]]),
+                stored.frame,
+                stored.menu_open,
                 labels,
                 m.get("source", "recorded"),
             )
         )
     return clips
+
+
+class _ClipFrames:
+    """One clip's stored frames ``(n_steps, H, W, 3)`` uint8 and menu flags, read on first use."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.frames: np.ndarray | None = None
+        self.gui: np.ndarray | None = None
+
+    def _load(self) -> None:
+        if self.frames is None:
+            with np.load(self.path) as z:
+                self.frames, self.gui = z["frames"], z["gui_open"]
+
+    def frame(self, step: int) -> np.ndarray:
+        """The frame starting decision step ``step``."""
+        self._load()
+        assert self.frames is not None
+        return self.frames[step]
+
+    def menu_open(self, step: int) -> bool:
+        """Whether a menu is open at ``step``."""
+        self._load()
+        assert self.gui is not None
+        return bool(self.gui[step])
 
 
 def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -258,7 +296,33 @@ def format_checks(rows: list[dict[str, Any]]) -> dict[str, int]:
             "unknown node" in p for r in rows for p in r["written"]["problems"]
         ),
         "directions_lost": directions_lost(rows),
+        "directions_recorded": sum(bool(c[1]) for r in rows for c in r["commands"]["labels"]),
+        "belief_edges": sum(len(b["edges"]) for b in beliefs),
+        "footage_links": sum(
+            e["type"] not in ARGUMENT_EDGES for r in rows for e in r["written"]["edges"]
+        ),
+        "kill_targets_on_slots": kill_targets_on_slots(rows),
     }
+
+
+def kill_targets_on_slots(rows: list[dict[str, Any]]) -> int:
+    """Object nodes naming a kill task's target (a mob) and given a slot letter (tracked).
+
+    Slots hold items in the hotbar or a menu; a mob on one gets that slot's
+    patches in System 1. The mobs are the targets of the sample's own kill
+    tasks ("Kill a sheep." → "sheep"), a measure only (user, 2026-10-13:
+    track in stage 2).
+    """
+    targets = {
+        r["task"].removesuffix(".").split()[-1].lower()
+        for r in rows
+        if r["task"].startswith("Kill")
+    }
+    return sum(
+        n.get("slot") is not None and any(t in n["text"].lower() for t in targets)
+        for r in rows
+        for n in r["belief"]["nodes"]
+    )
 
 
 def directions_lost(rows: list[dict[str, Any]]) -> int:
@@ -366,16 +430,19 @@ def run(
     comparison (``annotate_clips``).
     """
     started = time.time()
-    clips = load_clips(sample_dir)
-    records = annotate_clips(clips, engine, period, compare_frames)
-    rows = [r.to_json() for r in records]
+    ids = clip_ids(sample_dir)
+    rows: list[dict[str, Any]] = []
+    for at in range(0, len(ids), CHUNK):  # a chunk's frames are released before the next
+        clips = load_clips(sample_dir, ids[at : at + CHUNK])
+        rows += [r.to_json() for r in annotate_clips(clips, engine, period, compare_frames)]
+        print("CHUNK", at + len(clips), "of", len(ids), "clips", flush=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     with (out_dir / "records.jsonl").open("w") as f:
         for row in rows:
             f.write(json.dumps(row) + "\n")
     annotated = engine.stats_dict()
     engine.stats.clear()
-    throughput(engine, clips, period)
+    throughput(engine, load_clips(sample_dir, ids[:CHUNK]), period)
     return {
         "quality": summarise(rows),
         "calls": annotated,

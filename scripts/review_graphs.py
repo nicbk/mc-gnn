@@ -19,21 +19,29 @@ One PNG per clip, one row per System 2 tick:
 The checklist the sheets are reviewed against is in
 features/system2-graph/e5-design.md ("Staged generation").
 
-    python scripts/review_graphs.py <records.jsonl> <frames.npz> <out_dir>
+    python scripts/review_graphs.py <records.jsonl> <sample_dir> <out_dir> [--random 30]
 
-``frames.npz`` holds ``frames`` ``(N, H, W, 3)`` uint8 with ``clip_ids`` and
-``steps`` ``(N,)`` naming each frame (written by the annotation stage).
+``sample_dir`` is the sample stage's output: ``clips/<clip_id>.npz`` holds a
+clip's ``frames`` ``(n_steps, H, W, 3)`` uint8. ``--random N`` (stage 2)
+renders only N ticks drawn at random (``--seed``, default 0), each clip's
+drawn ticks on its own sheet.
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import json
+import random
 from collections import defaultdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from PIL import Image, ImageDraw
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 THUMB = (320, 180)  # the two older frames, stacked
 AHEAD = (213, 120)  # the footage call's three frames, stacked
@@ -94,7 +102,7 @@ def draw_graph(
         d.text((x, y), label, fill=colour, anchor="mm")
 
 
-def sheet(rows: list[dict], frames: dict[tuple[int, int], np.ndarray]) -> Image.Image:
+def sheet(rows: list[dict], frame_at: Callable[[str, int], np.ndarray | None]) -> Image.Image:
     """The review sheet of one clip's ticks."""
     from mcgnn.graphs.slots import Slot, closeup
 
@@ -103,7 +111,7 @@ def sheet(rows: list[dict], frames: dict[tuple[int, int], np.ndarray]) -> Image.
     d = ImageDraw.Draw(image)
     for r, row in enumerate(rows):
         y0 = r * ROW_H
-        shown = [frames.get((row["clip_index"], s)) for s in row["frame_steps"]]
+        shown = [frame_at(row["clip_id"], s) for s in row["frame_steps"]]
         for i, frame in enumerate(shown[:-1]):
             if frame is not None:
                 image.paste(Image.fromarray(frame).resize(THUMB), (0, y0 + i * THUMB[1]))
@@ -126,7 +134,7 @@ def sheet(rows: list[dict], frames: dict[tuple[int, int], np.ndarray]) -> Image.
         )
         ax = THUMB[0] + FULL[0]
         for i, s in enumerate(row["future_steps"]):
-            frame = frames.get((row["clip_index"], s))
+            frame = frame_at(row["clip_id"], s)
             if frame is not None:
                 image.paste(Image.fromarray(frame).resize(AHEAD), (ax, y0 + i * AHEAD[1]))
             d.text((ax + 4, y0 + i * AHEAD[1] + 4), f"step {s}", fill=TEXT)
@@ -156,26 +164,37 @@ def main() -> None:
     """Script entry point (see the module docstring)."""
     parser = argparse.ArgumentParser()
     parser.add_argument("records")
-    parser.add_argument("frames")
+    parser.add_argument("sample_dir")
     parser.add_argument("out_dir")
+    parser.add_argument("--random", type=int, default=0, help="render only N random ticks")
+    parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
-    with np.load(args.frames) as z:
-        clip_ids = [str(c) for c in z["clip_ids"]]
-        index = {c: i for i, c in enumerate(dict.fromkeys(clip_ids))}
-        frames = {
-            (index[c], int(s)): f for c, s, f in zip(clip_ids, z["steps"], z["frames"], strict=True)
-        }
+    clips_dir = Path(args.sample_dir) / "clips"
+
+    @functools.lru_cache(maxsize=8)
+    def frames_of(clip_id: str) -> np.ndarray | None:
+        path = clips_dir / f"{clip_id}.npz"
+        if not path.exists():
+            return None
+        with np.load(path) as z:
+            return z["frames"]
+
+    def frame_at(clip_id: str, step: int) -> np.ndarray | None:
+        frames = frames_of(clip_id)
+        return frames[step] if frames is not None and step < len(frames) else None
+
+    rows = [json.loads(line) for line in Path(args.records).read_text().splitlines()]
+    if args.random:
+        rows = random.Random(args.seed).sample(rows, min(args.random, len(rows)))
     by_clip: dict[str, list[dict]] = defaultdict(list)
-    for line in Path(args.records).read_text().splitlines():
-        row = json.loads(line)
-        row["clip_index"] = index.get(row["clip_id"], -1)
+    for row in rows:
         by_clip[row["clip_id"]].append(row)
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    for clip_id, rows in by_clip.items():
-        rows.sort(key=lambda r: r["step"])
-        sheet(rows, frames).save(out / f"{clip_id}.png")
-    print(f"{len(by_clip)} sheets in {out}")
+    for clip_id, clip_rows in sorted(by_clip.items()):
+        clip_rows.sort(key=lambda r: r["step"])
+        sheet(clip_rows, frame_at).save(out / f"{clip_id}.png")
+    print(f"{len(by_clip)} sheets ({len(rows)} ticks) in {out}")
 
 
 if __name__ == "__main__":

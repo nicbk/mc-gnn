@@ -13,11 +13,17 @@ the training split of the cached extractions by event group, then for each:
 
 Writes into ``out_dir``:
 
-- ``sample.npz``: ``frames`` ``(N, 360, 640, 3)`` uint8, one row per (clip,
-  step), with ``clip_ids``, ``steps`` and ``gui_open`` ``(N,)`` (also the
-  input of ``scripts/review_graphs.py``);
+- ``clips/<clip_id>.npz`` (compressed), one per clip: ``frames``
+  ``(n_steps, 360, 640, 3)`` uint8, the frame starting each decision step,
+  and ``gui_open`` ``(n_steps,)`` uint8. One file per clip, so neither this
+  stage nor the annotation holds a large sample in memory (stage 2: about
+  400 clips, 6.6 GB of raw frames);
 - ``sample.json``: per clip its id, source, event, task sentence, step
   count and the label commands per tick (none for simulator clips).
+
+**Stage 2** (e5-plan.md) draws about 400 clips (``STAGE2_GROUPS``) from the
+clips stage 1 did not use (``holdout``), so the prompts tuned on stage 1's
+clips are checked on others, and 12 rollouts from other runs.
 
 **Simulator clips** (user, 2026-10-13: stage 1's planned check that training
 graphs match evaluation graphs): the first ``SIM_STEPS`` decision steps of a
@@ -38,6 +44,7 @@ import shutil
 import tempfile
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -47,8 +54,6 @@ from mcgnn.graphs.commands import clip_commands
 from mcgnn.graphs.slots import detect
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import numpy.typing as npt
 
 
@@ -79,6 +84,22 @@ STAGE1_GROUPS = (
     Group("other crafting", "craft_item:", 4, ("craft_item:crafting_table", *SMELTED)),
     Group("smelting", "craft_item:cooked_beef", 1),
     Group("smelting", "craft_item:iron_ingot", 1),
+)
+
+
+# Stage 2 (about 400 clips, checked by statistics against fixed levels and 30 random
+# graphs reviewed): stage 1's mix, 20 times larger, without stage 1's clips (agent's
+# choice, awaiting review).
+STAGE2_GROUPS = (
+    Group("sheep", "kill_entity:sheep", 60),
+    Group("other kills", "kill_entity:", 60, ("kill_entity:sheep",)),
+    Group("iron ore", "mine_block:iron_ore", 40),
+    Group("obsidian", "mine_block:obsidian", 20),
+    Group("other mining", "mine_block:", 60, ("mine_block:iron_ore", "mine_block:obsidian")),
+    Group("crafting table", "craft_item:crafting_table", 40),
+    Group("other crafting", "craft_item:", 80, ("craft_item:crafting_table", *SMELTED)),
+    Group("smelting", "craft_item:cooked_beef", 20),
+    Group("smelting", "craft_item:iron_ingot", 20),
 )
 
 
@@ -113,14 +134,44 @@ STAGE1_SIM = (
 )
 
 
+def _rollouts(key: str, names: tuple[str, ...]) -> tuple[SimVideo, ...]:
+    """Rollout videos ``names`` (e.g. ``"kill_entity-sheep-00"``) of evaluation result ``key``."""
+    return tuple(
+        SimVideo(f"results/{key}/videos/{n}.mp4", ":".join(n.split("-")[:2])) for n in names
+    )
+
+
+_SIX = tuple(
+    f"{task}-{k:02d}"
+    for task in ("kill_entity-sheep", "craft_item-crafting_table")
+    for k in range(3)
+)
+# Stage 2: 6 sheep and 6 crafting-table rollouts from two evaluation runs stage 1 did not
+# use (the volume holds rollouts of these two tasks only).
+STAGE2_SIM = _rollouts(
+    "c7f5953b37f54e517c8a362fccffec2610cd5a2beba24983767d356d2aaadc8e", _SIX
+) + _rollouts("f69652ff5a030bb09b7592b6d072b446f4ec53e3f8464846fb1c177374072657", _SIX)
+
+
 @dataclass(frozen=True)
 class GraphSampleConfig:
-    """Which clips to sample. ``period``: steps per System 2 tick (as ``TargetConfig``)."""
+    """Which clips to sample. ``period``: steps per System 2 tick (as ``TargetConfig``).
+
+    ``holdout``: groups whose clips, drawn with the same seed, are left out
+    (stage 2 leaves out stage 1's clips).
+    """
 
     groups: tuple[Group, ...] = STAGE1_GROUPS
     sim_videos: tuple[SimVideo, ...] = STAGE1_SIM
     seed: int = 0
     period: int = 5
+    holdout: tuple[Group, ...] = ()
+
+
+STAGES = {
+    1: GraphSampleConfig(),
+    2: GraphSampleConfig(groups=STAGE2_GROUPS, sim_videos=STAGE2_SIM, holdout=STAGE1_GROUPS),
+}
 
 
 @dataclass(frozen=True)
@@ -218,8 +269,23 @@ def run(
     candidates = _candidates(extract_dirs)
     if not candidates:  # e.g. extract keys computed by different code point at no result
         raise FileNotFoundError(f"no training clips under {[str(d) for d in extract_dirs]}")
-    chosen = choose(candidates, cfg.groups, cfg.seed)
-    frames, row_clips, row_steps, row_gui = [], [], [], []
+    held = {c.clip_id for c in choose(candidates, cfg.holdout, cfg.seed)}
+    chosen = choose([c for c in candidates if c.clip_id not in held], cfg.groups, cfg.seed)
+    # Built on local disk, then copied clip by clip (Volume I/O rules).
+    local = Path(tempfile.mkdtemp())
+    (out_dir / "clips").mkdir(parents=True, exist_ok=True)
+    n_frames, menu_frames = 0, 0
+
+    def store(clip_id: str, clip_frames: npt.NDArray[np.uint8], gui: list[int]) -> None:
+        nonlocal n_frames, menu_frames
+        np.savez_compressed(
+            local / f"{clip_id}.npz", frames=clip_frames, gui_open=np.array(gui, dtype=np.uint8)
+        )
+        shutil.copyfile(local / f"{clip_id}.npz", out_dir / "clips" / f"{clip_id}.npz")
+        (local / f"{clip_id}.npz").unlink()
+        n_frames += len(clip_frames)
+        menu_frames += int(sum(gui))
+
     clips_meta = []
     for ref in chosen:
         packs = range(ref.shard, n_packs[ref.source], n_shards[ref.source])
@@ -245,10 +311,7 @@ def run(
         degrees_path = labels_dirs[ref.source] / "shards" / f"shard-{ref.shard:03d}.camera_deg.npy"
         camera_deg = np.load(degrees_path, mmap_mode="r")[rows]
         hindsight = clip_commands(stored["buttons"], camera_deg, stored["gui_open"], cfg.period)
-        frames.append(clip["frames"])
-        row_clips += [ref.clip_id] * ref.n_steps
-        row_steps += list(range(ref.n_steps))
-        row_gui += [int(g) for g in stored["gui_open"]]
+        store(ref.clip_id, np.asarray(clip["frames"]), [int(g) for g in stored["gui_open"]])
         clips_meta.append({
             "clip_id": ref.clip_id, "source": "recorded",
             "event": ref.event, "task": task_sentence(ref.event),
@@ -262,27 +325,13 @@ def run(
         sim_frames = _video_steps(volume_root / sim.path, ticks, SIM_STEPS)
         clip_id = f"sim-{index}-{sim.event.replace(':', '-')}"
         menu = [len(detect(f)) >= SIM_MENU_SLOTS for f in sim_frames]
-        frames.append(sim_frames)
-        row_clips += [clip_id] * len(sim_frames)
-        row_steps += list(range(len(sim_frames)))
-        row_gui += [int(m) for m in menu]
+        store(clip_id, sim_frames, [int(m) for m in menu])
         clips_meta.append({
             "clip_id": clip_id, "source": "simulator", "video": sim.path,
             "event": sim.event, "task": task_sentence(sim.event),
             "n_steps": len(sim_frames), "tick_steps": list(range(0, len(sim_frames), cfg.period)),
             "hindsight": None,
         })  # fmt: skip
-    out_dir.mkdir(parents=True, exist_ok=True)
-    # Built on local disk, then copied as one large file (Volume I/O rules).
-    local = tempfile.mkdtemp()
-    np.savez(
-        f"{local}/sample.npz",
-        frames=np.concatenate(frames),
-        clip_ids=np.array(row_clips),
-        steps=np.array(row_steps),
-        gui_open=np.array(row_gui, dtype=np.uint8),
-    )
-    shutil.copyfile(f"{local}/sample.npz", out_dir / "sample.npz")
     (out_dir / "sample.json").write_text(json.dumps({"clips": clips_meta}, indent=1))
     groups: dict[str, int] = {}
     for group in cfg.groups:
@@ -292,8 +341,8 @@ def run(
     return {
         "n_clips": len(chosen),
         "n_sim_clips": len(sims),
-        "n_frames": len(row_clips),
-        "menu_frames": int(sum(row_gui)),
+        "n_frames": n_frames,
+        "menu_frames": menu_frames,
         "by_group": groups,
         "events": sorted({c.event for c in chosen}),
         "seconds": round(time.time() - started, 1),

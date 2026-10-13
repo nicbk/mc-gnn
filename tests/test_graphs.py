@@ -974,27 +974,28 @@ def test_format_checks_count_the_slips_stage_1_showed():
     from mcgnn.stages.graph_annotate import format_checks
 
     row = {
+        "task": "Kill a sheep.",
         "memory_out": "After the screenshots comes a close-up of the hotbar.",
         "belief": {
-            "nodes": [{"id": "n1", "type": "slot", "text": "B"}],
+            "nodes": [{"id": "n1", "type": "slot", "text": "B"},
+                      {"id": "n2", "type": "object", "text": "white sheep", "slot": "C"}],
+            "edges": [{"from": "vision", "to": "n2", "type": "shows"}],
             "problems": ["node n7: taken as the controller's 'vision' node",
                          "edge 'n2' -> None: unknown node"],
         },
+        "written": {"edges": [{"from": "n2", "to": "c1", "type": "guides"}],
+                    "problems": ["edge 'c1' -> 'd1': unknown node"]},
+        "commands": {"labels": [["turn camera", ["left"], None], ["walk", ["forward"], None]],
+                     "written": [["turn camera", [], None], ["walk", ["forward"], None]]},
     }  # fmt: skip
-    row |= {
-        "written": {"problems": ["edge 'c1' -> 'd1': unknown node"]},
-        "commands": {
-            "labels": [["turn camera", ["left"], None], ["walk", ["forward"], None]],
-            "written": [["turn camera", [], None], ["walk", ["forward"], None]],
-        },
-    }
     clean = {
-        "memory_out": "Sheep to the left.",
-        "belief": {"nodes": [], "problems": []},
-        "written": {"problems": []},
-        "commands": {"labels": [], "written": []},
-    }
+        "task": "Mine stone.", "memory_out": "Stone ahead.",
+        "belief": {"nodes": [], "edges": [], "problems": []},
+        "written": {"edges": [], "problems": []}, "commands": {"labels": [], "written": []},
+    }  # fmt: skip
     assert format_checks([row, clean]) == {
         "slot_nodes": 1, "memory_quotes_prompt": 1, "controller_declared": 1, "edges_lost": 1,
         "footage_links_lost": 1, "directions_lost": 1,  # the turn lost "left"; walk kept it
+        "directions_recorded": 2, "belief_edges": 1, "footage_links": 1,
+        "kill_targets_on_slots": 1,  # a sheep on hotbar slot C
     }  # fmt: skip

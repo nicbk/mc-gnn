@@ -1655,3 +1655,28 @@
     up/down ≥ 0.8; about two thirds of the last run's GPU time.
   - **Stop if:** no model load by 12 min, an OOM or traceback, or the
     first belief batch mostly cut off or invalid.
+- **2026-10-13 (stage 1 check result; app `ap-lxKx7Ul5DLLn6FXeqGTQKS`,
+  22:18–22:24 UTC, stopped; sample `fd8d3ed2a1ddf401`, annotations
+  `e65ef040787bb2a0`):**
+  - **Cost** about $0.37 (Modal's estimate; model load 181 s of 304 s)
+    plus cents for the sample; spend so far about $48.6. Full annotation
+    projected at $10.31 (belief answers 433 tokens, from 485).
+  - **Against the expectations:**
+    - belief valid 0.957 (≥ 0.95: met, down from 0.974); footage 0.991;
+    - slot nodes 20 (from 46: met); controller nodes declared 24 (from
+      150: met); belief edges lost 10 (met); vision edges on 95.5% of
+      ticks (met); the hotbar slot named on 50 of 79 ticks without a menu
+      (from 18: met);
+    - memories quoting the prompt: 2, of which one is the first memory
+      kept unchanged and one says "(close-up)" in a sentence about the
+      game: no instruction copied (met in substance; the counter is
+      coarse);
+    - default belief edges reversed 4.7% (lowest so far), footage links
+      7.9%;
+    - footage camera up/down 0.89 (met); **camera left/right 0.80, down
+      from 0.88**: 8 of 48 turning ticks lost their direction (2 in the
+      last run), because the footage call linked direction nodes it never
+      declared (28 of 100 ticks had such links, from 18) or wrote manners
+      outside the vocabulary ("normal").
+  - **Also seen on the sheets:** a world object given a hotbar letter
+    ("sheep [C]", 7xx-046882 step 20).

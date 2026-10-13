@@ -1237,3 +1237,45 @@
     thinking about 3×; the H100 is the cheapest GPU per tick
     (`e5-design.md`, "Full annotation: cost estimate").
   - **Tests:** 175 pass; ruff clean; data keys unchanged.
+- **2026-10-13 (E5 stage 1, instruct and thinking in parallel; user go-ahead
+  and ceiling raised "for now"; app `ap-07ZBqYBer8Q6XmA6rCxi9Z`):**
+  - **Sample** `5eace4c7…`: 20 recorded clips + 3 rollouts, 552 frames, 177
+    menu frames (as expected).
+  - **Thinking: stopped by the stop rule.** First belief batch: 3,727 output
+    tokens on average, 14/23 truncated, 11/23 with reasoning never closed.
+    Its container was stopped; Modal rescheduled the input, so the app was
+    stopped as soon as instruct's record was written (no further GPU use).
+    At the 3,000-token reasoning budget thinking cannot answer, and with a
+    larger budget it would cost several times instruct: dropped (agent
+    recommendation).
+  - **Instruct** (annotations `4b2df520…`, 115 ticks):
+    - belief answers valid 97.4%, 1/115 truncated (greedy: 80%, 20%);
+      graphs median 5 nodes (max 11);
+    - command answers: footage valid 79%, choose 86%; about 20% hit the
+      400-token limit, because 64/115 footage answers repeat the belief
+      graph before the commands (prompt fix needed);
+    - **tracking (balanced accuracy, chance in brackets), footage, 6
+      frames:** camera left/right 0.46 (0.33), up/down 0.29 (0.33), forward
+      0.57 (0.5), attack 0.56 (0.5), use 0.44, jump 0.50, inventory 0.48
+      (each 0.5). 3 frames: 0.34, 0.35, 0.54, 0.61, 0.52, 0.50, 0.61. Causal
+      choice: 0.35, 0.31, 0.59, 0.43, 0.42, 0.50, 0.48. **Fails the proposed
+      gate** (≥ 0.15 above chance on camera left/right, forward, attack);
+      6 against 3 frames shows no reliable difference at about 80 ticks.
+    - camera left/right, footage: player left → Qwen left 6, right 6, none
+      4; player none → right 23 of 43; Qwen says "walk forward" on 4 of the
+      28 seconds the player walked forward, never "jump";
+    - **rollouts against recordings** (same task): node-type shares within
+      about 6 points on sheep and crafting table, belief validity 1.0 in
+      both; no gross difference;
+    - beliefs include hallucinations (e.g. a sheep "dead" at step 10 of a
+      clip ending at its kill, "a dead sheep in the hotbar"): the hand review
+      is needed.
+  - **Throughput (H100, batches of 192):** belief 0.082 s/call (320 output
+    tokens), footage 0.053 s/call; sampling runs at about 3,900 output
+    tokens/s against greedy's 6,900 (the PyTorch sampler). **Projection:**
+    1.91 H100-hours, **$8.26** for all 50,815 training ticks ($11.50 with
+    the causal choice); about $1.5 more for 300 windows of 30 s.
+  - **Cost:** instruct about $0.43; thinking about $0.42 (about 5.7 min of
+    H100 before it was stopped); sample and coordinator cents. **Spend:
+    about $46.7.**
+  - **Branch:** PR nicbk/mc-gnn#1 merged; the branch restarted from main.

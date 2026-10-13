@@ -1279,3 +1279,24 @@
     H100 before it was stopped); sample and coordinator cents. **Spend:
     about $46.7.**
   - **Branch:** PR nicbk/mc-gnn#1 merged; the branch restarted from main.
+- **2026-10-13 (the game's record in the footage call; built, free):**
+  - **Free check on stage 1's records:** none of the 24 cut-off footage
+    answers loops (median 974 characters; they restate the beliefs, then
+    list many commands). Answers that restate the beliefs do not track
+    better (camera 0.45, forward 0.54, attack 0.48 on 51 answers, against
+    0.48, 0.61, 0.70 on 30 that do not): no evidence either way.
+  - **User decisions:** raise the command limit rather than forbid
+    restating (now 1,000 tokens); give the footage call the labels as the
+    game's record of keys and mouse, so the facts come from the labels and
+    the wording and links from Qwen; the causal choice against the player
+    measures imitation, not command quality.
+  - **Built:** `prompts.RECORD_SENTENCE`/`RECORD_ASK` (footage mode only;
+    a choose call given a record raises); annotation passes each clip's
+    label commands, None for rollouts; the throughput check uses realistic
+    prompts with the record; `train_against_eval` compares commands per
+    tick, empty share and head shares between training and evaluation
+    commands; the 3-frame comparison is off by default.
+  - **A bug the tests caught before any run:** the new per-clip list in
+    `annotate_clips` was first named `records`, overwriting the function's
+    output list.
+  - **Tests:** 178 pass; ruff clean; data keys unchanged.

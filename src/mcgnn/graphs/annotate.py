@@ -8,17 +8,20 @@ For every System 2 tick of a clip (steps ``0, period, …``), in order:
    clip's previous tick (at the first tick, ``prompts.first_memory``: the
    task, and that the agent has just started). Causal.
 2. the **command call from footage** (``footage``): the frames from now
-   over the next second (``future_frame_steps``); Qwen writes what the
-   player did, as commands linked into its beliefs. This is the training
-   graph's command part (user, corrected 2026-10-13).
+   over the next second (``future_frame_steps``) and, where the clip has
+   labels, the game's record of the keys and mouse used over it; Qwen writes
+   what the player did, as commands linked into its beliefs. This is the
+   training graph's command part (user, 2026-10-13: the facts come from the
+   record, the wording and links from Qwen).
 3. the **command call by choice** (``choose``): the belief call's frames;
    Qwen chooses what to do over the next second, as it will at evaluation.
    Causal; kept to measure test-time commands, never trained on.
 
 The player's commands from the labels (``mcgnn.graphs.commands.clip_commands``)
-are kept on each record only to measure whether both kinds of Qwen command
-track what the player did (``mcgnn.graphs.tracking``). They are never shown
-to Qwen and never a training input.
+are given to the footage call as the game's record, and kept on each record
+to measure whether Qwen's commands follow them (``mcgnn.graphs.tracking``).
+The choose call never sees them. Stage 1 (2026-10-13) showed Qwen cannot
+read keys and mouse moves from frames alone, hence the record.
 
 Causality is a property of the inputs (e4-design.md, "Causality and the
 judge"): frames are requested through ``ClipInput.frame_at``, and the driver
@@ -122,10 +125,12 @@ class Engine(Protocol):
         images: list[list[npt.NDArray[np.uint8]]],
         mode: str,
         kind: str | None = None,
+        records: list[list[cmd.Command] | None] | None = None,
     ) -> list[CommandAnswer]:
         """Command calls in ``mode`` (``prompts.COMMAND_MODES``), one per clip, in input order.
 
-        ``kind`` names the calls in the engine's statistics (default: ``mode``).
+        ``kind`` names the calls in the engine's statistics (default: ``mode``);
+        ``records``: per clip, the game's record for the footage call, or None.
         """
         ...
 
@@ -231,7 +236,9 @@ def annotate_clips(
         memory_in = [memories[c.clip_id] for c in active]
         beliefs = engine.beliefs(past, tasks, memory_in)
         graphs = [b.graph for b in beliefs]
-        written = engine.commands(tasks, graphs, future, "footage")
+        # The footage call gets the labels as the game's record (user, 2026-10-13).
+        game_records = [c.labels.ticks[k] if c.labels is not None else None for c in active]
+        written = engine.commands(tasks, graphs, future, "footage", records=game_records)
         chosen = engine.commands(tasks, graphs, past, "choose")
         compared: dict[int, list[CommandAnswer]] = {}
         for n in compare_frames:
@@ -242,7 +249,9 @@ def annotate_clips(
                 ]
                 for c in active
             ]
-            compared[n] = engine.commands(tasks, graphs, fewer, "footage", f"footage_{n}")
+            compared[n] = engine.commands(
+                tasks, graphs, fewer, "footage", f"footage_{n}", records=game_records
+            )
         for i, clip in enumerate(active):
             if clip.labels is not None and clip.labels.steps[k] != step:
                 raise AssertionError(f"{clip.clip_id}: label tick {k} is not step {step}")

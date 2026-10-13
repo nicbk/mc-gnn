@@ -44,7 +44,7 @@ decision).
 | Belief and choose calls see only frames at or before the tick | user (causal beliefs) | built, asserted (`watch_frame_steps`) |
 | 3 frames per call, spread over the last second | agent (carried over from E4's `WATCH_FRAMES`) | built |
 | The footage call sees every stored frame of the next second: 6 (now and each 0.2 s step), so fast moves are less likely to fall between frames; near a clip's end each available frame once | agent, answering the user's concern that 3 frames miss fast moves | built (`annotate.FOOTAGE_FRAMES`) |
-| Stage 1 also runs the footage call with 3 frames on the same ticks and scores both against the labels, to show whether the extra frames help | agent | built (`compare_frames`) |
+| A 3-frame comparison of the footage call (stage 1, 2026-10-13: no reliable difference at about 80 ticks); off since the footage call gets the game's record | agent | built (`compare_frames`), off by default |
 | Memory: Qwen's own buffer, rewritten each call, chained per clip; long-horizon state lives there, not in a node System 1 sees | user | built (`annotate.py`, `prompts.py`) |
 | Memory size: "up to 512 tokens", which the user later called arbitrary and allowed to grow if useful. Now 300 words (≤ 512 tokens as measured); stage 1's memories reach 113 words | user; the word count is the agent's | built (`prompts.MEMORY_MAX_WORDS`) |
 | Qwen is prompted to keep where it has looked and where things went (user), plus progress and its plan (agent) | user + agent | built (belief prompt) |
@@ -52,7 +52,8 @@ decision).
 | A missing or invalid memory keeps the previous one (never wiped) | agent fix, reported to the user | built, tested |
 | Menu slots numbered on the images (Set-of-Mark), allowed for initial performance | user | built (`graphs/slots.py`) |
 | Slot numbering only when a menu is open | agent | built |
-| Decoding: greedy looped; try the model card's instruct settings and thinking mode, each against greedy | user | built (`vllm_engine.DECODINGS`); choice open until stage 1 runs |
+| Decoding: greedy looped; try the model card's instruct settings and thinking mode, each against greedy | user | built (`vllm_engine.DECODINGS`) |
+| Instruct is used: belief answers 97% valid, none looping. Thinking was stopped by the stop rule (half its answers never finished reasoning within 3,000 tokens) and would cost several times more | agent recommendation after stage 1; the user approved running instruct only | built |
 
 ## The graph Qwen writes
 
@@ -79,10 +80,14 @@ decision).
 | Decision | Source | Status |
 |---|---|---|
 | Training commands are written by Qwen from the next second's footage, not computed from labels; evaluation commands are Qwen's causal choice; the same writer in both | user (corrected 2026-10-13) | built |
+| The footage call is also given the game's record of the keys and mouse used over that second (the labels): the facts come from the record, the wording and links from Qwen. Stage 1 showed Qwen cannot read actions from frames alone. Rollouts have no labels and get footage only | user, 2026-10-13 (after stage 1) | built (`prompts.RECORD_SENTENCE`, `annotate.py`) |
+| The causal choice compared with what the player did measures imitation of that player, not the quality of evaluation commands (a good command can differ from the player's); that quality is shown online | user, 2026-10-13 | reported, not gated |
 | A fixed command vocabulary, so evaluation commands are phrases System 1 has seen | agent | built (`commands.HEADS`), awaiting review |
 | Only some heads take arguments (camera and cursor: direction and manner; walk: direction); at most one manner per head; a node's text must be in its type's vocabulary | agent | built (`commands.HEAD_ARGUMENTS`, `prompts.parse_command`), awaiting review |
 | Measure: Qwen's commands should generally track what the player did, not reproduce the labels' exact combinations | user | built (`graphs/tracking.py`) |
-| How: 7 per-action channels scored by balanced accuracy against chance (1/k); labels for measuring only | agent | built, awaiting review |
+| How: 7 per-action channels scored by balanced accuracy against chance (1/k). With the record given, the footage score shows whether Qwen follows the record | agent | built, awaiting review |
+| Training commands are compared with evaluation commands (commands per tick, empty share, head shares), so a mismatch shows before System 1 trains on it | agent (the risk the user's record design raises) | built (`graph_annotate.train_against_eval`) |
+| Command answers may run to 1,000 tokens (400 cut off a fifth of them; none looped: Qwen often restates its beliefs first, which helps it or not but is dropped by the parser) | user, 2026-10-13 | built (`vllm_engine.COMMAND_MAX_TOKENS`) |
 
 ## Data and staged generation
 
@@ -140,6 +145,6 @@ or the measure.
 - **Rollouts' menu state** from the slot detector (≥ 30 slots), and the
   detector's own settings (`graphs/slots.py`: minimum 9 slots, GUI scales,
   border thresholds).
-- **Engine:** per-call token limits (belief 1200, commands 400, thinking
+- **Engine:** per-call token limits (belief 1200, commands 1000, thinking
   +3000); one sampling seed (0) for every request; model length 6144;
   bfloat16.

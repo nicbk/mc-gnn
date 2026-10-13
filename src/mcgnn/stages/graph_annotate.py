@@ -103,9 +103,35 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "ticks_with_written_commands_linked": f"{linked_any}/{len(with_commands)}",
         "menu_ticks_with_slots": sum(bool(r["slots"]) for r in rows),
         "tracking": {kind: tracking(rows, kind) for kind in _command_kinds(rows)},
+        "train_against_eval": train_against_eval(rows),
         "by_source": by_source(rows),
         "top_problems": problems.most_common(12),
     }
+
+
+def train_against_eval(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """The training commands (footage) beside what evaluation gets (choose), on valid answers.
+
+    Given the game's record, Qwen may write every recorded action, while at
+    evaluation it chooses one or two: commands per tick and head shares
+    side by side show such a mismatch before System 1 trains on it.
+    """
+    out: dict[str, Any] = {}
+    for kind in ("written", "chosen"):
+        valid = [r for r in rows if r[f"{kind}_valid"]]
+        heads = Counter(c[0] for r in valid for c in r["commands"][kind])
+        total = max(sum(heads.values()), 1)
+        out[kind] = {
+            "ticks": len(valid),
+            "commands_per_tick": round(
+                sum(len(r["commands"][kind]) for r in valid) / max(len(valid), 1), 2
+            ),
+            "empty_share": round(
+                sum(not r["commands"][kind] for r in valid) / max(len(valid), 1), 3
+            ),
+            "head_share": {h: round(c / total, 3) for h, c in heads.most_common()},
+        }
+    return out
 
 
 def _command_kinds(rows: list[dict[str, Any]]) -> list[str]:
@@ -207,7 +233,8 @@ def throughput(engine: VllmEngine, clips: list[ClipInput], period: int) -> None:
     tasks = ([c.task for c in usable] * reps)[:BULK]
     beliefs = engine.beliefs(past, tasks, [prompts.first_memory(t) for t in tasks])
     engine.stats["belief_bulk"] = engine.stats.pop("belief")
-    engine.commands(tasks, [b.graph for b in beliefs], future, "footage")
+    records = ([c.labels.ticks[1] if c.labels is not None else None for c in usable] * reps)[:BULK]
+    engine.commands(tasks, [b.graph for b in beliefs], future, "footage", records=records)
     engine.stats["footage_bulk"] = engine.stats.pop("footage")
 
 

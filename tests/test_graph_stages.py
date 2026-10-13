@@ -136,7 +136,8 @@ class _Engine:
         })  # fmt: skip
         return [prompts.parse_belief(text, 64, 36) for _ in images]
 
-    def commands(self, tasks, beliefs, images, mode, kind=None):
+    def commands(self, tasks, beliefs, images, mode, kind=None, records=None):
+        assert (records is not None) == (mode == "footage")  # only footage gets the record
         most = 3 if mode == "choose" or kind == "footage_3" else 6
         assert all(1 <= len(frames) <= most for frames in images)
         self._count(kind or mode, len(beliefs))
@@ -210,6 +211,9 @@ def test_sample_then_annotate_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
     assert result["calls"]["footage"]["calls"] == result["calls"]["choose"]["calls"] == 9
     assert result["calls"]["footage_3"]["calls"] == 9  # the 3-frame comparison, kept apart
     assert set(quality["tracking"]) == {"written", "chosen", "written_3"}
+    side = quality["train_against_eval"]
+    assert side["written"]["commands_per_tick"] == side["chosen"]["commands_per_tick"] == 2.0
+    assert side["written"]["head_share"] == {"turn camera": 0.5, "walk": 0.5}
     assert rows[0]["written_3_phrases"] == rows[0]["written_phrases"]
     assert rows[0]["commands"]["written_3"] == rows[0]["commands"]["written"]
     assert result["bulk"]["belief_bulk"]["calls"] == result["bulk"]["footage_bulk"]["calls"] == 7

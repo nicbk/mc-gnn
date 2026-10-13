@@ -16,13 +16,15 @@ in training it watches the next second of footage and writes what the player
 did; at evaluation it chooses from the frames up to now. Both come from the
 same writer, so System 1 sees the same kind of commands in both.
 
-**The labels only measure.** ``clip_commands`` reads what the player did
-over steps ``t … t + period - 1`` from the extracted labels. It is never a
-training input: ``channels`` reduces both these and Qwen's commands to
-coarse per-action channels (``mcgnn.graphs.tracking``), so the measure is
-whether Qwen's commands track what the player did, not whether it repeats
-the labels' exact combinations. ``clip_commands`` is checked on known
-action arrays in ``tests/test_graphs.py``.
+**The labels as the game's record.** ``clip_commands`` reads what the player
+did over steps ``t … t + period - 1`` from the extracted labels. In training
+these are given to Qwen's footage call as the game's record of keys and
+mouse (user, 2026-10-13, after stage 1 showed Qwen cannot read them from
+frames): the facts come from the labels, the wording and links from Qwen.
+``channels`` reduces both these and Qwen's commands to coarse per-action
+channels (``mcgnn.graphs.tracking``) to measure whether Qwen's commands
+follow the record. ``clip_commands`` is checked on known action arrays in
+``tests/test_graphs.py``.
 
 Thresholds (degrees and shares of the period's ticks):
 

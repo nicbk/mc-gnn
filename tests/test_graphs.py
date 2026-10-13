@@ -383,8 +383,9 @@ class _FakeEngine:
             out.append(prompts.parse_belief(text, 4, 4))
         return out
 
-    def commands(self, tasks, beliefs, images, mode, kind=None):
+    def commands(self, tasks, beliefs, images, mode, kind=None, records=None):
         self.command_calls.append((mode, [[int(f[0, 0, 0]) for f in fs] for fs in images]))
+        self.records = [*getattr(self, "records", []), (mode, records)]
         answer = (
             '{"nodes": [{"id": "c1", "type": "command", "text": "attack"}], '
             '"edges": [{"from": "n2", "to": "c1", "type": "calls_for"}]}'
@@ -495,6 +496,37 @@ def test_simulator_clips_are_annotated_without_labels():
     # Compared task by task: the sheep rollout against the sheep recording.
     assert set(quality["by_source"]) == {"Kill a sheep."}
     assert set(quality["by_source"]["Kill a sheep."]) == {"recorded", "simulator"}
+
+
+def test_the_footage_call_gets_the_record_and_the_choice_never_does():
+    def frame_at(step):
+        return np.full((4, 4, 3), step, dtype=np.uint8)
+
+    recorded = ClipInput(
+        "r", "Kill a sheep.", 10, frame_at, lambda s: False,
+        cmd.clip_commands(np.full((10, 4), _class("attack"), dtype=np.int64),
+                          np.zeros((10, 4, 2)), np.zeros(10, dtype=np.uint8), 5),
+    )  # fmt: skip
+    sim = ClipInput("s", "Kill a sheep.", 10, frame_at, lambda s: False, None, "simulator")
+    engine = _FakeEngine()
+    annotate_clips([recorded, sim], engine, 5)
+    footage = [r for mode, r in engine.records if mode == "footage"]
+    assert footage[0] == [[cmd.Command("attack")], None]  # the rollout has no labels
+    assert all(r is None for mode, r in engine.records if mode == "choose")
+
+
+def test_the_record_is_in_the_footage_prompt_only():
+    record = [cmd.Command("turn camera", ("right",), "fast"), cmd.Command("walk", ("forward",))]
+    text = prompts.command_text("Kill a sheep.", _beliefs(), "footage", 6, record)
+    assert "game's record of the keys and mouse you used over this second: " in text
+    assert "turn camera right fast; walk forward." in text
+    assert prompts.RECORD_ASK in text
+    empty = prompts.command_text("Kill a sheep.", _beliefs(), "footage", 6, [])
+    assert "over this second: nothing." in empty
+    plain = prompts.command_text("Kill a sheep.", _beliefs(), "footage", 6)
+    assert "record" not in plain  # rollouts: footage only
+    with pytest.raises(ValueError, match="only the footage call"):
+        prompts.command_text("Kill a sheep.", _beliefs(), "choose", 3, record)
 
 
 def test_task_sentences():

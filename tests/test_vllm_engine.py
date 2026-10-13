@@ -163,3 +163,18 @@ def test_command_calls_send_their_frames_and_keep_the_reasoning():
     request = engine.llm.requests[0]
     assert len(request["multi_modal_data"]["image"]) == 3  # the footage is sent
     assert "what you did over the next second" in request["prompt"]
+
+
+def test_the_game_record_reaches_the_footage_prompt():
+    from mcgnn.graphs import commands as cmd
+
+    beliefs = prompts.parse_belief(BELIEF, 64, 36).graph
+    engine = _engine("instruct", [_Done("}", [6])] * 2)
+    frames = [np.zeros((36, 64, 3), dtype=np.uint8)] * 6
+    record = [cmd.Command("attack")]
+    engine.commands(["Kill a sheep."] * 2, [beliefs] * 2, [frames] * 2, "footage",
+                    records=[record, None])  # fmt: skip
+    with_record, without = (r["prompt"] for r in engine.llm.requests)
+    assert "the keys and mouse you used over this second: attack." in with_record
+    assert "record" not in without
+    assert engine.llm.params["max_tokens"] == ve.COMMAND_MAX_TOKENS == 1000

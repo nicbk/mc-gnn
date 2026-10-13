@@ -118,7 +118,7 @@ Reply with one JSON object and nothing else, for example:
 "Task: mine iron ore. Iron ore ahead in the cave wall. Already looked left and right."}}"""
 
 COMMAND_PROMPT = """These are {n} first-person screenshots from Minecraft (Java Edition), \
-oldest first, spread over about a second. {frames}
+oldest first, spread over about a second. {frames}{record}
 
 Your task: {task}
 
@@ -150,6 +150,14 @@ COMMAND_MODES = {
         "Choose what to do over the next second.",
     ),
 }
+
+# Footage mode with the game's record (user, 2026-10-13): the commands' facts come from the
+# labels, their wording and links from Qwen, who also writes them at evaluation.
+RECORD_SENTENCE = " The game's record of the keys and mouse you used over this second: {did}."
+RECORD_ASK = (
+    "Write the commands that describe what you did over this second, from the screenshots "
+    "and the game's record."
+)
 
 COMMAND_EXAMPLE = (
     '{"nodes": [{"id": "c1", "type": "command", "text": "turn camera"}, {"id": "c2", '
@@ -206,13 +214,32 @@ def _beliefs_for_prompt(beliefs: Graph) -> str:
     return json.dumps({"nodes": nodes, "edges": edges})
 
 
-def command_text(task: str, beliefs: Graph, mode: str, n_images: int) -> str:
-    """The command call's text, for ``mode`` in ``COMMAND_MODES`` (images come first)."""
+def command_text(
+    task: str,
+    beliefs: Graph,
+    mode: str,
+    n_images: int,
+    record: list[cmd.Command] | None = None,
+) -> str:
+    """The command call's text, for ``mode`` in ``COMMAND_MODES`` (images come first).
+
+    ``record``: in footage mode, what the labels say the player did over the
+    second (``commands.clip_commands``), given to Qwen as the game's record;
+    None where there are no labels (simulator rollouts) and always in
+    choose mode.
+    """
     frames, ask = COMMAND_MODES[mode]
+    record_text = ""
+    if record is not None:
+        if mode != "footage":
+            raise ValueError("only the footage call is given the game's record")
+        did = "; ".join(c.phrase() for c in record) or "nothing"
+        record_text, ask = RECORD_SENTENCE.format(did=did), RECORD_ASK
     links = _bullets({k: v for k, v in COMMAND_EDGES.items() if k in LINK_EDGES})
     return COMMAND_PROMPT.format(
         n=n_images,
         frames=frames,
+        record=record_text,
         task=task,
         beliefs=_beliefs_for_prompt(beliefs),
         ask=ask,
@@ -222,10 +249,17 @@ def command_text(task: str, beliefs: Graph, mode: str, n_images: int) -> str:
     )
 
 
-def command_messages(task: str, beliefs: Graph, mode: str, n_images: int) -> list[dict[str, Any]]:
+def command_messages(
+    task: str,
+    beliefs: Graph,
+    mode: str,
+    n_images: int,
+    record: list[cmd.Command] | None = None,
+) -> list[dict[str, Any]]:
     """Chat messages of the command call: ``n_images`` image slots, then the text."""
     content: list[dict[str, Any]] = [{"type": "image"} for _ in range(n_images)]
-    content.append({"type": "text", "text": command_text(task, beliefs, mode, n_images)})
+    text = command_text(task, beliefs, mode, n_images, record)
+    content.append({"type": "text", "text": text})
     return [{"role": "user", "content": content}]
 
 

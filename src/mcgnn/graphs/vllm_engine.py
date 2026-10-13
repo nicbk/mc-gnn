@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
 
+    from mcgnn.graphs import commands as cmd
     from mcgnn.graphs.schema import Graph
 
 # Read by vLLM's engine-core process, which inherits this process's environment
@@ -62,7 +63,9 @@ THINK_OFF = "<think>\n\n</think>\n\n"  # what enable_thinking=False puts before 
 THINK_ON = "<think>\n"  # what enable_thinking=True ends the prompt with
 THINK_END = "</think>"
 BELIEF_MAX_TOKENS = 1200  # a word-level graph plus up to 300 words (about 500 tokens) of memory
-COMMAND_MAX_TOKENS = 400
+# Stage 1 (2026-10-13): at 400, a fifth of command answers were cut off. None looped: Qwen
+# often restates its beliefs before the commands, and the parser drops the restatement.
+COMMAND_MAX_TOKENS = 1000
 THINK_TOKENS = 3000  # added to every call's answer limit when thinking (reasoning budget)
 SAMPLING_SEED = 0
 
@@ -264,16 +267,19 @@ class VllmEngine:
         images: list[list[npt.NDArray[np.uint8]]],
         mode: str,
         kind: str | None = None,
+        records: list[list[cmd.Command] | None] | None = None,
     ) -> list[prompts.CommandAnswer]:
         """Command calls in ``mode`` (``prompts.COMMAND_MODES``), one per clip.
 
-        Statistics are kept under ``kind`` (default: ``mode``).
+        Statistics are kept under ``kind`` (default: ``mode``). ``records``: per
+        clip, the game's record for the footage call (``prompts.command_text``).
         """
         from PIL import Image
 
         requests = []
-        for task, belief, frames in zip(tasks, beliefs, images, strict=True):
-            messages = prompts.command_messages(task, belief, mode, len(frames))
+        per_clip = records if records is not None else [None] * len(tasks)
+        for task, belief, frames, record in zip(tasks, beliefs, images, per_clip, strict=True):
+            messages = prompts.command_messages(task, belief, mode, len(frames), record)
             text = self.render(messages, prompts.COMMAND_PREFIX)
             pil = [Image.fromarray(f) for f in frames]
             requests.append({"prompt": text, "multi_modal_data": {"image": pil}})

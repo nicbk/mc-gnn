@@ -225,8 +225,7 @@ def e5_stage1(seed: int = 0, decodings: str = "greedy") -> dict[str, Any]:
     names = [d.strip() for d in decodings.split(",") if d.strip()]
     sample = e5_sample.remote(seed)
     print("SAMPLE", json.dumps(sample), flush=True)
-    # Stage 1 also scores 3-frame footage calls against the default (6 frames).
-    calls = {name: e5_annotate.spawn(sample["key"], 5, name, (3,)) for name in names}
+    calls = {name: e5_annotate.spawn(sample["key"], 5, name) for name in names}
     out: dict[str, Any] = {"sample": sample}
     for name, call in calls.items():
         try:  # one decoding failing must not lose the others' results

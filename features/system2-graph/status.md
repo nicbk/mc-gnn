@@ -1619,3 +1619,14 @@
   "continue an action under way": use the earlier commands only to carry
   a longer action through to its end when it still fits what is seen,
   otherwise change course.
+- **2026-10-13 (why the choice says "attack"; free analysis):** on the
+  recorded clips, the choose call chose attack on 52 of 100 ticks without
+  the history (previous run) and 59 of 100 with it: kill 28/35 → 34/35,
+  mine 22/25 → 24/25, crafting 2/40 → 1/40; first ticks (no history) 10/20
+  → 11/20. So it is mostly a task prior (kill or mine: attack), present
+  before the history, which added a little. The user's point: replaying
+  the choice on recorded footage measures agreement with that player,
+  not quality; and with the history it is worse than that, since the
+  history fed back holds Qwen's own choices, which never happened in the
+  footage, a situation evaluation never produces. The choice's tracking
+  and continuity numbers are therefore not evidence about the history.

@@ -1300,3 +1300,30 @@
     `annotate_clips` was first named `records`, overwriting the function's
     output list.
   - **Tests:** 178 pass; ruff clean; data keys unchanged.
+- **2026-10-13 (E5 stage 1 with the game's record; user go-ahead; app
+  `ap-JD0Hw8AsOBx4Y2AvvAqiG5`; sample `f6bf0829…`, annotations
+  `e58e0cbd…`):**
+  - The sample was rebuilt, not read from cache: its code hash follows its
+    imports into `graphs/annotate.py` and `graphs/commands.py`, both edited
+    (cents; identical counts: 20 clips + 3 rollouts, 552 frames).
+  - **Validity:** belief 98.3%, footage 100%, choose 100%; no answer cut off
+    (footage limit now 1,000 tokens; bulk footage 0/192 against 39/192).
+  - **Footage commands follow the record** (balanced accuracy, chance in
+    brackets): camera left/right 0.89 (0.33), up/down 0.59 (0.33),
+    forward 0.91, attack 0.90, use 0.90, jump 0.98, inventory 1.0 (0.5).
+    Up/down is low because Qwen drops the second direction of a turn
+    ("turn camera right down fast" written "turn camera right fast", 18
+    ticks): the prompt never says a turn may take two directions.
+  - **Training against evaluation commands:** footage 2.03 commands per
+    tick (the record has 1.92), choose 1.03. Head shares differ: training
+    has walk 15%, jump 8%, sprint 5%, click 8%; the causal choice has
+    "right click" 22% (training 2%), used for mining and attacking in the
+    world (26 ticks: iron ore 7, skeleton 4, leaves 4, grass 4), where the
+    vocabulary means "attack"; the prompt marks only "move cursor" as a
+    menu action.
+  - Command answers still restate the beliefs (dropped by the parser).
+    Links: 1.72 per tick; 92/115 ticks with commands linked.
+  - **Throughput:** belief 0.083 s/call, footage 0.064 s/call (the record
+    makes answers longer). **Projection:** $8.95 for all 50,815 training
+    ticks ($12.82 with the causal choice).
+  - **Cost:** annotation about $0.42, sample cents. **Spend: about $47.1.**

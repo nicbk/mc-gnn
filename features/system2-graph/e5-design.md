@@ -1,8 +1,15 @@
 # E5 Design: Qwen-Written Task Graphs for System 1
 
-Design record, started 2026-10-13. Nothing here has been built or run. The
-user's decisions are marked as such; everything else is a proposal awaiting
-review.
+Design record, started 2026-10-13. Stages 0 and 1 are built; stage 1 has run
+once (status.md). The user's decisions are marked as such; everything else
+is a proposal awaiting review.
+
+**Correction (2026-10-13, after stage 1):** this record had turned the
+user's "command nodes are made from the future" into commands computed from
+the action labels, with Qwen only linking them. The user's design is that
+**Qwen writes the training commands by watching the next second of
+footage**. The record below is corrected where it said otherwise, and an
+audit of the rest against the user's decisions is in "Audit" at the end.
 
 ## The idea (user, 2026-10-13)
 
@@ -38,6 +45,8 @@ review.
      camera moves. In training they are made from the future: what the
      player actually did over the next second. A command that does not match
      what follows makes the training data garbage.
+     - **How (user, corrected 2026-10-13):** Qwen writes them from the
+       next second's footage, not code from the labels. See "Commands".
 4. **Long-horizon memory stays in Qwen's buffer** and is not a node System 1
    sees. The training clips are 4.8 s windows ending at their event, about 5
    System 2 calls each, so such a node would never appear in training.
@@ -72,9 +81,11 @@ review.
 
 1. **Two calls per System 2 tick:**
    - (a) beliefs, from the frames and memory (causal);
-   - (b) commands and their links, text only, from the belief graph. At
-     evaluation Qwen chooses the commands; in training it is given the
-     hindsight commands and only links them.
+   - (b) commands and their links, from the belief graph and frames. At
+     evaluation Qwen chooses the commands from the frames up to now; in
+     training it writes them from the next second's footage (user,
+     corrected 2026-10-13; this line first said "text only … given the
+     hindsight commands and only links them").
 2. **No hand-coded heuristics:**
    - no tracker, no search sweep, no box-size rule, no geometry facts fed to
      Qwen;
@@ -96,22 +107,22 @@ Qwen3-Embedding-0.6B already used for instructions.
 |---|---|---|---|
 | `task` | Qwen, from the given task and its memory | "Obtain wool." | — |
 | `subgoal` | Qwen | "Kill a sheep." | — |
-| `object` | Qwen | "sheep" | Optional box; the gated tracker follows it between ticks, and it gets edges to the patches it covers |
+| `object` | Qwen | "sheep" | Optional box (on the last frame), refreshed each call; it gets edges to the patches it covers. No tracker (user: "no tracker", decisions after the assumptions check) |
 | `state` | Qwen | "The sheep went out of view on the left." | — |
-| `command` | Training: the next second's actions (hindsight). Evaluation: System 2 (see "Commands") | "Turn the camera left." | Fixed vocabulary |
+| `command` | Qwen. Training: from the next second's footage. Evaluation: chosen from the frames up to now (see "Commands") | "turn camera" ← "left" | Fixed vocabulary; only some heads take arguments |
 
 **Edges among belief nodes are Qwen's,** from a fixed set of edge types:
 - `part_of`: subgoal → task;
 - `target_of`: object → subgoal;
 - `describes`: state → object.
 
-**Command nodes connect by fixed edges** (command → action node). Training
-commands come from hindsight, after Qwen wrote its graph, so Qwen cannot draw
-edges to them there; evaluation uses the same fixed edges.
+*(Superseded: "command nodes connect by fixed edges (command → action
+node)". The user's "intricate graph" decision links commands into the belief
+graph, and Qwen writes those links in both training and evaluation.)*
 
-**The command vocabulary covers everything the action labels record.** For
-every action the vocabulary includes, the training phrase comes exactly from
-the next second's labels:
+**The command vocabulary covers everything the action labels record**, so
+the labels can measure whether Qwen's commands track the player (they are
+never training inputs):
 - camera: the 5 current bins;
 - movement: forward, back, strafe, jump, sneak, sprint;
 - attack and use;
@@ -120,49 +131,59 @@ the next second's labels:
 
 **Object grounding moves from hindsight to belief.** E1–E4 seeded the
 object's mask from the hit position, which is the future. Under decision 3,
-where an object is now is a belief: in training it comes from Qwen's causal
-box, then from the gated tracker, exactly as at evaluation. This removes a
-train/test difference that the earlier experiments had.
+where an object is now is a belief: it comes from Qwen's causal box,
+refreshed each call, exactly as at evaluation. *(This said "then from the
+gated tracker"; the user excluded the tracker.)*
 
 ## How each concern is resolved
 
 | Concern | Resolution | How it is checked |
 |---|---|---|
-| Commands must match what the player did | Made from the next second's action labels (decision 3) | Unit tests on known action arrays, as `clip_instructions` |
+| Commands must match what the player did | Qwen writes them from the next second's footage (user, corrected 2026-10-13) | Per-action tracking against the labels (`mcgnn.graphs.tracking`): balanced accuracy per channel, above chance; and the review sheets show the footage beside the commands |
 | Belief nodes must not use the future | The annotator receives only frames ≤ t and its own earlier notes from the same clip, in order; calls within a clip run sequentially | A test asserts the inputs. No judge is needed: causality is a property of the inputs |
-| Training graphs must match evaluation graphs | **One System 2 service** (same model revision, engine, prompt, image preprocessing, frame sampling, period, greedy decoding) is used by both the annotation and the evaluation | Stage 2: the same annotator on recorded clips and on simulator frames (our existing rollout videos), with node-type counts, text-embedding distributions and object correctness compared |
+| Training graphs must match evaluation graphs | **One System 2 service** (same model revision, engine, prompt, image preprocessing, frame sampling, period, decoding) is used by both the annotation and the evaluation. The decoding is being chosen (greedy looped in stage 1; instruct and thinking under test) | Stage 2: the same annotator on recorded clips and on simulator frames (our existing rollout videos), with node-type counts, text-embedding distributions and object correctness compared |
 | Nothing generated at scale without review | Stages 1–3 below, each gated in code on a record of the previous stage | Contact sheets reviewed by the user and the agent against a checklist written first |
 | Cost | Measured before quoting (see "Speed") | Throughput probe |
 
-## Commands: who writes them, where (user, 2026-10-13)
+## Commands: who writes them, where (user, 2026-10-13; corrected the same day)
 
-- **The design (user, corrected 2026-10-13):** System 2 writes the command
-  nodes into the graph, and System 1 produces actions from the graph,
-  commands included. Commands therefore cross from System 2 to System 1, in
-  training and at evaluation.
-  - **Training:** belief nodes are Qwen's causal answer; command nodes are
-    the player's actual next second (hindsight). System 1 learns by
+- **The design (user):** System 2 writes the command nodes into the graph,
+  and System 1 produces actions from the graph, commands included. Commands
+  therefore cross from System 2 to System 1, in training and at evaluation.
+  - **Training:** belief nodes are Qwen's causal answer. **Command nodes are
+    written by Qwen from the next second of footage** (what the player did
+    over it), with their links into the beliefs. System 1 learns by
     behavioural cloning to act on commands in the context of beliefs and
     frames.
-  - **Evaluation:** Qwen (System 2) writes both. Nobody has the future, so
-    its commands are its own causal choice.
+  - **Evaluation:** Qwen writes both. Nobody has the future, so its commands
+    are its own choice from the frames up to now.
+  - **Why Qwen in both:** the commands System 1 trains on and the ones it
+    gets at evaluation then come from the same writer, in the same style.
+    Commands computed from the labels (as first built) differed from what
+    Qwen writes, so System 1 would have met a different kind of command at
+    evaluation. *(First recorded wrongly as "command nodes are the player's
+    actual next second (hindsight)" from the labels; corrected by the user.)*
 - **Qwen is frozen (user, 2026-10-13).** It is taken to be a capable general
   reasoner that, given its memory and the last period's frames, writes
   reasonable belief and command nodes zero-shot. Training is for System 1
   only: it learns to turn whatever graph Qwen writes into useful actions.
-- **Consequences, as built:**
-  - **Qwen writes the whole graph, commands included, in the annotation
-    too.** For training, its commands are replaced by the hindsight ones.
-    The replaced commands are kept: how often Qwen's causal command matches
-    what the player did next is then known for free, before any training.
-    It indicates how good test-time commands will be. It describes System
-    2's commands, not a policy.
-  - **Commands use a fixed vocabulary that Qwen chooses from,** so a test
-    command is always a phrase System 1 has seen in training. Free-text
-    commands would be new to System 1.
-  - **System 1 will trust commands strongly.** In training they always match
-    what is done next. Command dropout (0.3, as T3) also teaches it to act
-    from beliefs and frames when no command is given.
+- **The measure (user, 2026-10-13):** Qwen is not expected to reproduce the
+  labels' exact combination of actions from video; what matters is that its
+  commands generally track what the player did. Built as per-action channels
+  (camera left/right, camera up/down, moving forward, attack, use, jump,
+  inventory), each scored by balanced accuracy against the labels, with
+  chance at 1/k. Both the footage commands (training) and the causal choice
+  (evaluation) are scored. *(The first stage-1 run used exact equality of
+  the phrase sets, which the user rejected.)*
+- **As built (agent proposals, for review):**
+  - Three calls per tick: belief (causal frames), commands from footage
+    (frames now, +0.4 s, +1 s), and the causal choice (the belief call's
+    frames; measuring only). One command template; the two modes differ
+    only in what the frames are said to show and the sentence that asks.
+  - A fixed vocabulary, with only some heads taking arguments: "turn camera"
+    and "move cursor" take a direction and a manner, "walk" a direction, the
+    rest none. A head given an argument it does not take keeps the head and
+    drops the argument.
 
 ## Speed: research so far (2026-10-13)
 
@@ -208,7 +229,7 @@ train/test difference that the earlier experiments had.
 
 | Stage | Change | Check |
 |---|---|---|
-| S0 | E4.1 (built; see e4-design.md) | Sheep baseline |
+| S0 | *(Superseded: the user decided E4.1 is not run; E5's non-GNN baseline is arm A)* | — |
 | S1 | Task token → Qwen's task, subgoal and object nodes | Sheep must hold |
 | S2 | Full graph; arms A, B, C | Sheep, plus a mob held out of training |
 | S3 | Qwen memory on a custom multi-step task | Only with the user's approval (outside the published suite) |
@@ -263,3 +284,70 @@ cases.
   - **ANNOTATE:** `belief_valid` ≥ 0.9.
 - **Stop:** no LOADED line by 12 min, any OOM or traceback, or the first
   belief batch mostly truncated or invalid.
+
+## Audit against the user's decisions (2026-10-13)
+
+The user asked for all E5 code to be checked against the actual design.
+Done by a separate read-only review and checked against the code before
+acting.
+
+**Fixed (no new decision needed):**
+
+- **Commands from footage** (above), and the per-action measure.
+- **An invalid belief answer wiped Qwen's memory** to "nothing yet" (20% of
+  ticks in the greedy run). It now keeps the previous memory.
+- **Memory limit:** the user's limit is 512 tokens; the code had 350 words
+  "about 512 tokens", never measured. Measured on stage 1's memories with
+  Qwen's tokenizer: 1.26 tokens per word (median), 1.68 at most, so 350 words
+  could reach 586 tokens. Now 300 words (at most about 504).
+- **Prompt timing:** the belief prompt said "about half a second apart";
+  the frames are 0.4 s apart and repeat at a clip's start. It now says
+  "spread over the last second (at the start, the same screenshot may
+  repeat)".
+- **Slot numbers** are now asked for on the LAST image, as boxes are.
+- **Record contradictions** above: the tracker, the fixed command edges, the
+  E4.1 baseline row, and "greedy decoding" in the one-service row, each
+  marked as superseded or corrected.
+
+**Open: the user's decision is needed (nothing changed):**
+
+1. **The belief schema as built was never put to the user.** The table
+   above proposed `task`, `subgoal`, `object`, `state` with sentence
+   examples. The code (`mcgnn/graphs/schema.py`, stage 0) has:
+   - node types: `task`, `subgoal`, `object`, `property`, `location`,
+     `event`;
+   - belief edges: `part_of`, `needs`, `target_of`, `property_of`,
+     `location_of`, `event_of`;
+   - command edges: `direction_of`, `manner_of`, `serves`, `acts_on`;
+   - at most 4 words per node and 40 nodes per graph.
+2. **Edge direction.** The user described the flow as task → subgoal →
+   object → command. Every edge as built points the other way (subgoal →
+   task, object → subgoal, command → belief, argument → command). In arms B
+   and C, messages follow edges, so this decides which way information
+   moves. Options: reverse, both directions, or as written. Needed before
+   System 1 is built.
+3. **The first tick of every clip starts cold:** no memory, and one frame
+   shown three times. That is about 1 in 5 training graphs; at evaluation
+   memory runs over the whole episode. Options: warm up from frames before
+   the clip window, drop tick 0 from training, or keep it.
+4. **The planned train-against-evaluation check was dropped.** Stage 1 was
+   planned with 3 simulator videos beside the recorded clips; it was built
+   with recorded clips only. That comparison is the planned check that
+   training graphs match evaluation graphs.
+5. **No E5 acceptance criteria yet.** The user's question ("stay as good as
+   E4-min on sheep while being general") is not written as outcomes in
+   `acceptance.md`, and stage 2's thresholds are not fixed.
+6. **Minor, not a design question:** the E4 training cache key depends on
+   `graphs/commands.py` through `instructions.button_masks`, so E5 edits
+   re-key E4 training (E4 runs are dropped, so nothing is lost now). Moving
+   `key_masks` to a neutral module would stop that coupling.
+
+**Checked and aligned:** beliefs causal (frames at or before the tick,
+asserted); memory chained per clip and rewritten each call, not a node
+System 1 sees; Qwen prompted to keep where it looked and where things went;
+no geometry facts, tracker, search sweep or box-size rule in the E5 path;
+object boxes from Qwen on the last frame, refreshed each call; Set-of-Mark
+numbering only when a menu is open; modifiers as nodes pointing to commands;
+commands linked into the belief graph; crafting and smelting in the sample;
+training-split clips only. System 1 for E5 (arms A, B, C; no task token;
+patch nodes per step, graph held 1 s) is not built yet.

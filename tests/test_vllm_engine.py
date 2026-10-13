@@ -49,6 +49,7 @@ class _LLM:
 
     def generate(self, requests, params, use_tqdm=False):
         self.params = params
+        self.requests = requests
         return [_Output([g]) for g in self.generations[: len(requests)]]
 
 
@@ -62,7 +63,8 @@ class _Processor:
 
     def apply_chat_template(self, messages, tokenize, add_generation_prompt, enable_thinking):
         end = ve.THINK_ON if enable_thinking else ve.THINK_OFF
-        return "<|im_start|>assistant\n" + end
+        texts = [c["text"] for m in messages for c in m["content"] if c["type"] == "text"]
+        return "<|im_start|>user\n" + "".join(texts) + "<|im_start|>assistant\n" + end
 
 
 @pytest.fixture(autouse=True)
@@ -147,11 +149,17 @@ def test_greedy_is_unseeded_argmax():
     assert params["presence_penalty"] == 0.0
 
 
-def test_command_answers_keep_the_reasoning_too():
+def test_command_calls_send_their_frames_and_keep_the_reasoning():
     beliefs = prompts.parse_belief(BELIEF, 64, 36).graph
-    answer = json.dumps({"edges": []})
-    text = "Nothing to link." + ve.THINK_END + answer
+    answer = json.dumps({"nodes": [{"id": "c1", "type": "command", "text": "attack"}], "edges": []})
+    text = "The player swings." + ve.THINK_END + answer
     engine = _engine("thinking", [_Done(text, [5, THINK_END_ID, 6])])
-    out = engine.commands(["Kill a sheep."], [beliefs], [[]])[0]
+    frames = [np.zeros((36, 64, 3), dtype=np.uint8)] * 3
+    out = engine.commands(["Kill a sheep."], [beliefs], [frames], "footage")[0]
     assert out.valid
     assert out.text == text
+    assert [n.text for n in out.graph.nodes] == ["attack"]
+    assert "footage" in engine.stats
+    request = engine.llm.requests[0]
+    assert len(request["multi_modal_data"]["image"]) == 3  # the footage is sent
+    assert "what you did over the next second" in request["prompt"]

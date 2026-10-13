@@ -8,15 +8,18 @@ E5 (features/system2-graph/e5-design.md, decisions of 2026-10-13). Each System
    answers the belief graph (``mcgnn.graphs.schema``) and a new memory.
    Causal: it sees nothing after the current step (``mcgnn.graphs.annotate``
    enforces this).
-2. **Command call** (text only): the task and the belief graph.
-   - ``choose`` (evaluation, and in the annotation for comparison): Qwen
-     writes command subgraphs from the fixed vocabulary
-     (``mcgnn.graphs.commands``) and links each command into its beliefs.
-   - ``link`` (training): the commands are given (what the player actually
-     did next), and Qwen only links them into its beliefs.
+2. **Command call** (images, the task and the belief graph): Qwen writes
+   command subgraphs from the fixed vocabulary (``mcgnn.graphs.commands``),
+   with only the arguments each head takes, and links each command into its
+   beliefs. Two modes, one template (user, corrected 2026-10-13):
+   - ``footage`` (training): the frames are now and the next second; Qwen
+     writes what the player did. These are the training graph's commands.
+   - ``choose`` (evaluation): the belief call's frames, up to now; Qwen
+     chooses what to do over the next second.
 
-   Both modes share one template and differ only in the commands paragraph,
-   so the links are made the same way in training and at evaluation.
+   They differ only in what the frames are said to show and in the one
+   sentence that asks, so commands and links are written the same way in
+   training and at evaluation, by the same writer.
 
 Engines (Hugging Face, vLLM) render the messages with Qwen's chat template,
 thinking off, and prefill the answer with the call's ``PREFIX``.
@@ -36,12 +39,16 @@ from mcgnn.graphs.schema import (
     COMMAND_TYPES,
     MAX_TEXT_WORDS,
     Graph,
+    Node,
     first_json_object,
     parse_edges,
     parse_nodes,
 )
 
-MEMORY_MAX_WORDS = 350  # about 512 tokens (user, 2026-10-13)
+# The user's limit is 512 tokens (2026-10-13). Measured on stage 1's memories with Qwen's
+# tokenizer: 1.26 tokens per word (median), 1.68 at most; 300 words stays under 512 even
+# at the most.
+MEMORY_MAX_WORDS = 300
 NO_MEMORY = "nothing yet"
 BELIEF_PREFIX = '{"nodes": ['
 COMMAND_PREFIX = "{"
@@ -52,13 +59,14 @@ _TYPES_TEXT = """\
 - "object": a thing in the world or in a menu that matters for the task (e.g. "sheep", \
 "oak planks"). If it is visible in the LAST image, give "bbox_2d": [x1, y1, x2, y2] \
 (x from 0 at the left edge to 1000 at the right, y from 0 at the top to 1000 at the \
-bottom). If it is on a numbered menu slot, give "slot": the number.
+bottom). If it is on a numbered menu slot in the LAST image, give "slot": the number.
 - "property": a quality of an object (e.g. "close", "far", "hurt", "running")
 - "location": where an object is (e.g. "left", "behind", "out of view", "in hotbar")
 - "event": something that just happened (e.g. "left the view", "was hit")"""
 
 BELIEF_PROMPT = """These are {n} consecutive first-person screenshots from Minecraft \
-(Java Edition), oldest first, about half a second apart. The crosshair is at the centre \
+(Java Edition), oldest first, spread over the last second (at the start, the same \
+screenshot may repeat). The crosshair is at the centre \
 of each. Menu slots, when a menu is open, may be marked with numbers.
 
 Your task: {task}
@@ -88,47 +96,59 @@ Reply with one JSON object and nothing else, for example:
 "type": "target_of"}}, {{"from": "n4", "to": "n3", "type": "location_of"}}], "memory": \
 "Task: mine iron ore. Iron ore ahead in the cave wall. Already looked left and right."}}"""
 
-COMMAND_PROMPT = """You are playing Minecraft (Java Edition).
+COMMAND_PROMPT = """These are {n} first-person screenshots from Minecraft (Java Edition), \
+oldest first, spread over about a second. {frames}
+
 Your task: {task}
 
 What you believe now, as a graph (node ids, types and texts; edges):
 {beliefs}
 
-{commands}
+{ask} Commands (texts must be exactly these):
+{vocabulary}
+Use as many commands as needed (e.g. turning and walking together), or none.
 
 Each command is a "command" node with its "direction" and "manner" nodes, joined by \
-"direction_of" and "manner_of" edges (from the argument to the command). Link each \
-command node into your beliefs with edges from the command:
+"direction_of" and "manner_of" edges (from the argument to the command). Only the \
+commands listed with directions or manners take them. Link each command node into your \
+beliefs with edges from the command:
 {links}
 
 Reply with one JSON object and nothing else, for example:
 {example}"""
 
-CHOOSE_PARAGRAPH = """Choose what to do over the next second. Commands (texts must be \
-exactly these):
-- command: {heads}
-- direction: {directions}
-- manner: {manners}
-Use as many commands as needed (e.g. turning and walking together), or none."""
+# What the frames show, and what is asked, per mode (the only differences between them).
+COMMAND_MODES = {
+    "footage": (
+        "The first is now; the others show what you did over the next second.",
+        "Write the commands that describe what you did over this second, as the "
+        "screenshots show it.",
+    ),
+    "choose": (
+        "The last is now.",
+        "Choose what to do over the next second.",
+    ),
+}
 
-LINK_PARAGRAPH = """These are the commands for the next second, already decided (do not \
-change, add or remove them):
-{given}
-Write only the edges that link them into your beliefs."""
-
-CHOOSE_EXAMPLE = (
+COMMAND_EXAMPLE = (
     '{"nodes": [{"id": "c1", "type": "command", "text": "turn camera"}, {"id": "c2", '
     '"type": "direction", "text": "right"}], "edges": [{"from": "c2", "to": "c1", '
     '"type": "direction_of"}, {"from": "c1", "to": "n2", "type": "acts_on"}]}'
 )
-LINK_EXAMPLE = '{"edges": [{"from": "c1", "to": "n2", "type": "acts_on"}]}'
 
 
-def command_prefix(beliefs: Graph) -> str:
-    """The id prefix for given command nodes: "c", unless Qwen used ids like "c1" for beliefs."""
-    import re
-
-    return "cmd" if any(re.fullmatch(r"c\d+", n.id) for n in beliefs.nodes) else "c"
+def _vocabulary_text() -> str:
+    """The command vocabulary as the prompt lists it: heads with the arguments they take."""
+    lines = []
+    for head, (directions, takes_manner) in cmd.HEAD_ARGUMENTS.items():
+        args = [f"direction {', '.join(f'{d!r}' for d in directions)}".replace("'", '"')]
+        if takes_manner:
+            args.append(f"manner {', '.join(f'{m!r}' for m in cmd.MANNERS)}".replace("'", '"'))
+        where = " (in a menu)" if head == "move cursor" else ""
+        lines.append(f'- "{head}"{where}: {"; ".join(args)}')
+    bare = [h for h in cmd.HEADS if h not in cmd.HEAD_ARGUMENTS]
+    lines.append("- no arguments: " + ", ".join(f'"{h}"' for h in bare))
+    return "\n".join(lines)
 
 
 def _bullets(table: dict[str, str]) -> str:
@@ -165,40 +185,27 @@ def _beliefs_for_prompt(beliefs: Graph) -> str:
     return json.dumps({"nodes": nodes, "edges": edges})
 
 
-def command_text(task: str, beliefs: Graph, given: list[cmd.Command] | None) -> str:
-    """The command call's text: ``given`` None chooses (evaluation), else links (training)."""
+def command_text(task: str, beliefs: Graph, mode: str, n_images: int) -> str:
+    """The command call's text, for ``mode`` in ``COMMAND_MODES`` (images come first)."""
+    frames, ask = COMMAND_MODES[mode]
     links = _bullets({k: v for k, v in COMMAND_EDGES.items() if k in ("serves", "acts_on")})
-    if given is None:
-        paragraph = CHOOSE_PARAGRAPH.format(
-            heads=", ".join(f'"{h}"' for h in cmd.HEADS),
-            directions=", ".join(f'"{d}"' for d in cmd.DIRECTIONS),
-            manners=", ".join(f'"{m}"' for m in cmd.MANNERS),
-        )
-        example = CHOOSE_EXAMPLE
-    else:
-        sub = cmd.command_graph(given, command_prefix(beliefs))
-        shown = {
-            "nodes": [{"id": n.id, "type": n.type, "text": n.text} for n in sub.nodes],
-            "edges": [{"from": a, "to": b, "type": t} for a, b, t in sub.edges],
-        }
-        paragraph = LINK_PARAGRAPH.format(given=json.dumps(shown) if sub.nodes else "(none)")
-        example = LINK_EXAMPLE
     return COMMAND_PROMPT.format(
+        n=n_images,
+        frames=frames,
         task=task,
         beliefs=_beliefs_for_prompt(beliefs),
-        commands=paragraph,
+        ask=ask,
+        vocabulary=_vocabulary_text(),
         links=links,
-        example=example,
+        example=COMMAND_EXAMPLE,
     )
 
 
-def command_messages(
-    task: str, beliefs: Graph, given: list[cmd.Command] | None
-) -> list[dict[str, Any]]:
-    """Chat messages of the command call (text only)."""
-    return [
-        {"role": "user", "content": [{"type": "text", "text": command_text(task, beliefs, given)}]}
-    ]
+def command_messages(task: str, beliefs: Graph, mode: str, n_images: int) -> list[dict[str, Any]]:
+    """Chat messages of the command call: ``n_images`` image slots, then the text."""
+    content: list[dict[str, Any]] = [{"type": "image"} for _ in range(n_images)]
+    content.append({"type": "text", "text": command_text(task, beliefs, mode, n_images)})
+    return [{"role": "user", "content": content}]
 
 
 @dataclass
@@ -245,41 +252,48 @@ class CommandAnswer:
     text: str
 
 
-def parse_command(text: str, beliefs: Graph, given: list[cmd.Command] | None) -> CommandAnswer:
+def parse_command(text: str, beliefs: Graph) -> CommandAnswer:
     """Parse a command answer (``COMMAND_PREFIX`` + generated text); never raises.
 
-    ``given`` None (choose): Qwen's command nodes, which must be in the
-    vocabulary, with their argument edges and links. Otherwise (link): the
-    given commands' subgraph, plus Qwen's ``serves``/``acts_on`` edges from
-    a command head to a belief node; anything else is dropped as a problem.
+    Keeps Qwen's command-vocabulary nodes, the argument edges each head takes
+    (``mcgnn.graphs.commands.HEAD_ARGUMENTS``: "attack" ← "forward" keeps
+    "attack" and drops the argument), and links from a command head to a
+    belief node. Everything else, including argument nodes left attached to
+    no command, is dropped and listed in ``problems``.
     """
     try:
         obj = first_json_object(text)
     except (ValueError, TypeError):
-        base = cmd.command_graph(given, command_prefix(beliefs)) if given is not None else Graph()
-        base.problems.append("not one JSON object")
-        return CommandAnswer(base, False, text)
-    link_types = ("serves", "acts_on")
-    if given is None:
-        nodes, problems = parse_nodes(
-            obj.get("nodes"), COMMAND_TYPES, 0, 0, known_ids=beliefs.ids()
-        )
-        vocab_bad = [n for n in nodes if n.text not in cmd.VOCABULARY]
-        problems += [f"node {n.id}: {n.text!r} is not in the command vocabulary" for n in vocab_bad]
-        sub = Graph([n for n in nodes if n not in vocab_bad])
-    else:
-        sub, problems = cmd.command_graph(given, command_prefix(beliefs)), []
-    ids = sub.ids() | beliefs.ids()
-    edges, edge_problems = parse_edges(obj.get("edges"), tuple(COMMAND_EDGES), ids)
-    heads = {n.id for n in sub.nodes if n.type == "command"}
-    kept = list(sub.edges) if given is not None else []
+        return CommandAnswer(Graph(problems=["not one JSON object"]), False, text)
+    nodes, problems = parse_nodes(obj.get("nodes"), COMMAND_TYPES, 0, 0, known_ids=beliefs.ids())
+    vocab_bad = [n for n in nodes if n.text not in cmd.VOCABULARY]
+    problems += [f"node {n.id}: {n.text!r} is not in the command vocabulary" for n in vocab_bad]
+    nodes = [n for n in nodes if n not in vocab_bad]
+    by_id = {n.id: n for n in nodes}
+    heads = {n.id for n in nodes if n.type == "command"}
+    edges, edge_problems = parse_edges(
+        obj.get("edges"), tuple(COMMAND_EDGES), set(by_id) | beliefs.ids()
+    )
+    kept: list[tuple[str, str, str]] = []
     for a, b, t in edges:
-        is_link = t in link_types and a in heads and b in beliefs.ids()
-        is_argument = given is None and t not in link_types and a in sub.ids() and b in heads
-        if is_link or is_argument:
-            if (a, b, t) not in kept:
-                kept.append((a, b, t))
-        else:
+        if t in ("serves", "acts_on"):
+            fits = a in heads and b in beliefs.ids()
+        else:  # direction_of / manner_of: an argument into a head that takes it
+            fits = a in by_id and b in heads and _takes(by_id[b].text, by_id[a], t)
+        if not fits:
             problems.append(f"edge {a} -> {b} ({t}) does not fit this call")
-    sub.edges, sub.problems = kept, problems + edge_problems
-    return CommandAnswer(sub, True, text)
+        elif (a, b, t) not in kept:
+            kept.append((a, b, t))
+    attached = {a for a, _, t in kept if t in ("direction_of", "manner_of")}
+    loose = [n for n in nodes if n.type != "command" and n.id not in attached]
+    problems += [f"node {n.id}: {n.text!r} is not an argument of a command" for n in loose]
+    graph = Graph([n for n in nodes if n not in loose], kept, problems + edge_problems)
+    return CommandAnswer(graph, True, text)
+
+
+def _takes(head: str, argument: Node, edge_type: str) -> bool:
+    """Whether command ``head`` takes ``argument`` through an edge of ``edge_type``."""
+    directions, takes_manner = cmd.allowed_arguments(head)
+    if edge_type == "direction_of":
+        return argument.type == "direction" and argument.text in directions
+    return edge_type == "manner_of" and argument.type == "manner" and takes_manner

@@ -3,16 +3,17 @@
 A separate app file (AGENTS.md, "Manage complexity through folder structure").
 It includes the base app and reads the cached extractions it made.
 
-    uv run modal run --detach src/mcgnn/modal_e5.py::e5_stage1
+    uv run modal run --detach src/mcgnn/modal_e5.py::e5_stage1 --decodings instruct,thinking
 
 ``e5_stage1`` runs the two halves of a staged annotation and prints one
-summary:
+summary per decoding:
 
 1. ``e5_sample`` (CPU, the base image): about 20 training clips across event
    groups, decoded and checked against the stored labels
    (``mcgnn.stages.graph_sample``);
-2. ``e5_annotate`` (one H100, its own vLLM image): every tick through both
-   Qwen calls, then a throughput check (``mcgnn.stages.graph_annotate``).
+2. ``e5_annotate`` (one H100 per decoding, its own vLLM image): every tick
+   through the belief call and the two command calls (from footage, and by
+   choice), then a throughput check (``mcgnn.stages.graph_annotate``).
 
 Both are cached by key (config, code, inputs, model revision); a record is
 written last. Each has a timeout as its hard stop and ``retries=0``. The
@@ -176,16 +177,17 @@ def e5_annotate(sample_key: str, period: int = 5, decoding: str = "greedy") -> d
 def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, Any]:
     """Cost of annotating every training clip, from the bulk seconds per call.
 
-    Belief plus link calls on every tick; Qwen's own choice (for comparison)
-    is priced separately, at the link call's rate (both are text only).
+    A training tick needs the belief call and the footage call; the causal
+    choice (measuring only) is priced separately, at the footage call's rate
+    (both are command calls with three images).
     """
     bulk = annotated["bulk"]
-    per_tick = bulk["belief_bulk"]["seconds_per_call"] + bulk["link_bulk"]["seconds_per_call"]
-    seconds = per_tick * sample["full_ticks"]
+    footage = bulk["footage_bulk"]["seconds_per_call"]
+    seconds = (bulk["belief_bulk"]["seconds_per_call"] + footage) * sample["full_ticks"]
     rate = costs.estimate_cost(
         1.0, ANNOTATE_RES.gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024
     )
-    choose = bulk["link_bulk"]["seconds_per_call"] * sample["full_ticks"]
+    choose = footage * sample["full_ticks"]
     return {
         "full_ticks": sample["full_ticks"],
         "gpu_hours": round(seconds / 3600, 2),  # on ANNOTATE_RES.gpu

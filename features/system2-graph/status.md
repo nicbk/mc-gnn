@@ -1109,3 +1109,42 @@
     head. Qwen's choose call sees no frames, attaches directions and
     manners to buttons ("attack forward fast", which hindsight never
     produces), and gives the same first-tick answer for different clips.
+- **2026-10-13 (commands from footage, per-action measure, audit fixes; built,
+  free; not launched):**
+  - **Design correction (user):** Qwen writes the training commands from the
+    next second's footage, not code from the labels; exact matching of
+    Qwen's commands against the labels' combinations is the wrong measure,
+    what matters is that they track. `e5-design.md` corrected ("Commands",
+    and the lines that said otherwise).
+  - **Built:**
+    - three calls per tick (`mcgnn/graphs/annotate.py`): belief (causal);
+      `footage` (frames now, +0.4 s, +1 s: `future_frame_steps`), the
+      training commands; `choose` (the belief call's frames), measuring
+      only. The link-only call and the given-commands path are removed.
+    - one command template, images first (`prompts.COMMAND_MODES`); the
+      vocabulary lists which heads take arguments (`HEAD_ARGUMENTS`); a
+      head given an argument it does not take keeps the head, the argument
+      is dropped.
+    - `mcgnn/graphs/tracking.py`: per-action channels, balanced accuracy
+      against chance (1/k), for both footage and chosen commands. Labels are
+      kept on each record only for this (`label_phrases`,
+      `commands.labels`).
+    - throughput check and projection now use belief + footage calls;
+      `scripts/review_graphs.py` shows the footage frames beside the
+      commands (checked on a fake annotation).
+  - **Audit** (separate read-only review, findings checked before acting;
+    full list in `e5-design.md`, "Audit"). Fixed: invalid belief answers no
+    longer wipe memory; memory limit 300 words (measured 1.26–1.68 tokens per
+    word on stage 1's memories, so ≤ 512 tokens); prompt frame timing; slot
+    numbers on the last image; contradictions in the record. Open for the
+    user: belief schema, edge direction, cold first tick, the dropped
+    simulator-frame check, E5 acceptance criteria.
+  - **Cache safety:** data keys unchanged (extracts `b9ddf4c6…`/`812311e6…`,
+    packs, targets). The E4 train key changed (`dc2f6b3f…` → `352d8bfa…`,
+    through `instructions.button_masks`); E4 runs are dropped. A ruff run
+    over `src/mcgnn` reformatted `data/gamewam.py`; restored byte-identical
+    at once (keys rechecked), and the file is now excluded from ruff in
+    `pyproject.toml` because the cache keys hash it.
+  - **Tests:** 168 pass; ruff clean. `test_guidance` failed once in three
+    full-suite runs (exact equality of two forward passes, an existing
+    test; not touched here).

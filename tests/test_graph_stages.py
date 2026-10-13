@@ -99,7 +99,18 @@ def _fake_extraction(root: Path) -> tuple[Path, Path, Path]:
     return extract, labels, packs
 
 
-LINK_ANSWER = '{"edges": [{"from": "c1", "to": "n2", "type": "acts_on"}]}'
+# Qwen's commands in the fake: turning left fast and walking forward, linked to the sheep.
+COMMAND_ANSWER = json.dumps({
+    "nodes": [{"id": "c1", "type": "command", "text": "turn camera"},
+              {"id": "c2", "type": "direction", "text": "left"},
+              {"id": "c3", "type": "manner", "text": "fast"},
+              {"id": "c4", "type": "command", "text": "walk"},
+              {"id": "c5", "type": "direction", "text": "forward"}],
+    "edges": [{"from": "c2", "to": "c1", "type": "direction_of"},
+              {"from": "c3", "to": "c1", "type": "manner_of"},
+              {"from": "c5", "to": "c4", "type": "direction_of"},
+              {"from": "c1", "to": "n2", "type": "acts_on"}],
+})  # fmt: skip
 
 
 class _Engine:
@@ -125,17 +136,16 @@ class _Engine:
         })  # fmt: skip
         return [prompts.parse_belief(text, 64, 36) for _ in images]
 
-    def commands(self, tasks, beliefs, given):
-        self._count("choose" if all(g is None for g in given) else "link", len(beliefs))
-        return [
-            prompts.parse_command(LINK_ANSWER, b, g) for b, g in zip(beliefs, given, strict=True)
-        ]
+    def commands(self, tasks, beliefs, images, mode):
+        assert all(len(frames) == 3 for frames in images)
+        self._count(mode, len(beliefs))
+        return [prompts.parse_command(COMMAND_ANSWER, b) for b in beliefs]
 
     def stats_dict(self):
         return {k: v.as_dict() for k, v in self.stats.items()}
 
 
-def test_sample_then_annotate_end_to_end(tmp_path: Path):
+def test_sample_then_annotate_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from mcgnn.stages import graph_annotate, graph_sample
 
     extract, labels, packs = _fake_extraction(tmp_path)
@@ -159,18 +169,24 @@ def test_sample_then_annotate_end_to_end(tmp_path: Path):
     assert sheep["hindsight"][0][0] == ["turn camera", ["left"], "fast"]
     assert ["walk", ["forward"], None] in sheep["hindsight"][0]
 
-    graph_annotate.BULK = 7
+    monkeypatch.setattr(graph_annotate, "BULK", 7)
     result = graph_annotate.run(out, tmp_path / "annotation", _Engine(), 5)
     lines = (tmp_path / "annotation" / "records.jsonl").read_text().splitlines()
     rows = [json.loads(x) for x in lines]
     assert len(rows) == 9  # 3 clips × 3 ticks
-    assert result["quality"]["belief_valid"] == 1.0
-    assert result["quality"]["ticks_with_commands_linked"] == "9/9"
+    quality = result["quality"]
+    assert quality["belief_valid"] == quality["written_valid"] == quality["chosen_valid"] == 1.0
+    assert quality["ticks_with_written_commands_linked"] == "9/9"
     assert result["calls"]["belief"]["calls"] == 9
-    assert result["bulk"]["belief_bulk"]["calls"] == 7
-    assert result["bulk"]["link_bulk"]["calls"] == 7
+    assert result["calls"]["footage"]["calls"] == result["calls"]["choose"]["calls"] == 9
+    assert result["bulk"]["belief_bulk"]["calls"] == result["bulk"]["footage_bulk"]["calls"] == 7
     table_rows = [r for r in rows if r["clip_id"] == "c-table"]
-    assert table_rows[2]["hindsight_phrases"][0].startswith("move cursor")  # menu open at step 10
+    assert table_rows[2]["label_phrases"][0].startswith("move cursor")  # menu open at step 10
+    # The fake always turns left: it agrees with the player's left turns, so the camera
+    # channel scores its recall of "left" (1) and of the other labels the player showed (0).
+    camera = quality["tracking"]["written"]["channels"]["camera_x"]
+    assert camera["recall"].get("left") == 1.0
+    assert all(r == 0.0 for label, r in camera["recall"].items() if label != "left")
 
 
 def test_choose_is_seeded_and_disjoint():

@@ -1,4 +1,4 @@
-"""System 2 for E5 on vLLM: the two calls of ``mcgnn.graphs.prompts``, batched.
+"""System 2 for E5 on vLLM: the calls of ``mcgnn.graphs.prompts``, batched.
 
 Why vLLM (features/system2-graph/e5-design.md, "Speed"): the Hugging Face path
 runs Qwen3.5's Gated DeltaNet layers on a slow PyTorch fallback (``fla`` does
@@ -53,7 +53,6 @@ if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
 
-    from mcgnn.graphs import commands as cmd
     from mcgnn.graphs.schema import Graph
 
 # Read by vLLM's engine-core process, which inherits this process's environment
@@ -262,19 +261,23 @@ class VllmEngine:
         self,
         tasks: list[str],
         beliefs: list[Graph],
-        given: list[list[cmd.Command] | None],
+        images: list[list[npt.NDArray[np.uint8]]],
+        mode: str,
     ) -> list[prompts.CommandAnswer]:
-        """Command calls (``given`` None chooses, else links); text only."""
-        requests = [
-            {"prompt": self.render(prompts.command_messages(t, b, g), prompts.COMMAND_PREFIX)}
-            for t, b, g in zip(tasks, beliefs, given, strict=True)
-        ]
-        kind = "choose" if all(g is None for g in given) else "link"
-        answers = self._generate(kind, requests, COMMAND_MAX_TOKENS)
+        """Command calls in ``mode`` (``prompts.COMMAND_MODES``), one per clip; stats per mode."""
+        from PIL import Image
+
+        requests = []
+        for task, belief, frames in zip(tasks, beliefs, images, strict=True):
+            messages = prompts.command_messages(task, belief, mode, len(frames))
+            text = self.render(messages, prompts.COMMAND_PREFIX)
+            pil = [Image.fromarray(f) for f in frames]
+            requests.append({"prompt": text, "multi_modal_data": {"image": pil}})
+        answers = self._generate(mode, requests, COMMAND_MAX_TOKENS)
         prefix = self._prefix(prompts.COMMAND_PREFIX)
         return [
-            dataclasses.replace(prompts.parse_command(prefix + a, b, g), text=prefix + raw)
-            for (a, raw), b, g in zip(answers, beliefs, given, strict=True)
+            dataclasses.replace(prompts.parse_command(prefix + a, b), text=prefix + raw)
+            for (a, raw), b in zip(answers, beliefs, strict=True)
         ]
 
     def stats_dict(self) -> dict[str, Any]:

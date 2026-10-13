@@ -285,6 +285,39 @@ def parse_nodes(
     return nodes, problems
 
 
+def controller_aliases(raw_nodes: Any, raw_edges: Any) -> tuple[Any, Any, list[str]]:
+    """Read nodes Qwen declared as the controller's as the controller's nodes themselves.
+
+    Told of the ``VISION`` and ``ACTION`` nodes, Qwen often lists them among
+    its own nodes under ids of its own (stage 1, 2026-10-13: ``{"id": "n7",
+    "type": "vision"}`` in most answers) and routes through those ids. Such a
+    node (type or id ``VISION`` or ``ACTION``) is removed and its id in the
+    edges replaced by the controller's, so the routing Qwen meant is kept.
+    Returns the nodes and edges to parse, and a note per node taken.
+    """
+    if not isinstance(raw_nodes, list):
+        return raw_nodes, raw_edges, []
+    alias: dict[Any, str] = {}
+    kept, notes = [], []
+    for item in raw_nodes:
+        if isinstance(item, dict):
+            kind = next((c for c in CONTROLLER if c in (item.get("type"), item.get("id"))), None)
+            if kind is not None:
+                alias[item.get("id")] = kind
+                notes.append(f"node {item.get('id')}: taken as the controller's {kind!r} node")
+                continue
+        kept.append(item)
+    if isinstance(raw_edges, list) and alias:
+        spelled = [_spelled_out(e) if isinstance(e, dict) else e for e in raw_edges]
+        raw_edges = [
+            {**e, **{k: alias.get(e[k], e[k]) for k in ("from", "to") if k in e}}
+            if isinstance(e, dict)
+            else e
+            for e in spelled
+        ]
+    return kept, raw_edges, notes
+
+
 def keep_shown_slots(graph: Graph, shown: set[str]) -> None:
     """Drop, from ``graph``'s nodes, any slot whose letters were not on the close-up.
 
@@ -320,6 +353,7 @@ def parse_edges(
         if not isinstance(item, dict):
             problems.append("an edge is not an object")
             continue
+        item = _spelled_out(item)
         a, b, t = item.get("from"), item.get("to"), item.get("type")
         if a not in ids or b not in ids:
             problems.append(f"edge {a!r} -> {b!r}: unknown node")
@@ -353,6 +387,19 @@ def parse_edges(
         else:
             edges.append(edge)
     return edges, problems
+
+
+def _spelled_out(item: dict[str, Any]) -> dict[str, Any]:
+    """An edge written ``{"from": a, "<type>": b}``, read as ``{"from": a, "to": b, "type": ...}``.
+
+    Qwen writes this compact form in some answers (stage 1, 2026-10-13: 120
+    edges); with no "to" or "type" and one other key, the reading is
+    unambiguous. Any other edge is returned as it is.
+    """
+    others = [k for k in item if k != "from"]
+    if "to" in item or "type" in item or len(others) != 1 or not isinstance(item[others[0]], str):
+        return item
+    return {"from": item.get("from"), "to": item[others[0]], "type": others[0]}
 
 
 def _ends_fit(edge_type: str, source: str, target: str) -> bool:

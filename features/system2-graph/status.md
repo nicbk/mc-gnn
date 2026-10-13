@@ -1575,3 +1575,39 @@
     0; footage camera up/down ≥ 0.8.
   - **Stop if:** no model load by 12 min, an OOM or traceback, or the
     first belief batch mostly cut off or invalid.
+- **2026-10-13 (stage 1 result; app `ap-fHGjwOmFpaT4iCfcQWDsse`, 21:41–21:49
+  UTC, stopped; sample `7f5f1a8f62d03e38`, annotations `a9bf11a355d5d858`):**
+  - **Cost** about $0.43 (Modal's estimate) plus cents for the sample;
+    spend so far about $48.2. Belief answers are longer (485 output tokens
+    against 330: routing edges, more nodes), so full annotation is now
+    projected at $11.12 ($15.79 with the choice), up from $9.67.
+  - **Against the expectations:**
+    - belief valid 0.974, footage and choose 1.0 (met); no boxes written;
+    - slots: none named that were not shown (met); the hotbar slot named
+      on 18 of 79 ticks without a menu (**not met**); Qwen also wrote 46
+      nodes of its own type "slot" (text "B") instead of the slot field;
+    - routing as parsed in the run: vision on 74% of ticks (**not met**)
+      because of a parser defect (below); re-parsed: vision on **98%** of
+      ticks (3.6 per tick), Qwen's own action edges 1.05 per tick, the
+      fallback 3.5 per tick, mostly objects linked to no command (231 of
+      343 objects);
+    - footage camera up/down 0.92 (met), others 0.88–1.0;
+    - **choose: "attack" nearly every second.** Attack held on 66 of 80
+      consecutive pairs (player 26); turning almost gone (same 2, flipped
+      0, start-stop 11, neither 67; before: 4 / 0 / 23 / 53); its
+      tracking at chance on every channel. It chose "attack" at first
+      ticks too, without history. Several prompts changed since the last
+      run, so the history is not the only possible cause.
+    - edge directions: 9.7% of default belief edges reversed (was 6.0%;
+      mostly `location_of` written object → location), footage links 17%
+      (was 9.9%).
+  - **Parser defects found and fixed (free; the run's answers re-parsed):**
+    Qwen listed "vision" and "action" as its own nodes (type "vision",
+    id "n7") and routed through those ids, so those edges were dropped:
+    now read as the controller's nodes (`schema.controller_aliases`).
+    Qwen also wrote 120 edges as `{"from": a, "<type>": b}`: now read
+    (`schema._spelled_out`). Lost belief edges: 215 → 7. The routing
+    paragraph now says to write "vision" and "action" directly as edge
+    ends, not as nodes. Tests: 209 pass.
+  - **Also seen:** 6 of 115 memories (mostly first ticks) copy prompt text
+    ("After the screenshots comes a close-up…").

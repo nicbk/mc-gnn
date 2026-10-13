@@ -46,6 +46,7 @@ from mcgnn.graphs.schema import (
     VISION,
     Graph,
     Node,
+    controller_aliases,
     first_json_object,
     parse_edges,
     parse_nodes,
@@ -106,7 +107,8 @@ ROUTING = (
     f'the screen, and "{ACTION}", what the controller does. Draw an edge from "{VISION}" to '
     "each of your nodes the controller should find or check on the screen, and an edge from "
     f'a node to "{ACTION}" when it should directly shape what the controller does. The '
-    f'commands you give later are always linked to "{ACTION}".'
+    f'commands you give later are always linked to "{ACTION}". Do not list these two among '
+    f'your nodes: write "{VISION}" and "{ACTION}" directly as the ends of those edges.'
 )
 
 CUSTOM_TYPES = (
@@ -412,11 +414,12 @@ def parse_belief(text: str, width: int, height: int) -> BeliefAnswer:
         obj = first_json_object(text)
     except (ValueError, TypeError):
         return BeliefAnswer(Graph(problems=["not one JSON object"]), None, False, text)
-    nodes, problems = parse_nodes(obj.get("nodes"), BELIEF_TYPES, width, height, custom=True)
+    raw_nodes, raw_edges, taken = controller_aliases(obj.get("nodes"), obj.get("edges"))
+    nodes, problems = parse_nodes(raw_nodes, BELIEF_TYPES, width, height, custom=True)
     graph = Graph(nodes)
     types = {n.id: n.type for n in nodes} | {c: c for c in CONTROLLER}  # routing ends
-    edges, edge_problems = parse_edges(obj.get("edges"), tuple(BELIEF_EDGES), types, custom=True)
-    graph.edges, graph.problems = edges, problems + edge_problems
+    edges, edge_problems = parse_edges(raw_edges, tuple(BELIEF_EDGES), types, custom=True)
+    graph.edges, graph.problems = edges, taken + problems + edge_problems
     memory = obj.get("memory")
     if isinstance(memory, str) and memory.strip():
         words = memory.split()

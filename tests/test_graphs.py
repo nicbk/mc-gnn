@@ -959,3 +959,31 @@ def test_slot_patches_follow_the_encoders_grid():
     assert slot_patches(Slot("A", 0, 0, 18), 640, 360) == (0,)  # inside one 20 px patch
     assert slot_patches(Slot("B", 10, 10, 20), 640, 360) == (0, 1, 32, 33)  # a quarter each
     assert slot_patches(Slot("C", 17, 0, 18), 640, 360) == (1,)  # 3 of 18 px on patch 0: too few
+
+
+def test_controller_nodes_qwen_declares_are_read_as_the_controllers():
+    # Stage 1 (2026-10-13): Qwen listed "vision" and "action" as its own nodes, under ids
+    # of its own, and routed through those ids; the edges were lost until read this way.
+    text = json.dumps({
+        "nodes": [{"id": "n1", "type": "object", "text": "sheep"},
+                  {"id": "n7", "type": "vision", "text": "screen"},
+                  {"id": "n8", "type": "action", "text": "attack"}],
+        "edges": [{"from": "n7", "type": "shows", "to": "n1"},
+                  {"from": "n1", "informs": "n8"}],
+        "memory": "m",
+    })  # fmt: skip
+    graph = prompts.parse_belief(text, 640, 360).graph
+    assert [n.id for n in graph.nodes] == ["n1"]
+    assert graph.edges == [("vision", "n1", "shows"), ("n1", "action", "informs")]
+    assert "node n7: taken as the controller's 'vision' node" in graph.problems
+
+
+def test_an_edge_written_with_its_type_as_the_key_is_read():
+    text = json.dumps({
+        "nodes": [{"id": "n1", "type": "subgoal", "text": "kill"},
+                  {"id": "n2", "type": "object", "text": "sheep"}],
+        "edges": [{"from": "n1", "targets": "n2"}, {"from": "n1", "to": "n2"}],
+        "memory": "m",
+    })  # fmt: skip
+    graph = prompts.parse_belief(text, 640, 360).graph
+    assert graph.edges == [("n1", "n2", "targets")]  # the second has no type: dropped

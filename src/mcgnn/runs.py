@@ -77,11 +77,17 @@ def stage_sources(module: str, package_dir: Path | None = None) -> list[Path]:
     Args:
         module: Dotted name inside the package, e.g. ``"mcgnn.stages.extract"``.
         package_dir: The package's root directory (defaults to this package).
+
+    Raises:
+        ModuleNotFoundError: ``module``, or a package module it imports, has no
+            source file (see ``_require_sources``).
     """
     root = package_dir or Path(__file__).resolve().parent
     package = root.name
     seen: set[Path] = set()
     pending = [module]
+    if _module_file(root, package, module) is None:
+        raise ModuleNotFoundError(f"{module}: no source file under {root}")
     while pending:
         name = pending.pop()
         path = _module_file(root, package, name)
@@ -90,7 +96,10 @@ def stage_sources(module: str, package_dir: Path | None = None) -> list[Path]:
         seen.add(path)
         parts = name.split(".")
         pending.extend(".".join(parts[:i]) for i in range(1, len(parts)))  # parent packages
-        pending.extend(_package_imports(path, package))
+        for base, candidates in _package_imports(path, package):
+            _require_sources(root, package, path, base, candidates)
+            pending.append(base)
+            pending.extend(candidates)
     return sorted(seen)
 
 
@@ -106,21 +115,46 @@ def _module_file(root: Path, package: str, name: str) -> Path | None:
     return None
 
 
-def _package_imports(path: Path, package: str) -> list[str]:
-    """Dotted names of package modules imported by the file at ``path``.
+def _require_sources(
+    root: Path, package: str, importer: Path, base: str, candidates: list[str]
+) -> None:
+    """Raise unless the modules that ``importer`` imports have source files.
 
-    ``from mcgnn.x import y`` yields both ``mcgnn.x`` and ``mcgnn.x.y``,
-    because ``y`` may be a submodule; names that are not modules are dropped
-    later by ``_module_file``.
+    A missing file must fail here: skipping it would silently give a different
+    hash, i.e. a cache key that points at no cached result (a checkout without
+    ``src/mcgnn/data/`` did exactly that, 2026-10-13).
     """
-    names: list[str] = []
+    where = importer.relative_to(root)
+    if _module_file(root, package, base) is not None:
+        return  # each candidate is a submodule or a name defined in ``base``
+    if not _is_namespace(root, base):
+        raise ModuleNotFoundError(f"{where} imports {base}: no source file")
+    # A namespace package (no __init__.py) defines no names: each is a submodule.
+    for name in candidates:
+        if _module_file(root, package, name) is None:
+            raise ModuleNotFoundError(f"{where} imports {name}: no source file")
+
+
+def _is_namespace(root: Path, name: str) -> bool:
+    """Whether dotted ``name`` is a directory of the package without an ``__init__.py``."""
+    return root.joinpath(*name.split(".")[1:]).is_dir()
+
+
+def _package_imports(path: Path, package: str) -> list[tuple[str, list[str]]]:
+    """The package modules imported by the file at ``path``, as ``(base, candidates)``.
+
+    ``base`` must be a module of the package: ``mcgnn.x`` for both ``import
+    mcgnn.x`` and ``from mcgnn.x import y``. ``candidates`` may or may not be
+    modules: ``mcgnn.x.y`` is a submodule if such a file exists, and otherwise
+    a name defined in ``mcgnn.x`` (dropped later by ``_module_file``).
+    """
+    found: list[tuple[str, list[str]]] = []
     for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
         if isinstance(node, ast.Import):
-            names.extend(alias.name for alias in node.names)
+            found.extend((alias.name, []) for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            names.append(node.module)
-            names.extend(f"{node.module}.{alias.name}" for alias in node.names)
-    return [n for n in names if n == package or n.startswith(package + ".")]
+            found.append((node.module, [f"{node.module}.{alias.name}" for alias in node.names]))
+    return [(b, c) for b, c in found if b == package or b.startswith(package + ".")]
 
 
 def _hash_files(root: Path, paths: list[Path]) -> str:

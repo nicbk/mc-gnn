@@ -1,4 +1,4 @@
-"""Command subgraphs: the fixed vocabulary, and the training commands from the next second.
+"""Command subgraphs: the fixed vocabulary, and what the player did, from the labels.
 
 E5 (features/system2-graph/e5-design.md). A command is a ``command`` head
 node with ``direction`` and ``manner`` argument nodes, joined by fixed edges
@@ -8,13 +8,21 @@ node with ``direction`` and ``manner`` argument nodes, joined by fixed edges
 
 The words are shared across heads ("left" for the camera, walking and the
 menu cursor), so what System 1 learns about one combination can carry over
-to another.
+to another. Only some heads take arguments (``HEAD_ARGUMENTS``): a camera
+turn has a direction and a manner, "attack" has neither.
 
-**Training commands come from the future** (user decision, 2026-10-13): at a
-System 2 tick at step ``t`` they describe what the player actually did over
-steps ``t … t + period - 1`` (the next second), from the extracted labels.
-They are exact by construction; ``clip_commands`` is checked on known action
-arrays in ``tests/test_graphs.py``.
+**Qwen writes the commands, in training too** (user, corrected 2026-10-13):
+in training it watches the next second of footage and writes what the player
+did; at evaluation it chooses from the frames up to now. Both come from the
+same writer, so System 1 sees the same kind of commands in both.
+
+**The labels only measure.** ``clip_commands`` reads what the player did
+over steps ``t … t + period - 1`` from the extracted labels. It is never a
+training input: ``channels`` reduces both these and Qwen's commands to
+coarse per-action channels (``mcgnn.graphs.tracking``), so the measure is
+whether Qwen's commands track what the player did, not whether it repeats
+the labels' exact combinations. ``clip_commands`` is checked on known
+action arrays in ``tests/test_graphs.py``.
 
 Thresholds (degrees and shares of the period's ticks):
 
@@ -38,7 +46,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from functools import cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -60,6 +68,22 @@ HEADS = (
 DIRECTIONS = ("left", "right", "up", "down", "forward", "back")
 MANNERS = ("slow", "fast")
 VOCABULARY = HEADS + DIRECTIONS + MANNERS  # every text a command subgraph may contain
+TYPE_VOCABULARY = {"command": HEADS, "direction": DIRECTIONS, "manner": MANNERS}
+
+_TURN = ("left", "right", "up", "down")
+# The arguments each head takes: (directions, whether it takes a manner). Heads not
+# listed take none. The labels' commands (``period_commands``) keep to this too.
+HEAD_ARGUMENTS: dict[str, tuple[tuple[str, ...], bool]] = {
+    "turn camera": (_TURN, True),
+    "move cursor": (_TURN, True),
+    "walk": (("forward", "back", "left", "right"), False),
+}
+
+
+def allowed_arguments(head: str) -> tuple[tuple[str, ...], bool]:
+    """The directions ``head`` takes, and whether it takes a manner."""
+    return HEAD_ARGUMENTS.get(head, ((), False))
+
 
 _WALK = {"forward": "forward", "back": "back", "left": "left", "right": "right"}
 
@@ -80,6 +104,21 @@ class Command:
             raise ValueError(f"unknown direction in {self.directions}")
         if self.manner is not None and self.manner not in MANNERS:
             raise ValueError(f"unknown manner {self.manner!r}")
+        directions, takes_manner = allowed_arguments(self.head)
+        if any(d not in directions for d in self.directions):
+            raise ValueError(f"{self.head!r} does not take the direction(s) {self.directions}")
+        if self.manner is not None and not takes_manner:
+            raise ValueError(f"{self.head!r} does not take a manner")
+
+    def to_json(self) -> list[Any]:
+        """``[head, [directions], manner]``, as stored (``from_json`` reads it back)."""
+        return [self.head, list(self.directions), self.manner]
+
+    @classmethod
+    def from_json(cls, value: list[Any]) -> Command:
+        """The command ``to_json`` stored."""
+        head, directions, manner = value
+        return cls(head, tuple(directions), manner)
 
     def phrase(self) -> str:
         """The command as one line of text (for review sheets and prompts)."""
@@ -238,9 +277,8 @@ def command_graph(commands: list[Command], prefix: str = "c") -> Graph:
 def parse_command_graph(graph: Graph) -> tuple[list[Command], list[str]]:
     """The commands a command subgraph spells out, and anything outside the vocabulary.
 
-    Used on Qwen's own commands (its choice at evaluation, and the commands
-    it would have chosen in the annotation), so they can be compared with
-    the hindsight ones.
+    Used on Qwen's commands (from footage, or chosen), so they can be reduced
+    to ``channels`` and compared with what the player did.
     """
     problems: list[str] = []
     args: dict[str, tuple[list[str], list[str]]] = {
@@ -261,3 +299,47 @@ def parse_command_graph(graph: Graph) -> tuple[list[Command], list[str]]:
         except ValueError as e:
             problems.append(str(e))
     return commands, problems
+
+
+# Coarse per-action channels for measuring whether commands track what the player did
+# (``mcgnn.graphs.tracking``). Each maps a tick's commands to one label. The mouse and
+# its buttons are compared whether a menu is open or not ("click" is the attack
+# button, "move cursor" the camera's mouse), so a menu misjudged by one side does not
+# count as a different action.
+CHANNELS: dict[str, tuple[str, ...]] = {
+    "camera_x": ("left", "right", "none"),
+    "camera_y": ("up", "down", "none"),
+    "forward": ("yes", "no"),
+    "attack": ("yes", "no"),
+    "use": ("yes", "no"),
+    "jump": ("yes", "no"),
+    "inventory": ("yes", "no"),
+}
+
+
+def channels(commands: list[Command]) -> dict[str, str]:
+    """One label per ``CHANNELS`` entry for a tick's commands.
+
+    A camera axis given both ways (e.g. "left" and "right") is "none".
+    """
+    mouse = [c for c in commands if c.head in ("turn camera", "move cursor")]
+    turned = {d for c in mouse for d in c.directions}
+    heads = {c.head for c in commands}
+
+    def axis(a: str, b: str) -> str:
+        if (a in turned) == (b in turned):
+            return "none"
+        return a if a in turned else b
+
+    def yes(present: bool) -> str:
+        return "yes" if present else "no"
+
+    return {
+        "camera_x": axis("left", "right"),
+        "camera_y": axis("up", "down"),
+        "forward": yes(any(c.head == "walk" and "forward" in c.directions for c in commands)),
+        "attack": yes(bool(heads & {"attack", "click"})),
+        "use": yes(bool(heads & {"use", "right click"})),
+        "jump": yes("jump" in heads),
+        "inventory": yes(bool(heads & {"open inventory", "close inventory"})),
+    }

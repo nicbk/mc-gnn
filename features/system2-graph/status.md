@@ -974,3 +974,266 @@
     `266b0e46…`) and `system2_e4` would refuse to run. The cached targets
     `8c620827…`/`8df11dc3…` are untouched. E4 runs are dropped (user,
     2026-10-13), so this is left as is.
+- **2026-10-13 (resumed in a cloud session; free, nothing launched):**
+  - **Missing module:** `src/mcgnn/data/` (`gamewam.py`) is not in the
+    repository. The unanchored `data/` rule in `.gitignore` matched it. The
+    rule is now anchored (`/data/`, `/outputs/`); the module itself must be
+    committed from the machine that has it.
+  - **Affected:** `stages/prepare.py`, `stages/supplement.py`,
+    `stages/train.py`, the probe scripts, and tests `test_evaluation.py`,
+    `test_supplement.py`, `test_runs.py::test_split_is_by_player` and
+    `test_train.py::test_load_and_gather_windows_from_shards`. The E5
+    stage-1 path (`graph_sample`, `graph_annotate`, `modal_e5`) does not
+    import it.
+  - **Tests here** (`uv sync --extra train`, then MineStudio 1.1.6 with the
+    opencv override and `--prerelease=allow`): 145 pass; only the four
+    above fail. `ruff check src tests` is clean apart from two import-order
+    findings caused by the missing module.
+  - Modal credentials are set in this environment, so stage 1 can be
+    launched from here once approved.
+- **2026-10-13 (E5 stage 1 launched from the cloud session, user go-ahead;
+  failed in the CPU sample step, app `ap-QtMQTuq5cfUjv8wDzcxylE`):**
+  - **Launching Modal from a cloud session:** its credentials are
+    `MODAL_API_TOKEN_ID`/`MODAL_API_TOKEN_SECRET`, which Modal does not read;
+    pass them as `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET`. The session's HTTPS
+    proxy also needs `modal[api-proxy-support]` (`python-socks`) in the venv.
+    The first attempt failed on the token before reaching Modal (no cost).
+  - **Failure:** `e5_sample` found no clips (`np.concatenate` of an empty
+    list). Without `src/mcgnn/data/`, `runs.stage_sources` silently skipped
+    the missing module, so `data_keys()` gave extract keys `1e331a1f…` and
+    `21a482ee…` instead of `b9ddf4c6…` and `812311e6…`; neither exists on the
+    Volume. The GPU never started.
+  - **Cost:** at most about $0.02 (4 CPU, 16 GB, under 4 min of app life).
+    **Spend: about $45.2.**
+  - **Fixed (free):**
+    - `runs.stage_sources` raises `ModuleNotFoundError` when an imported
+      package module has no source file. Every stage hash that resolves is
+      unchanged (checked for every stage before and after). Tests:
+      `test_stage_sources_refuse_a_missing_module`,
+      `test_stage_sources_allow_names_defined_in_a_module`.
+    - `graph_sample.run` raises `FileNotFoundError` naming the directories
+      when they hold no training clips (test in `test_graph_stages.py`).
+  - **Tests here:** 143 pass. Every failure needs `mcgnn/data/gamewam.py`:
+    the two unimportable files, `test_runs.py` (2), `test_train.py` (1),
+    and 4 in `test_modal_app.py` that now refuse to compute keys without it
+    instead of computing wrong ones.
+  - **Blocked until `src/mcgnn/data/` is committed** from the machine that
+    has it. Then relaunch stage 1 (same estimate, about $0.5–0.7).
+- **2026-10-13 (`src/mcgnn/data/` committed by the user on `main`; merged; free):**
+  - `data_keys()` gives extracts `b9ddf4c6…`/`812311e6…` and packs
+    `ec62f86f…`/`3cc29781…` again; these and both labels results are on
+    the Volume. Targets keys are `ed80903f…`/`266b0e46…`, as noted above;
+    stage 1 does not read them.
+  - 158 tests pass; ruff clean except `data/gamewam.py` (TC003, E501, one
+    format). **Do not reformat it:** it is in the prepare, supplement and
+    train code hashes, so any edit re-keys every cached extraction.
+  - Stage 1 can be relaunched (awaiting go-ahead).
+- **2026-10-13 (E5 stage 1 relaunched, user go-ahead; app
+  `ap-AP6MaGIuVpyfwZXUCRGvpY`; failed in vLLM warmup, stopped itself):**
+  - **SAMPLE as expected:** key `544d1b94…`, 20 clips, 480 frames, 153 menu
+    frames, groups as planned, `full_ticks` 50,815; 24 s, about $0.002.
+  - **Annotate:** the model loaded, `torch.compile`, the profiling pass
+    (a full prefill through the model, FlashInfer GDN prefill included) and
+    CUDA-graph capture all completed. vLLM's sampler warmup then called
+    FlashInfer's top-k/top-p sampler, which FlashInfer compiles on first use:
+    `Could not find nvcc` (the image is `debian_slim`, no CUDA toolkit). The
+    app stopped at 15:40:37, 3 min after creation.
+  - **Cost:** at most about $0.20 (3 min H100 upper bound). **Spend: about
+    $45.4.**
+  - **Fix (free):** `VllmEngine` sets `VLLM_USE_FLASHINFER_SAMPLER=0`
+    (vLLM 0.30.0 `vllm/envs.py`; the sampler checks it in
+    `topk_topp_sampler.flashinfer_sampler_supported`) before starting the
+    engine. Decoding is greedy, so the PyTorch sampler gives the same
+    tokens. The GDN prefill backend is left as chosen: it ran without
+    compiling. Not chosen: a CUDA-devel image, which would compile on every
+    cold start.
+  - **Relaunch** reuses the cached sample; awaiting go-ahead.
+- **2026-10-13 (E5 stage 1 ran, user go-ahead; app `ap-f7JIFak72YeXyVQj4IlLdV`;
+  sample `544d1b94…` (cached), annotations `e985e2ed…`):**
+  - **Against the expected outputs:**
+    - LOADED 184.5 s (expected within about 5 min): met;
+    - belief output mean 567 tokens per call (expected 300–900): met;
+    - "few truncated": **not met**, 20/100 belief and 21/100 choose answers
+      hit the token limit; 70/192 in the bulk check;
+    - `belief_valid` ≥ 0.9: **not met, 0.80** (`chosen_valid` 0.79,
+      `linked_valid` 1.0).
+  - **Cause, from the raw answers** (`records.jsonl`): every invalid belief
+    and choose answer is one that hit the token limit (20/20, 21/21), and
+    every truncated belief answer is a repetition loop under greedy
+    decoding: the same node repeated until the limit (e.g. `"iron ore"`
+    with the same box as `n3` … `n27`). No valid answer failed the schema;
+    a few have single edges or nodes dropped.
+  - **Other numbers:** belief nodes median 6 (max 18); 2.3 links per tick;
+    commands linked on 76/95 ticks; 27 menu ticks with numbered slots;
+    Qwen's chosen command equals the player's hindsight command on 1/100
+    ticks.
+  - **Throughput (H100, bulk of 192):** belief 0.099 s/call, link 0.021
+    s/call. **Projection for all 50,815 training ticks:** 1.68 H100-hours,
+    about $7.27 ($8.53 with Qwen's own choice). The looping answers inflate
+    this (bulk output mean 685 tokens).
+  - **Cost:** about $0.36 (annotate estimate) + $0.002 (sample, earlier).
+    **Spend: about $45.8.**
+  - **Qwen3.5-9B model card** (huggingface.co/Qwen/Qwen3.5-9B): for
+    non-thinking mode it recommends temperature 0.7, top_p 0.8, top_k 20,
+    presence_penalty 1.5, and names `presence_penalty` (0–2) as the
+    setting against endless repetitions (it warns that higher values can
+    cause language mixing). It does not discuss greedy decoding.
+  - Fixed (free): the projection's `l4_hours` field is `gpu_hours` (it was
+    already priced at the H100 rate); `modal_e5` docstring says H100.
+  - **Next: the user decides how to stop the loops** before any full run.
+- **2026-10-13 (decodings to stop the loops, user decision; built, free; not launched):**
+  - The user asked to try two set-ups against greedy: the model card's
+    recommended non-thinking settings, and thinking mode.
+  - **Built:** `mcgnn.graphs.vllm_engine.DECODINGS`:
+    - `greedy` (the run above);
+    - `instruct`: thinking off, temperature 0.7, top_p 0.8, top_k 20,
+      presence_penalty 1.5;
+    - `thinking`: thinking on, temperature 1.0, top_p 0.95, top_k 20,
+      presence_penalty 1.5, with 3000 extra tokens per call for the
+      reasoning.
+    - Both sampled set-ups use seed 0 per request. Thinking answers are
+      parsed from after `</think>` (the chat template opens `<think>`;
+      checked on Qwen3.5-9B's own template), and an unclosed reasoning is
+      an invalid answer (`think_cut`). The reasoning stays in `raw`.
+  - `e5_annotate` takes `decoding` (in its key); `e5_stage1 --decodings
+    instruct,thinking` annotates the cached sample with each on its own
+    H100 in parallel. A failing decoding prints `FAILED` without losing the
+    others. GPU hard stop raised to 30 min (thinking runs longer).
+  - **Tests:** `tests/test_vllm_engine.py` (6, fake vLLM): the settings
+    that reach vLLM, a JSON object inside the reasoning is not taken as the
+    answer, an unclosed reasoning is invalid, the reasoning is kept.
+  - **Command match explained** (from `records.jsonl` of the greedy run):
+    training commands are hindsight (the link call); the 1/100 is Qwen's
+    own choice against them (exact set of phrases per tick). On the 79
+    valid choose answers: 1 shares an exact phrase, 13 share a command
+    head. Qwen's choose call sees no frames, attaches directions and
+    manners to buttons ("attack forward fast", which hindsight never
+    produces), and gives the same first-tick answer for different clips.
+- **2026-10-13 (commands from footage, per-action measure, audit fixes; built,
+  free; not launched):**
+  - **Design correction (user):** Qwen writes the training commands from the
+    next second's footage, not code from the labels; exact matching of
+    Qwen's commands against the labels' combinations is the wrong measure,
+    what matters is that they track. `e5-design.md` corrected ("Commands",
+    and the lines that said otherwise).
+  - **Built:**
+    - three calls per tick (`mcgnn/graphs/annotate.py`): belief (causal);
+      `footage` (frames now, +0.4 s, +1 s: `future_frame_steps`), the
+      training commands; `choose` (the belief call's frames), measuring
+      only. The link-only call and the given-commands path are removed.
+    - one command template, images first (`prompts.COMMAND_MODES`); the
+      vocabulary lists which heads take arguments (`HEAD_ARGUMENTS`); a
+      head given an argument it does not take keeps the head, the argument
+      is dropped.
+    - `mcgnn/graphs/tracking.py`: per-action channels, balanced accuracy
+      against chance (1/k), for both footage and chosen commands. Labels are
+      kept on each record only for this (`label_phrases`,
+      `commands.labels`).
+    - throughput check and projection now use belief + footage calls;
+      `scripts/review_graphs.py` shows the footage frames beside the
+      commands (checked on a fake annotation).
+  - **Audit** (separate read-only review, findings checked before acting;
+    full list in `e5-design.md`, "Audit"). Fixed: invalid belief answers no
+    longer wipe memory; memory limit 300 words (measured 1.26–1.68 tokens per
+    word on stage 1's memories, so ≤ 512 tokens); prompt frame timing; slot
+    numbers on the last image; contradictions in the record. Open for the
+    user: belief schema, edge direction, cold first tick, the dropped
+    simulator-frame check, E5 acceptance criteria.
+  - **Cache safety:** data keys unchanged (extracts `b9ddf4c6…`/`812311e6…`,
+    packs, targets). The E4 train key changed (`dc2f6b3f…` → `352d8bfa…`,
+    through `instructions.button_masks`); E4 runs are dropped. A ruff run
+    over `src/mcgnn` reformatted `data/gamewam.py`; restored byte-identical
+    at once (keys rechecked), and the file is now excluded from ruff in
+    `pyproject.toml` because the cache keys hash it.
+  - **Tests:** 168 pass; ruff clean. `test_guidance` failed once in three
+    full-suite runs (exact equality of two forward passes, an existing
+    test; not touched here).
+- **2026-10-13 (the user's decisions on the audit; built, free; not launched):**
+  - **Schema kept, made flexible for subgoal hierarchies:** `has_part`
+    between subgoals, `then` for order, a subgoal's status as a property
+    ("done"); the prompt says to mark a finished subgoal done or drop it and
+    add the next.
+  - **Edges along the flow** task → subgoal → object → command:
+    `has_part`, `targets`, `calls_for`, `guides` (reversed); describing
+    edges unchanged (they already point into what they describe). Cycles
+    allowed, self-loops dropped (test).
+  - **First tick:** memory starts as the task and "just started, no earlier
+    screenshots" (`prompts.first_memory`). A belief answer without a memory
+    (invalid, or no memory field) now keeps the previous memory.
+  - **Simulator rollouts in stage 1:** sheep rollouts 0 and 2 of the latest
+    E4 evaluation (`2bf2f9dd…`) and crafting-table rollout 0 of
+    `5ca961a5…`, 24 steps each from the episode start; menu state from the
+    slot detector (≥ 30 slots). Checked on the real videos: 0–2 slots or
+    45–48 per step, nothing between; sheep rollout 0's step 20 is the
+    agent's open inventory (looked at). Rollout frames also show a tutorial
+    hint and setup chat lines that recordings lack. Summary compares sources
+    (`by_source`); tracking uses labelled clips only.
+  - **E5 acceptance criteria proposed** (`acceptance.md`, E5), awaiting
+    the user.
+  - **Proposed, open:** System 1's code-added nodes and edges (patch and
+    action nodes, guaranteed paths to the action) and how much freedom Qwen
+    has (`e5-design.md`, "System 1's graph").
+  - **Tests:** 171 pass; ruff clean; data keys unchanged.
+- **2026-10-13 (open vocabulary, `relates`, the decided-design spec; built,
+  free; not launched):**
+  - **Answered:** node text is open (any mob, item or place, embedded by the
+    frozen text embedder at System 1 time; embedding not built yet); only
+    types are fixed. The command vocabulary stays fixed by design.
+  - **Built (user agreed):** `relates` edges with a free-text label
+    (`schema.LABELLED_EDGES`, stored in `Graph.labels`), and a catch-all
+    `concept` node type for things that fit no other type (agent addition
+    with `relates`, flagged to the user). Tested.
+  - **Window length (user question):** 4.8 s is GameWAM's clip format, not a
+    principle; raw 7.x segments still answer byte-range reads (17 of 20
+    sampled; 3 missing). Options and costs in `e5-design.md`, "Window
+    length". Open.
+  - **Documentation (user: decided details were systematically missing):**
+    `e5-spec.md` now states every decided detail with source and where it is
+    built; `e5-design.md` and `description.md` point to it. Root cause fixed
+    in `AGENTS.md` ("Record a decision where the next agent will look").
+  - **Tests:** 172 pass; ruff clean; data keys unchanged.
+- **2026-10-13 (independent review of the spec against the code; fixes; free;
+  not launched):**
+  - **Review** (separate read-only reviewer): 31 of 36 "built" rows
+    confirmed; 5 partly true; several rows credited the user with agent
+    choices; some decided details missing; unlisted code choices.
+  - **Code fixed (both reproduced first):**
+    - command parsing kept "left" as a manner, three manners on one head,
+      a command named "right", and a `guides` link from a property; the
+      stored graph and the tracking measure then disagreed. Now a node's
+      text must be in its type's vocabulary, one manner per head, links
+      only from the right belief types; a test asserts graph and measure
+      agree;
+    - belief edges were not checked for the node types they join, so
+      reversed edges passed. Now `schema.EDGE_ENDS` enforces the flow
+      (agent's table, awaiting review); tested;
+    - review sheets now draw `concept` nodes, `relates` labels and the
+      causal choice's problems (rendered on a fake run);
+    - the rollout comparison is per task (sheep with sheep, crafting table
+      with crafting table) and adds edge-type shares; records carry their
+      task;
+    - stale docstrings in `prompts.py`.
+  - **Spec corrected:** each row now says exactly who decided (user or
+    agent); added the rejected Hugging Face path, stages 2–3 (not built),
+    the open first-tick question for recorded clips, and an "Open" list;
+    the agent-choice list now covers the edge table, tracking details,
+    parsing caps, slot-detector and engine settings.
+  - **Tests:** 174 pass; ruff clean; data keys unchanged.
+- **2026-10-13 (footage frames, long windows decided, data accounting; built,
+  free; not launched):**
+  - **Footage frames (user's concern: fast moves under half a second):** the
+    footage call now sees all 6 stored frames of the next second (one per
+    0.2 s step; near a clip's end each available frame once). Stage 1 also
+    runs the 3-frame version on the same ticks (`compare_frames=(3,)`,
+    tracked as `written_3`) to show whether the extra frames help. Images
+    are about 233 prompt tokens each (from stage 1's prompts).
+  - **Long windows (user: option 3):** keep the 4.8 s clips and add a few
+    hundred 30 s windows from the raw VPT segments. Not built yet.
+  - **Data accounting (user):** every training run's metrics now carry a
+    data card (`mcgnn/data_card.py`): clips, steps and hours by event family
+    and event, for training and validation, next to training seconds, GPU
+    and cost. The train stage's code hash changes (E4 runs are dropped).
+  - **Full-annotation estimate:** about $12–15 with instruct (range $10–18);
+    thinking about 3×; the H100 is the cheapest GPU per tick
+    (`e5-design.md`, "Full annotation: cost estimate").
+  - **Tests:** 175 pass; ruff clean; data keys unchanged.

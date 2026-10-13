@@ -99,7 +99,18 @@ def _fake_extraction(root: Path) -> tuple[Path, Path, Path]:
     return extract, labels, packs
 
 
-LINK_ANSWER = '{"edges": [{"from": "c1", "to": "n2", "type": "acts_on"}]}'
+# Qwen's commands in the fake: turning left fast and walking forward, linked to the sheep.
+COMMAND_ANSWER = json.dumps({
+    "nodes": [{"id": "c1", "type": "command", "text": "turn camera"},
+              {"id": "c2", "type": "direction", "text": "left"},
+              {"id": "c3", "type": "manner", "text": "fast"},
+              {"id": "c4", "type": "command", "text": "walk"},
+              {"id": "c5", "type": "direction", "text": "forward"}],
+    "edges": [{"from": "c2", "to": "c1", "type": "direction_of"},
+              {"from": "c3", "to": "c1", "type": "manner_of"},
+              {"from": "c5", "to": "c4", "type": "direction_of"},
+              {"from": "n2", "to": "c1", "type": "guides"}],
+})  # fmt: skip
 
 
 class _Engine:
@@ -121,21 +132,49 @@ class _Engine:
         text = json.dumps({
             "nodes": [{"id": "n1", "type": "subgoal", "text": "kill"},
                       {"id": "n2", "type": "object", "text": "sheep", "bbox_2d": [0, 0, 500, 500]}],
-            "edges": [{"from": "n2", "to": "n1", "type": "target_of"}], "memory": "seen",
+            "edges": [{"from": "n1", "to": "n2", "type": "targets"}], "memory": "seen",
         })  # fmt: skip
         return [prompts.parse_belief(text, 64, 36) for _ in images]
 
-    def commands(self, tasks, beliefs, given):
-        self._count("choose" if all(g is None for g in given) else "link", len(beliefs))
-        return [
-            prompts.parse_command(LINK_ANSWER, b, g) for b, g in zip(beliefs, given, strict=True)
-        ]
+    def commands(self, tasks, beliefs, images, mode, kind=None):
+        most = 3 if mode == "choose" or kind == "footage_3" else 6
+        assert all(1 <= len(frames) <= most for frames in images)
+        self._count(kind or mode, len(beliefs))
+        return [prompts.parse_command(COMMAND_ANSWER, b) for b in beliefs]
 
     def stats_dict(self):
         return {k: v.as_dict() for k, v in self.stats.items()}
 
 
-def test_sample_then_annotate_end_to_end(tmp_path: Path):
+def test_simulator_clips_take_the_frame_starting_each_step_and_carry_no_labels(tmp_path: Path):
+    from mcgnn.stages import graph_annotate, graph_sample
+
+    extract, labels, packs = _fake_extraction(tmp_path)
+    video = tmp_path / "vol" / "results" / "k" / "videos" / "kill_entity-sheep-00.mp4"
+    video.parent.mkdir(parents=True)
+    video.write_bytes(_clip_bytes(0, N_FRAMES)[1])  # 48 frames: brightness (5 i) % 255 at frame i
+    sim = graph_sample.SimVideo("results/k/videos/kill_entity-sheep-00.mp4", "kill_entity:sheep")
+    cfg = graph_sample.GraphSampleConfig(groups=(), sim_videos=(sim,))
+    out = tmp_path / "sample"
+    summary = graph_sample.run(
+        cfg, [extract], [labels], [packs], [1], [1], TICKS, out, volume_root=tmp_path / "vol"
+    )
+    assert summary["n_clips"] == 0
+    assert summary["n_sim_clips"] == 1
+    assert summary["n_frames"] == 12  # a 48-frame video has 12 four-tick steps (fewer than 24)
+    with np.load(out / "sample.npz") as z:
+        brightness = z["frames"][:, 18, 32, 0].astype(int)
+        assert z["gui_open"].sum() == 0  # no slots on plain frames: no menu
+    assert np.abs(brightness - np.arange(12) * TICKS * 5).max() <= 3  # frame 4 s starts step s
+    meta = json.loads((out / "sample.json").read_text())["clips"]
+    assert meta[0]["source"] == "simulator"
+    assert meta[0]["hindsight"] is None
+    clips = graph_annotate.load_clips(out)
+    assert clips[0].labels is None
+    assert clips[0].source == "simulator"
+
+
+def test_sample_then_annotate_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from mcgnn.stages import graph_annotate, graph_sample
 
     extract, labels, packs = _fake_extraction(tmp_path)
@@ -159,18 +198,30 @@ def test_sample_then_annotate_end_to_end(tmp_path: Path):
     assert sheep["hindsight"][0][0] == ["turn camera", ["left"], "fast"]
     assert ["walk", ["forward"], None] in sheep["hindsight"][0]
 
-    graph_annotate.BULK = 7
-    result = graph_annotate.run(out, tmp_path / "annotation", _Engine(), 5)
+    monkeypatch.setattr(graph_annotate, "BULK", 7)
+    result = graph_annotate.run(out, tmp_path / "annotation", _Engine(), 5, compare_frames=(3,))
     lines = (tmp_path / "annotation" / "records.jsonl").read_text().splitlines()
     rows = [json.loads(x) for x in lines]
     assert len(rows) == 9  # 3 clips × 3 ticks
-    assert result["quality"]["belief_valid"] == 1.0
-    assert result["quality"]["ticks_with_commands_linked"] == "9/9"
+    quality = result["quality"]
+    assert quality["belief_valid"] == quality["written_valid"] == quality["chosen_valid"] == 1.0
+    assert quality["ticks_with_written_commands_linked"] == "9/9"
     assert result["calls"]["belief"]["calls"] == 9
-    assert result["bulk"]["belief_bulk"]["calls"] == 7
-    assert result["bulk"]["link_bulk"]["calls"] == 7
+    assert result["calls"]["footage"]["calls"] == result["calls"]["choose"]["calls"] == 9
+    assert result["calls"]["footage_3"]["calls"] == 9  # the 3-frame comparison, kept apart
+    assert set(quality["tracking"]) == {"written", "chosen", "written_3"}
+    assert rows[0]["written_3_phrases"] == rows[0]["written_phrases"]
+    assert rows[0]["commands"]["written_3"] == rows[0]["commands"]["written"]
+    assert result["bulk"]["belief_bulk"]["calls"] == result["bulk"]["footage_bulk"]["calls"] == 7
     table_rows = [r for r in rows if r["clip_id"] == "c-table"]
-    assert table_rows[2]["hindsight_phrases"][0].startswith("move cursor")  # menu open at step 10
+    assert table_rows[2]["label_phrases"][0].startswith("move cursor")  # menu open at step 10
+    # The fake always turns left: it agrees with the player's left turns, so the camera
+    # channel scores its recall of "left" (1) and of the other labels the player showed (0).
+    camera = quality["tracking"]["written"]["channels"]["camera_x"]
+    assert camera["recall"].get("left") == 1.0
+    assert all(r == 0.0 for label, r in camera["recall"].items() if label != "left")
+    assert quality["by_source"] == {}  # no simulator clips here: nothing to compare
+    assert rows[0]["task"] == "Kill a sheep." or rows[0]["task"].startswith(("Mine", "Make"))
 
 
 def test_choose_is_seeded_and_disjoint():
@@ -183,3 +234,15 @@ def test_choose_is_seeded_and_disjoint():
     assert a == b
     assert len({r.clip_id for r in a}) == 7
     assert sum(r.event == "kill_entity:sheep" for r in a[:3]) == 3
+
+
+def test_sample_refuses_extractions_with_no_clips(tmp_path: Path):
+    # Extract keys from different code point at empty directories: fail by name,
+    # not with a bare numpy error after the loop.
+    from mcgnn.stages import graph_sample
+
+    with pytest.raises(FileNotFoundError, match="no training clips"):
+        graph_sample.run(
+            graph_sample.GraphSampleConfig(), [tmp_path / "missing"], [tmp_path], [tmp_path],
+            [1], [1], TICKS, tmp_path / "out",
+        )  # fmt: skip

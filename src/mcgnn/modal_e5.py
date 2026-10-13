@@ -3,16 +3,17 @@
 A separate app file (AGENTS.md, "Manage complexity through folder structure").
 It includes the base app and reads the cached extractions it made.
 
-    uv run modal run --detach src/mcgnn/modal_e5.py::e5_stage1
+    uv run modal run --detach src/mcgnn/modal_e5.py::e5_stage1 --decodings instruct,thinking
 
 ``e5_stage1`` runs the two halves of a staged annotation and prints one
-summary:
+summary per decoding:
 
 1. ``e5_sample`` (CPU, the base image): about 20 training clips across event
    groups, decoded and checked against the stored labels
    (``mcgnn.stages.graph_sample``);
-2. ``e5_annotate`` (one L4, its own vLLM image): every tick through both
-   Qwen calls, then a throughput check (``mcgnn.stages.graph_annotate``).
+2. ``e5_annotate`` (one H100 per decoding, its own vLLM image): every tick
+   through the belief call and the two command calls (from footage, and by
+   choice), then a throughput check (``mcgnn.stages.graph_annotate``).
 
 Both are cached by key (config, code, inputs, model revision); a record is
 written last. Each has a timeout as its hard stop and ``retries=0``. The
@@ -99,6 +100,7 @@ def e5_sample(seed: int = 0) -> dict[str, Any]:
         [PackConfig().n_packs] * 2,
         FeatureConfig().ticks_per_step,
         out,
+        modal_app.VOLUME_ROOT,
     )
     seconds = time.time() - started
     summary["full_ticks"] = _full_ticks(src["extracts"], cfg.period)
@@ -130,12 +132,22 @@ def _full_ticks(extract_keys: list[str], period: int) -> int:
     gpu=ANNOTATE_RES.gpu,
     cpu=ANNOTATE_RES.cpu,
     memory=ANNOTATE_RES.memory_mb,
-    timeout=25 * 60,
+    timeout=30 * 60,  # thinking answers run several times longer than greedy ones
     retries=0,
 )
-def e5_annotate(sample_key: str, period: int = 5) -> dict[str, Any]:
-    """Annotate a sample with Qwen's graphs on vLLM (``mcgnn.stages.graph_annotate``)."""
-    from mcgnn.graphs.vllm_engine import VllmEngine
+def e5_annotate(
+    sample_key: str,
+    period: int = 5,
+    decoding: str = "greedy",
+    compare_frames: tuple[int, ...] = (),
+) -> dict[str, Any]:
+    """Annotate a sample with Qwen's graphs on vLLM (``mcgnn.stages.graph_annotate``).
+
+    ``decoding``: a key of ``mcgnn.graphs.vllm_engine.DECODINGS``.
+    ``compare_frames``: extra footage calls with these frame counts, for
+    comparison. Both are part of the key.
+    """
+    from mcgnn.graphs.vllm_engine import DECODINGS, VllmEngine
     from mcgnn.stages import graph_annotate
     from mcgnn.system2 import PINNED_REVISIONS, snapshot_dir
 
@@ -143,6 +155,8 @@ def e5_annotate(sample_key: str, period: int = 5) -> dict[str, Any]:
     config = {
         "model": SYSTEM2_MODEL, "revision": revision, "vllm": VLLM_VERSION, "period": period,
         "engine_code": runs.stage_code_hash("mcgnn.graphs.vllm_engine"),
+        "decoding": decoding, "decoding_settings": asdict(DECODINGS[decoding]),
+        "compare_frames": list(compare_frames),
     }  # fmt: skip
     key = runs.cache_key(
         "e5_annotate", config, runs.stage_code_hash("mcgnn.stages.graph_annotate"), sample_key
@@ -154,10 +168,12 @@ def e5_annotate(sample_key: str, period: int = 5) -> dict[str, Any]:
     if not (Path(weights) / ".complete").exists():  # cached by the E2 probe
         raise FileNotFoundError(f"no cached weights at {weights}")
     started = time.time()
-    engine = VllmEngine(weights)
+    engine = VllmEngine(weights, decoding=decoding)
     loaded = time.time() - started
     print("LOADED", round(loaded, 1), "s", flush=True)
-    summary = graph_annotate.run(OUT_ROOT / "samples" / sample_key, out, engine, period)
+    summary = graph_annotate.run(
+        OUT_ROOT / "samples" / sample_key, out, engine, period, tuple(compare_frames)
+    )
     seconds = time.time() - started
     summary["load_seconds"] = round(loaded, 1)
     summary["cost_usd_est"] = costs.estimate_cost(
@@ -166,25 +182,26 @@ def e5_annotate(sample_key: str, period: int = 5) -> dict[str, Any]:
     runs.write_record(out, {"stage": "e5_annotate", "config": config, "sample": sample_key,
                             "summary": summary})  # fmt: skip
     modal_app.volume.commit()
-    return {"key": key, **summary}
+    return {"key": key, "decoding": decoding, **summary}
 
 
 def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, Any]:
     """Cost of annotating every training clip, from the bulk seconds per call.
 
-    Belief plus link calls on every tick; Qwen's own choice (for comparison)
-    is priced separately, at the link call's rate (both are text only).
+    A training tick needs the belief call and the footage call; the causal
+    choice (measuring only) is priced separately, at the footage call's rate
+    (both are command calls with three images).
     """
     bulk = annotated["bulk"]
-    per_tick = bulk["belief_bulk"]["seconds_per_call"] + bulk["link_bulk"]["seconds_per_call"]
-    seconds = per_tick * sample["full_ticks"]
+    footage = bulk["footage_bulk"]["seconds_per_call"]
+    seconds = (bulk["belief_bulk"]["seconds_per_call"] + footage) * sample["full_ticks"]
     rate = costs.estimate_cost(
         1.0, ANNOTATE_RES.gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024
     )
-    choose = bulk["link_bulk"]["seconds_per_call"] * sample["full_ticks"]
+    choose = footage * sample["full_ticks"]
     return {
         "full_ticks": sample["full_ticks"],
-        "l4_hours": round(seconds / 3600, 2),
+        "gpu_hours": round(seconds / 3600, 2),  # on ANNOTATE_RES.gpu
         "usd": round(seconds * rate, 2),
         "usd_with_choice": round((seconds + choose) * rate, 2),
     }
@@ -198,15 +215,28 @@ def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, A
     timeout=90 * 60,
     retries=0,
 )
-def e5_stage1(seed: int = 0) -> dict[str, Any]:
+def e5_stage1(seed: int = 0, decodings: str = "greedy") -> dict[str, Any]:
     """Stage 1: sample, annotate, print the summary and the projected full-annotation cost.
 
     A remote coordinator, so a detached launch runs both halves.
+    ``decodings``: comma-separated keys of ``mcgnn.graphs.vllm_engine.DECODINGS``,
+    each annotated on its own GPU in parallel, from the same sample.
     """
+    names = [d.strip() for d in decodings.split(",") if d.strip()]
     sample = e5_sample.remote(seed)
     print("SAMPLE", json.dumps(sample), flush=True)
-    annotated = e5_annotate.remote(sample["key"])
-    print("ANNOTATE", json.dumps(annotated), flush=True)
-    projected = projection(sample, annotated)
-    print("PROJECTION", json.dumps(projected), flush=True)
-    return {"sample": sample, "annotate": annotated, "projection": projected}
+    # Stage 1 also scores 3-frame footage calls against the default (6 frames).
+    calls = {name: e5_annotate.spawn(sample["key"], 5, name, (3,)) for name in names}
+    out: dict[str, Any] = {"sample": sample}
+    for name, call in calls.items():
+        try:  # one decoding failing must not lose the others' results
+            annotated = call.get()
+        except Exception as error:
+            print("FAILED", name, repr(error), flush=True)
+            out[name] = {"error": repr(error)}
+            continue
+        print("ANNOTATE", name, json.dumps(annotated), flush=True)
+        projected = projection(sample, annotated)
+        print("PROJECTION", name, json.dumps(projected), flush=True)
+        out[name] = {"annotate": annotated, "projection": projected}
+    return out

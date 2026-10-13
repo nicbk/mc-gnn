@@ -42,6 +42,7 @@ import torch
 from mcgnn.aim import AIM_KEYS, aim_metrics, aim_sums
 from mcgnn.configs.targets import TargetConfig
 from mcgnn.data.gamewam import TARGET_EVENTS
+from mcgnn.data_card import data_card
 from mcgnn.features.quantize import dequantize
 from mcgnn.objectives import CameraLookup, bc_terms, eval_sums
 from mcgnn.policy import Policy, PolicyConfig
@@ -565,6 +566,7 @@ def run(
         "per_target_event_val": per_event,
         "n_train": len(train_clips),
         "n_val": len(val_clips),
+        "data": data_card(data.events, data.clip_steps, train_clips, val_clips),
         "n_params": sum(p.numel() for p in policy.parameters()),
         "load_seconds": load_seconds,
         "train_seconds": round(time.time() - t0, 1),

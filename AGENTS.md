@@ -115,6 +115,30 @@ rather than beside it.
   decision to raise and re-decide with the user (see "Discuss before
   executing"), not to route around silently.
 
+## Record a decision where the next agent will look
+
+A decision that lives only in a conversation is lost at the next
+compaction, and the next agent rebuilds the design from whatever the code
+happens to do. When the user decides something, write it into the canonical
+design document for that work in the same change that implements it. Not
+later, and not only in a chat reply or a log entry.
+
+- **Keep one canonical statement of the decided design** per piece of work,
+  separate from the discussion behind it: one entry per decision, saying who
+  decided it, when, and where it is implemented (or that it is not built
+  yet). The discussion and history live elsewhere and link to it.
+- **Record an interpretation as an interpretation.** Turning the user's words
+  into a concrete mechanism is a choice. Mark it as a proposal until the user
+  confirms it. An interpretation recorded under the user's name is how a
+  misunderstanding becomes binding, and the code then faithfully implements
+  the wrong design.
+- **List what nobody decided.** Thresholds, samples, prompt wording and other
+  choices the code makes that shape the data are listed as awaiting review,
+  never presented as decisions.
+- **Read the canonical statement before building on a design.** When code
+  and statement disagree, raise it (see "Build on what already exists and is
+  already decided").
+
 ## Discuss before executing
 
 Whenever the user asks the agent to discuss research or planning, the agent

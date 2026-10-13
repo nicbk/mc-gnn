@@ -5,12 +5,14 @@ One PNG per clip, one row per System 2 tick:
 - **left:** the frames the belief call saw: the two older ones small, the
   newest at full size as Qwen saw it (menu slots numbered), with Qwen's
   object boxes drawn on it;
+- **next:** the footage call's frames (now and the next second), small, so
+  the commands Qwen wrote from them can be checked against what happened;
 - **middle:** the graph, one band per node type (task at the top, commands at
   the bottom), edges as lines labelled with their type. Belief nodes are
-  white; the linked training commands (the player's actual next second)
-  are green; dropped parts of the answer are listed under "problems";
-- **right:** the memory Qwen wrote, the commands Qwen would have chosen, and
-  the player's actual commands.
+  white; the training commands (Qwen's, from the footage) are green;
+  dropped parts of the answers are listed under "problems";
+- **right:** the memory Qwen wrote, the commands from footage, the commands
+  Qwen chose causally, and what the player did according to the labels.
 
 The checklist the sheets are reviewed against is in
 features/system2-graph/e5-design.md ("Staged generation").
@@ -32,11 +34,12 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 THUMB = (320, 180)  # the two older frames, stacked
+AHEAD = (213, 120)  # the footage call's three frames, stacked
 FULL = (640, 360)  # the newest frame, full size, so slot numbers can be read
 GRAPH_W, TEXT_W = 620, 360
 ROW_H = 360
 BANDS = (
-    ("task",), ("subgoal",), ("object",), ("property", "location", "event"),
+    ("task",), ("subgoal",), ("object",), ("property", "location", "event", "concept"),
     ("command",), ("direction", "manner"),
 )  # fmt: skip
 BELIEF, COMMAND, EDGE, TEXT = (235, 235, 235), (120, 230, 120), (150, 150, 150), (230, 230, 230)
@@ -72,7 +75,8 @@ def draw_graph(
         if e["from"] in where and e["to"] in where:
             (xa, ya), (xb, yb) = where[e["from"]], where[e["to"]]
             d.line((xa, ya, xb, yb), fill=EDGE, width=1)
-            d.text(((xa + xb) / 2, (ya + yb) / 2), e["type"], fill=(200, 200, 120))
+            name = f"{e['type']}: {e['label']}" if e.get("label") else e["type"]
+            d.text(((xa + xb) / 2, (ya + yb) / 2), name, fill=(200, 200, 120))
     for n in nodes:
         if n["id"] not in where:
             continue
@@ -88,7 +92,7 @@ def sheet(rows: list[dict], frames: dict[tuple[int, int], np.ndarray]) -> Image.
     """The review sheet of one clip's ticks."""
     from mcgnn.graphs.slots import Slot, mark
 
-    width = THUMB[0] + FULL[0] + GRAPH_W + TEXT_W
+    width = THUMB[0] + FULL[0] + AHEAD[0] + GRAPH_W + TEXT_W
     image = Image.new("RGB", (width, ROW_H * len(rows)), (15, 15, 15))
     d = ImageDraw.Draw(image)
     for r, row in enumerate(rows):
@@ -110,19 +114,28 @@ def sheet(rows: list[dict], frames: dict[tuple[int, int], np.ndarray]) -> Image.
         d.text(
             (THUMB[0] + 4, y0 + 4), f"step {row['step']} (frames {row['frame_steps']})", fill=TEXT
         )
-        nodes = row["belief"]["nodes"] + row["linked"]["nodes"]
-        edges = row["belief"]["edges"] + row["linked"]["edges"]
-        draw_graph(d, THUMB[0] + FULL[0], y0, nodes, edges)
-        lines = ["memory: " + row["memory_out"]]
-        lines += ["Qwen would: " + "; ".join(row["chosen_phrases"] or ["(nothing)"])]
-        lines += ["player did: " + "; ".join(row["hindsight_phrases"] or ["(nothing)"])]
-        problems = row["belief"]["problems"] + row["linked"]["problems"]
-        valid = row["belief_valid"] and row["linked_valid"]
+        ax = THUMB[0] + FULL[0]
+        for i, s in enumerate(row["future_steps"]):
+            frame = frames.get((row["clip_index"], s))
+            if frame is not None:
+                image.paste(Image.fromarray(frame).resize(AHEAD), (ax, y0 + i * AHEAD[1]))
+            d.text((ax + 4, y0 + i * AHEAD[1] + 4), f"step {s}", fill=TEXT)
+        nodes = row["belief"]["nodes"] + row["written"]["nodes"]
+        edges = row["belief"]["edges"] + row["written"]["edges"]
+        draw_graph(d, ax + AHEAD[0], y0, nodes, edges)
+        lines = ["memory: " + (row["memory_out"] or "(none written; the previous one is kept)")]
+        lines += ["Qwen from footage: " + "; ".join(row["written_phrases"] or ["(nothing)"])]
+        lines += ["Qwen chose: " + "; ".join(row["chosen_phrases"] or ["(nothing)"])]
+        if row["chosen"]["problems"] or not row["chosen_valid"]:
+            lines += ["choice problems: " + "; ".join(row["chosen"]["problems"] or ["INVALID"])]
+        lines += ["labels: " + "; ".join(row["label_phrases"] or ["(nothing)"])]
+        problems = row["belief"]["problems"] + row["written"]["problems"]
+        valid = row["belief_valid"] and row["written_valid"]
         lines += [
             f"problems ({'valid' if valid else 'INVALID'}): " + "; ".join(problems or ["none"])
         ]
         text = [w for line in lines for w in wrap(line, 56)]
-        tx = THUMB[0] + FULL[0] + GRAPH_W + 6
+        tx = ax + AHEAD[0] + GRAPH_W + 6
         for k, line in enumerate(text[: ROW_H // 12]):
             d.text((tx, y0 + 2 + 12 * k), line, fill=TEXT)
         d.line((0, y0 + ROW_H - 1, width, y0 + ROW_H - 1), fill=(60, 60, 60))

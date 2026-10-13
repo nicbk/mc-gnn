@@ -1,4 +1,4 @@
-"""E5 stage 0: the graph schema, hindsight commands, prompts and causal annotation."""
+"""E5: the graph schema, label commands, prompts, annotation, and tracking against labels."""
 
 from __future__ import annotations
 
@@ -9,7 +9,13 @@ import pytest
 
 from mcgnn.graphs import commands as cmd
 from mcgnn.graphs import prompts
-from mcgnn.graphs.annotate import ClipInput, annotate_clips, task_sentence, watch_frame_steps
+from mcgnn.graphs.annotate import (
+    ClipInput,
+    annotate_clips,
+    future_frame_steps,
+    task_sentence,
+    watch_frame_steps,
+)
 from mcgnn.graphs.schema import Graph, Node
 
 pytest.importorskip("minestudio", exc_type=ImportError)  # the VPT button table
@@ -110,8 +116,8 @@ def test_parse_belief_keeps_valid_parts_and_lists_problems():
         '{"id": "n2", "type": "object", "text": "sheep", "bbox_2d": [500, 500, 600, 1000]}, '
         '{"id": "n3", "type": "colour", "text": "white"}, '
         '{"id": "n4", "type": "property", "text": "a very long description of it"}], '
-        '"edges": [{"from": "n2", "to": "n1", "type": "target_of"}, '
-        '{"from": "n2", "to": "n9", "type": "target_of"}, '
+        '"edges": [{"from": "n1", "to": "n2", "type": "targets"}, '
+        '{"from": "n9", "to": "n2", "type": "targets"}, '
         '{"from": "n4", "to": "n2", "type": "likes"}], '
         '"memory": "Sheep ahead."}'
     )
@@ -119,12 +125,56 @@ def test_parse_belief_keeps_valid_parts_and_lists_problems():
     assert answer.valid
     assert [n.id for n in answer.graph.nodes] == ["n1", "n2", "n4"]
     assert answer.graph.nodes[1].box == (320.0, 180.0, 384.0, 360.0)
-    assert answer.graph.edges == [("n2", "n1", "target_of")]
+    assert answer.graph.edges == [("n1", "n2", "targets")]
     assert len(answer.graph.problems) == 4  # bad type, long text, unknown node, bad edge type
     assert answer.memory == "Sheep ahead."
     bad = prompts.parse_belief("no json at all", 640, 360)
     assert not bad.valid
-    assert bad.memory == prompts.NO_MEMORY
+    assert bad.memory is None  # the caller keeps the previous memory
+
+
+def test_belief_graphs_may_nest_subgoals_and_contain_cycles():
+    # A hierarchy of subgoals in order, one done; feedback edges are allowed (not a DAG).
+    text = json.dumps({
+        "nodes": [{"id": "n1", "type": "task", "text": "wool"},
+                  {"id": "n2", "type": "subgoal", "text": "find sheep"},
+                  {"id": "n3", "type": "subgoal", "text": "kill"},
+                  {"id": "n4", "type": "property", "text": "done"},
+                  {"id": "n5", "type": "subgoal", "text": "approach"}],
+        "edges": [{"from": "n1", "to": "n2", "type": "has_part"},
+                  {"from": "n1", "to": "n3", "type": "has_part"},
+                  {"from": "n2", "to": "n3", "type": "then"},
+                  {"from": "n3", "to": "n5", "type": "has_part"},
+                  {"from": "n5", "to": "n3", "type": "then"},
+                  {"from": "n4", "to": "n2", "type": "property_of"},
+                  {"from": "n3", "to": "n3", "type": "then"}],
+        "memory": "Found a sheep.",
+    })  # fmt: skip
+    answer = prompts.parse_belief(text, 640, 360)
+    assert len(answer.graph.edges) == 6  # the cycle n3 → n5 → n3 is kept
+    assert ("n5", "n3", "then") in answer.graph.edges
+    assert answer.graph.problems == ["edge n3 -> n3: self-loop"]
+
+
+def test_relates_edges_carry_a_short_label_and_concepts_are_nodes():
+    text = json.dumps({
+        "nodes": [{"id": "n1", "type": "object", "text": "creeper"},
+                  {"id": "n2", "type": "concept", "text": "night"},
+                  {"id": "n3", "type": "object", "text": "sheep"}],
+        "edges": [{"from": "n2", "to": "n1", "type": "relates", "label": "spawns"},
+                  {"from": "n1", "to": "n3", "type": "relates"},
+                  {"from": "n3", "to": "n1", "type": "relates",
+                   "label": "a label that is far too long"}],
+        "memory": "Night is coming.",
+    })  # fmt: skip
+    answer = prompts.parse_belief(text, 640, 360)
+    assert [n.type for n in answer.graph.nodes] == ["object", "concept", "object"]
+    assert answer.graph.edges == [("n2", "n1", "relates")]
+    assert answer.graph.labels == {("n2", "n1", "relates"): "spawns"}
+    assert sum("needs a label" in p for p in answer.graph.problems) == 2
+    stored = answer.graph.to_json()
+    assert stored["edges"] == [{"from": "n2", "to": "n1", "type": "relates", "label": "spawns"}]
+    assert Graph.from_json(stored).labels == answer.graph.labels
 
 
 def test_memory_is_cut_to_the_limit():
@@ -137,48 +187,113 @@ def test_memory_is_cut_to_the_limit():
 def _beliefs() -> Graph:
     return Graph(
         [Node("n1", "subgoal", "kill"), Node("n2", "object", "sheep")],
-        [("n2", "n1", "target_of")],
+        [("n1", "n2", "targets")],
     )
 
 
-def test_parse_command_choose_mode_enforces_the_vocabulary():
+def test_parse_command_enforces_the_vocabulary():
     text = (
         '{"nodes": [{"id": "c1", "type": "command", "text": "turn camera"}, '
         '{"id": "c2", "type": "direction", "text": "left"}, '
         '{"id": "c3", "type": "command", "text": "dance"}], '
         '"edges": [{"from": "c2", "to": "c1", "type": "direction_of"}, '
-        '{"from": "c1", "to": "n2", "type": "acts_on"}, '
-        '{"from": "n2", "to": "c1", "type": "serves"}]}'
+        '{"from": "n2", "to": "c1", "type": "guides"}, '
+        '{"from": "c1", "to": "n2", "type": "calls_for"}]}'
     )
-    answer = prompts.parse_command(text, _beliefs(), None)
+    answer = prompts.parse_command(text, _beliefs())
     assert [n.text for n in answer.graph.nodes] == ["turn camera", "left"]
-    assert answer.graph.edges == [("c2", "c1", "direction_of"), ("c1", "n2", "acts_on")]
+    assert answer.graph.edges == [("c2", "c1", "direction_of"), ("n2", "c1", "guides")]
     assert any("dance" in p for p in answer.graph.problems)
     assert cmd.parse_command_graph(answer.graph)[0] == [cmd.Command("turn camera", ("left",))]
 
 
-def test_parse_command_link_mode_keeps_the_given_commands_and_only_links():
-    given = [cmd.Command("walk", ("forward",)), cmd.Command("attack")]
+def test_parse_command_keeps_a_head_and_drops_arguments_it_does_not_take():
+    # Stage 1's greedy run wrote "attack forward fast" (2026-10-13): keep "attack".
     text = (
-        '{"edges": [{"from": "c1", "to": "n2", "type": "acts_on"}, '
-        '{"from": "c3", "to": "n1", "type": "serves"}, '
-        '{"from": "c2", "to": "c3", "type": "direction_of"}]}'
+        '{"nodes": [{"id": "c1", "type": "command", "text": "attack"}, '
+        '{"id": "c2", "type": "direction", "text": "forward"}, '
+        '{"id": "c3", "type": "manner", "text": "fast"}, '
+        '{"id": "c4", "type": "command", "text": "walk"}, '
+        '{"id": "c5", "type": "direction", "text": "forward"}, '
+        '{"id": "c6", "type": "manner", "text": "slow"}], '
+        '"edges": [{"from": "c2", "to": "c1", "type": "direction_of"}, '
+        '{"from": "c3", "to": "c1", "type": "manner_of"}, '
+        '{"from": "c5", "to": "c4", "type": "direction_of"}, '
+        '{"from": "c6", "to": "c4", "type": "manner_of"}]}'
     )
-    answer = prompts.parse_command(text, _beliefs(), given)
-    assert [n.text for n in answer.graph.nodes] == ["walk", "forward", "attack"]
-    assert ("c1", "n2", "acts_on") in answer.graph.edges
-    assert ("c3", "n1", "serves") in answer.graph.edges
-    assert ("c2", "c1", "direction_of") in answer.graph.edges  # the given argument edge
-    assert ("c2", "c3", "direction_of") not in answer.graph.edges  # Qwen may not rewire it
-    broken = prompts.parse_command("nonsense", _beliefs(), given)
+    answer = prompts.parse_command(text, _beliefs())
+    assert answer.valid
+    assert cmd.parse_command_graph(answer.graph)[0] == [
+        cmd.Command("attack"),
+        cmd.Command("walk", ("forward",)),
+    ]
+    assert [n.id for n in answer.graph.nodes] == ["c1", "c4", "c5"]  # loose arguments dropped
+    assert sum("does not fit" in p for p in answer.graph.problems) == 3
+    broken = prompts.parse_command("nonsense", _beliefs())
     assert not broken.valid
-    assert [n.text for n in broken.graph.nodes] == ["walk", "forward", "attack"]  # kept
+    assert broken.graph.nodes == []
 
 
-def test_given_command_ids_avoid_belief_ids():
-    beliefs = Graph([Node("c1", "object", "sheep")])
-    answer = prompts.parse_command('{"edges": []}', beliefs, [cmd.Command("attack")])
-    assert [n.id for n in answer.graph.nodes] == ["cmd1"]
+def test_parse_command_keeps_only_valid_commands_so_graph_and_measure_agree():
+    # The audit's probe (2026-10-13): wrong-type words, three manners, a link from a property.
+    beliefs = Graph(
+        [
+            Node("n1", "subgoal", "kill"),
+            Node("n2", "object", "sheep"),
+            Node("n3", "property", "close"),
+        ]
+    )
+    text = json.dumps({
+        "nodes": [{"id": "c1", "type": "command", "text": "turn camera"},
+                  {"id": "c2", "type": "manner", "text": "left"},
+                  {"id": "c3", "type": "manner", "text": "slow"},
+                  {"id": "c4", "type": "manner", "text": "fast"},
+                  {"id": "c5", "type": "command", "text": "right"},
+                  {"id": "c6", "type": "direction", "text": "left"}],
+        "edges": [{"from": "c2", "to": "c1", "type": "manner_of"},
+                  {"from": "c3", "to": "c1", "type": "manner_of"},
+                  {"from": "c4", "to": "c1", "type": "manner_of"},
+                  {"from": "c6", "to": "c1", "type": "direction_of"},
+                  {"from": "n3", "to": "c1", "type": "guides"},
+                  {"from": "n2", "to": "c1", "type": "guides"},
+                  {"from": "n1", "to": "c1", "type": "calls_for"}],
+    })  # fmt: skip
+    answer = prompts.parse_command(text, beliefs)
+    commands, problems = cmd.parse_command_graph(answer.graph)
+    assert commands == [cmd.Command("turn camera", ("left",), "slow")]  # first manner kept
+    assert problems == []  # the stored graph spells exactly what the measure reads
+    assert [n.id for n in answer.graph.nodes] == ["c1", "c3", "c6"]
+    assert ("n3", "c1", "guides") not in answer.graph.edges  # a property cannot guide
+    assert ("n2", "c1", "guides") in answer.graph.edges
+    assert ("n1", "c1", "calls_for") in answer.graph.edges
+
+
+def test_belief_edges_must_join_the_right_types_along_the_flow():
+    text = json.dumps({
+        "nodes": [{"id": "n1", "type": "subgoal", "text": "kill"},
+                  {"id": "n2", "type": "object", "text": "sheep"},
+                  {"id": "n3", "type": "property", "text": "white"}],
+        "edges": [{"from": "n1", "to": "n2", "type": "targets"},
+                  {"from": "n3", "to": "n2", "type": "property_of"},
+                  {"from": "n2", "to": "n3", "type": "property_of"},
+                  {"from": "n2", "to": "n1", "type": "targets"},
+                  {"from": "n3", "to": "n2", "type": "has_part"}],
+        "memory": "m",
+    })  # fmt: skip
+    answer = prompts.parse_belief(text, 640, 360)
+    assert answer.graph.edges == [("n1", "n2", "targets"), ("n3", "n2", "property_of")]
+    assert sum("does not join" in p for p in answer.graph.problems) == 3
+
+
+def test_commands_refuse_arguments_their_head_does_not_take():
+    cmd.Command("turn camera", ("left", "up"), "fast")
+    cmd.Command("walk", ("forward", "left"))
+    with pytest.raises(ValueError, match="does not take"):
+        cmd.Command("attack", ("forward",))
+    with pytest.raises(ValueError, match="does not take a manner"):
+        cmd.Command("walk", ("forward",), "fast")
+    command = cmd.Command("turn camera", ("right",), "slow")
+    assert cmd.Command.from_json(command.to_json()) == command
 
 
 def test_every_prompt_example_parses_cleanly():
@@ -193,11 +308,9 @@ def test_every_prompt_example_parses_cleanly():
     assert len(answer.graph.nodes) == 4
     assert len(answer.graph.edges) == 3
     beliefs = Graph([Node("n2", "object", "sheep")])
-    chose = prompts.parse_command(prompts.CHOOSE_EXAMPLE, beliefs, None)
-    assert chose.graph.problems == []
-    assert cmd.parse_command_graph(chose.graph)[0] == [cmd.Command("turn camera", ("right",))]
-    linked = prompts.parse_command(prompts.LINK_EXAMPLE, beliefs, [cmd.Command("attack")])
-    assert linked.graph.problems == []
+    example = prompts.parse_command(prompts.COMMAND_EXAMPLE, beliefs)
+    assert example.graph.problems == []
+    assert cmd.parse_command_graph(example.graph)[0] == [cmd.Command("turn camera", ("right",))]
 
 
 def test_prompts_render_with_their_inputs():
@@ -207,16 +320,40 @@ def test_prompts_render_with_their_inputs():
     assert "{" not in text.split("for example:")[0].replace('{"', "").replace("{x", "")
     messages = prompts.belief_messages("Kill a sheep.", "nothing yet", 3)
     assert [c["type"] for c in messages[0]["content"]] == ["image", "image", "image", "text"]
-    choose = prompts.command_text("Kill a sheep.", _beliefs(), None)
-    assert '"turn camera"' in choose
-    assert "Choose what to do" in choose
-    link = prompts.command_text("Kill a sheep.", _beliefs(), [cmd.Command("attack")])
-    assert "already decided" in link
-    assert '"attack"' in link
-    assert "Choose" not in link
+    footage = prompts.command_text("Kill a sheep.", _beliefs(), "footage", 3)
+    choose = prompts.command_text("Kill a sheep.", _beliefs(), "choose", 3)
+    for text in (footage, choose):
+        assert (
+            '- "turn camera": direction "left", "right", "up", "down"; manner "slow", "fast"'
+            in text
+        )
+        assert '- "walk": direction "forward", "back", "left", "right"\n' in text
+        assert '"attack"' in text.split("no arguments:")[1]
+    assert "what you did over the next second" in footage
+    assert "Choose what to do over the next second." in choose
+    # The two modes differ only in what the frames show and what is asked.
+    for mode, other in (("footage", footage), ("choose", choose)):
+        for sentence in prompts.COMMAND_MODES[mode]:
+            other = other.replace(sentence, "")
+        if mode == "footage":
+            footage_rest = other
+        else:
+            assert other == footage_rest
+    messages = prompts.command_messages("Kill a sheep.", _beliefs(), "footage", 3)
+    assert [c["type"] for c in messages[0]["content"]] == ["image", "image", "image", "text"]
 
 
 # -- causal annotation -------------------------------------------------------------------------
+def test_future_frame_steps_cover_now_and_the_next_second():
+    assert future_frame_steps(0, 5, 24) == [0, 1, 2, 3, 4, 5]  # every step's frame (default 6)
+    assert future_frame_steps(0, 5, 24, 3) == [0, 2, 5]
+    assert future_frame_steps(20, 5, 24) == [20, 21, 22, 23]  # cut at the clip's end, no repeats
+    for step in range(0, 24, 5):
+        steps = future_frame_steps(step, 5, 24)
+        assert steps[0] == step
+        assert max(steps) <= min(step + 5, 23)
+
+
 def test_watch_frame_steps_match_the_agent_and_never_look_ahead():
     assert watch_frame_steps(0, 5) == [0, 0, 0]
     assert watch_frame_steps(5, 5) == [1, 3, 5]
@@ -230,27 +367,29 @@ class _FakeEngine:
 
     def __init__(self):
         self.memories: list[list[str]] = []
-        self.given: list[list] = []
+        self.command_calls: list[tuple[str, list[list[int]]]] = []  # mode, frames per clip
 
     def beliefs(self, images, tasks, memories):
         self.memories.append(list(memories))
         out = []
         for frames, memory in zip(images, memories, strict=True):
             seen = int(frames[-1][0, 0, 0])  # each fake frame carries its step
-            n = 0 if memory == prompts.NO_MEMORY else int(memory.split()[-1])
+            n = int(memory.split()[-1]) if memory.startswith("calls") else 0
             text = json.dumps({
-                "nodes": [{"id": "n1", "type": "event", "text": f"saw {seen}"}],
+                "nodes": [{"id": "n1", "type": "event", "text": f"saw {seen}"},
+                          {"id": "n2", "type": "subgoal", "text": "kill"}],
                 "edges": [], "memory": f"calls {n + 1}",
             })  # fmt: skip
             out.append(prompts.parse_belief(text, 4, 4))
         return out
 
-    def commands(self, tasks, beliefs, given):
-        self.given.append(list(given))
-        return [
-            prompts.parse_command('{"edges": []}', b, g)
-            for b, g in zip(beliefs, given, strict=True)
-        ]
+    def commands(self, tasks, beliefs, images, mode, kind=None):
+        self.command_calls.append((mode, [[int(f[0, 0, 0]) for f in fs] for fs in images]))
+        answer = (
+            '{"nodes": [{"id": "c1", "type": "command", "text": "attack"}], '
+            '"edges": [{"from": "n2", "to": "c1", "type": "calls_for"}]}'
+        )
+        return [prompts.parse_command(answer, b) for b in beliefs]
 
 
 def test_annotation_is_causal_in_lockstep_and_chains_memory():
@@ -286,19 +425,76 @@ def test_annotation_is_causal_in_lockstep_and_chains_memory():
         ("a", 20),
     ]
     for r in records:
-        assert max(r.frame_steps) == r.step  # the newest frame is the tick's own
+        assert max(r.frame_steps) == r.step  # the newest causal frame is the tick's own
         assert r.belief.graph.nodes[0].text == f"saw {r.step}"
-    assert max(requested["b"]) == 10
+    assert max(requested["b"]) == 11  # the footage call reaches the clip's last step
     # Each clip's memory chain: calls 1, 2, 3 ... in order, per clip.
-    assert engine.memories[0] == [prompts.NO_MEMORY, prompts.NO_MEMORY]
+    # The first tick starts from the task and "just started" (user, 2026-10-13).
+    assert engine.memories[0] == [
+        prompts.first_memory("Kill a sheep."),
+        prompts.first_memory("Mine iron ore."),
+    ]
+    assert "just started" in engine.memories[0][0]
     assert engine.memories[1] == ["calls 1", "calls 1"]
     assert engine.memories[3] == ["calls 3"]  # tick 15: only clip a is left
-    # Every tick asks for Qwen's own choice and then links the player's commands.
-    assert engine.given[0] == [None, None]
-    assert engine.given[1][0] == [cmd.Command("turn camera", ("left",), "fast")]
+    # Every tick: commands from the next second's footage, then chosen from the past.
+    modes = [mode for mode, _ in engine.command_calls]
+    assert modes == ["footage", "choose"] * 5
+    footage_frames, choose_frames = engine.command_calls[2][1], engine.command_calls[3][1]
+    assert footage_frames[0] == future_frame_steps(5, 5, 24) == [5, 6, 7, 8, 9, 10]  # tick 5
+    assert max(choose_frames[0]) == 5  # chosen causally
     row = records[0].to_json()
-    assert row["hindsight_phrases"] == ["turn camera left fast"]
-    assert row["linked"]["nodes"][0]["text"] == "turn camera"
+    assert row["future_steps"] == [0, 1, 2, 3, 4, 5]
+    assert row["written_phrases"] == ["attack"]
+    assert row["chosen_phrases"] == ["attack"]
+    assert row["label_phrases"] == ["turn camera left fast"]  # measuring only
+    assert row["commands"]["labels"] == [["turn camera", ["left"], "fast"]]
+    assert row["written"]["edges"] == [{"from": "n2", "to": "c1", "type": "calls_for"}]
+
+
+def test_an_invalid_belief_answer_keeps_the_previous_memory():
+    class Engine(_FakeEngine):
+        def beliefs(self, images, tasks, memories):
+            out = super().beliefs(images, tasks, memories)
+            if len(self.memories) == 2:  # tick 5: the answer is cut off mid-JSON
+                return [prompts.parse_belief('{"nodes": [', 4, 4) for _ in images]
+            return out
+
+    clip = ClipInput(
+        "a", "Kill a sheep.", 15, lambda s: np.full((4, 4, 3), s, dtype=np.uint8),
+        lambda s: False,
+        cmd.clip_commands(np.full((15, 4), _class(), dtype=np.int64), np.zeros((15, 4, 2)),
+                          np.zeros(15, dtype=np.uint8), 5),
+    )  # fmt: skip
+    engine = Engine()
+    records = annotate_clips([clip], engine, 5)
+    assert not records[1].belief.valid
+    assert engine.memories == [[prompts.first_memory("Kill a sheep.")], ["calls 1"], ["calls 1"]]
+
+
+def test_simulator_clips_are_annotated_without_labels():
+    from mcgnn.stages.graph_annotate import summarise
+
+    def frame_at(step):
+        return np.full((4, 4, 3), step, dtype=np.uint8)
+
+    recorded = ClipInput(
+        "r", "Kill a sheep.", 10, frame_at, lambda s: False,
+        cmd.clip_commands(np.full((10, 4), _class("attack"), dtype=np.int64),
+                          np.zeros((10, 4, 2)), np.zeros(10, dtype=np.uint8), 5),
+    )  # fmt: skip
+    sim = ClipInput("s", "Kill a sheep.", 10, frame_at, lambda s: False, None, "simulator")
+    rows = [r.to_json() for r in annotate_clips([recorded, sim], _FakeEngine(), 5)]
+    assert [(r["source"], r["labelled"]) for r in rows[:2]] == [
+        ("recorded", True),
+        ("simulator", False),
+    ]
+    quality = summarise(rows)
+    assert quality["tracking"]["written"]["ticks"] == 2  # the recorded clip's ticks only
+    assert quality["tracking"]["written"]["balanced_accuracy"]["attack"] == 1.0
+    # Compared task by task: the sheep rollout against the sheep recording.
+    assert set(quality["by_source"]) == {"Kill a sheep."}
+    assert set(quality["by_source"]["Kill a sheep."]) == {"recorded", "simulator"}
 
 
 def test_task_sentences():
@@ -364,3 +560,39 @@ def test_annotation_numbers_slots_only_on_menu_steps():
     assert records[0].slots == []
     assert len(records[1].slots) == 18
     assert records[1].to_json()["slots"][0] == [1, 100, 80, 18]
+
+
+# -- tracking against the labels -------------------------------------------------------------------
+def test_channels_reduce_commands_to_coarse_actions():
+    c = cmd.channels([
+        cmd.Command("turn camera", ("left", "down"), "fast"),
+        cmd.Command("walk", ("forward",)),
+        cmd.Command("click"),
+    ])  # fmt: skip
+    assert c == {
+        "camera_x": "left", "camera_y": "down", "forward": "yes", "attack": "yes",
+        "use": "no", "jump": "no", "inventory": "no",
+    }  # fmt: skip
+    assert cmd.channels([cmd.Command("move cursor", ("left", "right"))])["camera_x"] == "none"
+    assert cmd.channels([])["attack"] == "no"
+
+
+def test_channel_scores_have_known_answers():
+    from mcgnn.graphs.tracking import channel_scores
+
+    attack, none = [cmd.Command("attack")], []
+    # The player attacks on 2 of 8 ticks. Qwen never attacking: chance, despite 0.75 accuracy.
+    never = channel_scores([(none, attack)] * 2 + [(none, none)] * 6)["attack"]
+    assert never["accuracy"] == 0.75
+    assert never["majority"] == 0.75
+    assert never["balanced_accuracy"] == never["chance"] == 0.5
+    # Qwen right on every tick: 1.
+    always = channel_scores([(attack, attack)] * 2 + [(none, none)] * 6)["attack"]
+    assert always["balanced_accuracy"] == 1.0
+    # Qwen right on one of the two attacks and wrong on one of the six others.
+    half = channel_scores([(attack, attack), (none, attack), (attack, none)] + [(none, none)] * 5)[
+        "attack"
+    ]
+    assert half["recall"] == {"yes": 0.5, "no": round(5 / 6, 3)}
+    assert half["balanced_accuracy"] == round((0.5 + 5 / 6) / 2, 3)
+    assert channel_scores([])["attack"]["balanced_accuracy"] is None

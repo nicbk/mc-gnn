@@ -1,21 +1,30 @@
-"""Annotating recorded clips with System 2 graphs, causally (E5, stages 1-3).
+"""Annotating recorded clips with System 2 graphs (E5, stages 1-3).
 
 For every System 2 tick of a clip (steps ``0, period, …``), in order:
 
 1. the **belief call** sees exactly the frames the agent's System 2 would see
    at that step (``watch_frame_steps``: the last ``period`` steps' frames,
    evenly sampled, never a later one) and the memory Qwen wrote at the
-   clip's previous tick;
-2. the **command call in ``choose`` mode**: the commands Qwen would give
-   (kept for comparison with what the player did, never trained on);
-3. the **command call in ``link`` mode**: the player's actual commands over
-   the next second (``mcgnn.graphs.commands.clip_commands``), which Qwen only
-   links into its beliefs. This is the training graph's command part.
+   clip's previous tick (at the first tick, ``prompts.first_memory``: the
+   task, and that the agent has just started). Causal.
+2. the **command call from footage** (``footage``): the frames from now
+   over the next second (``future_frame_steps``); Qwen writes what the
+   player did, as commands linked into its beliefs. This is the training
+   graph's command part (user, corrected 2026-10-13).
+3. the **command call by choice** (``choose``): the belief call's frames;
+   Qwen chooses what to do over the next second, as it will at evaluation.
+   Causal; kept to measure test-time commands, never trained on.
+
+The player's commands from the labels (``mcgnn.graphs.commands.clip_commands``)
+are kept on each record only to measure whether both kinds of Qwen command
+track what the player did (``mcgnn.graphs.tracking``). They are never shown
+to Qwen and never a training input.
 
 Causality is a property of the inputs (e4-design.md, "Causality and the
-judge"): frames are requested through ``ClipInput.frame_at``, one step at a
-time, and the driver refuses to request a frame after the tick's step. A
-test drives this with a recording frame source.
+judge"): frames are requested through ``ClipInput.frame_at``, and the driver
+refuses to give the belief or choose call a frame after the tick's step.
+Only the footage call looks ahead, and only up to the next second. A test
+drives this with a recording frame source.
 
 Clips are processed in lockstep: tick ``k`` of every clip is one batch per
 call kind, so an engine can batch across clips while each clip's memory
@@ -24,13 +33,13 @@ chain stays in order.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
 
 from mcgnn.graphs import commands as cmd
-from mcgnn.graphs.prompts import NO_MEMORY, BeliefAnswer, CommandAnswer
+from mcgnn.graphs.prompts import BeliefAnswer, CommandAnswer, first_memory
 from mcgnn.graphs.slots import Slot, menu_marks
 
 if TYPE_CHECKING:
@@ -41,6 +50,26 @@ if TYPE_CHECKING:
     from mcgnn.graphs.schema import Graph
 
 WATCH_FRAMES = 3  # images per belief call, as the E4 Watcher (mcgnn.system2.WATCH_FRAMES)
+# Images per footage call: every stored frame of the next second (one per 0.2 s step, now
+# included), so fast moves are less likely to fall between frames. Stage 1 also scores
+# 3 frames on the same ticks (``compare_frames``) to show whether the extra frames help.
+FOOTAGE_FRAMES = 6
+
+
+def future_frame_steps(step: int, period: int, n_steps: int, n: int = FOOTAGE_FRAMES) -> list[int]:
+    """The steps whose frames the footage call at ``step`` sees, oldest first.
+
+    From now to the end of the next second (steps ``step … step + period``,
+    the last being the frame after the period's last action), cut at the
+    clip's last step; ``n`` of them evenly spaced, the first always now.
+    With ``n = period + 1`` that is every step's frame. Near the clip's end,
+    with fewer frames than ``n``, each is shown once (none repeated).
+    """
+    ahead = list(range(step, min(step + period, n_steps - 1) + 1))
+    if len(ahead) <= n:
+        return ahead
+    idx = np.linspace(0, len(ahead) - 1, n).round().astype(int)
+    return [ahead[i] for i in idx]
 
 
 def watch_frame_steps(step: int, period: int, n: int = WATCH_FRAMES) -> list[int]:
@@ -62,8 +91,10 @@ class ClipInput:
 
     ``frame_at(step)`` returns the ``(H, W, 3)`` uint8 frame at the start of
     decision step ``step``; ``menu_open(step)`` whether a menu is open then
-    (the recordings' ``gui_open``). ``hindsight`` holds the player's commands
-    at each tick (``clip_commands`` on the clip's labels).
+    (the recordings' ``gui_open``). ``labels`` holds the player's commands at
+    each tick (``clip_commands`` on the clip's labels), for measuring only;
+    None for a simulator clip, which has no action labels. ``source``:
+    "recorded" (a training clip) or "simulator" (an evaluation rollout).
     """
 
     clip_id: str
@@ -71,7 +102,8 @@ class ClipInput:
     n_steps: int
     frame_at: Callable[[int], npt.NDArray[np.uint8]]
     menu_open: Callable[[int], bool]
-    hindsight: cmd.ClipCommands
+    labels: cmd.ClipCommands | None
+    source: str = "recorded"
 
 
 class Engine(Protocol):
@@ -84,9 +116,17 @@ class Engine(Protocol):
         ...
 
     def commands(
-        self, tasks: list[str], beliefs: list[Graph], given: list[list[cmd.Command] | None]
+        self,
+        tasks: list[str],
+        beliefs: list[Graph],
+        images: list[list[npt.NDArray[np.uint8]]],
+        mode: str,
+        kind: str | None = None,
     ) -> list[CommandAnswer]:
-        """Command calls (``given`` None chooses, else links), in input order."""
+        """Command calls in ``mode`` (``prompts.COMMAND_MODES``), one per clip, in input order.
+
+        ``kind`` names the calls in the engine's statistics (default: ``mode``).
+        """
         ...
 
 
@@ -95,80 +135,135 @@ class TickRecord:
     """Everything one tick of one clip produced (JSON-ready through ``to_json``)."""
 
     clip_id: str
+    source: str  # "recorded" or "simulator"
+    task: str
     step: int
-    frame_steps: list[int]
+    frame_steps: list[int]  # the belief and choose calls' frames (≤ step)
+    future_steps: list[int]  # the footage call's frames (step … step + period)
     memory_in: str
     belief: BeliefAnswer
-    chosen: CommandAnswer
-    hindsight: list[cmd.Command]
-    linked: CommandAnswer
-    slots: list[Slot]  # numbered on the tick's own (last) frame; empty outside menus
+    written: CommandAnswer  # from footage: the training commands
+    chosen: CommandAnswer  # by choice, causally: what evaluation would get
+    labels: list[cmd.Command] | None  # what the player did, from the labels (measuring only)
+    slots: list[Slot]  # numbered on the tick's own (last causal) frame; empty outside menus
+    # Footage calls with other frame counts, for comparison only: {frames: answer}.
+    compared: dict[int, CommandAnswer] = field(default_factory=dict)
 
     def to_json(self) -> dict[str, Any]:
-        """The stored row: graphs, memory, both command sets, validity and raw answers."""
+        """The stored row: graphs, memory, the command sets, validity and raw answers."""
+        written, _ = cmd.parse_command_graph(self.written.graph)
         chosen, _ = cmd.parse_command_graph(self.chosen.graph)
-        return {
+        compared = {
+            f"written_{n}": (answer, cmd.parse_command_graph(answer.graph)[0])
+            for n, answer in self.compared.items()
+        }
+        row = {
             "clip_id": self.clip_id,
+            "source": self.source,
+            "task": self.task,
             "step": self.step,
             "frame_steps": self.frame_steps,
+            "future_steps": self.future_steps,
             "memory_in": self.memory_in,
             "memory_out": self.belief.memory,
             "belief": self.belief.graph.to_json(),
             "belief_valid": self.belief.valid,
+            "written": self.written.graph.to_json(),
+            "written_valid": self.written.valid,
+            "written_phrases": [c.phrase() for c in written],
             "chosen": self.chosen.graph.to_json(),
             "chosen_valid": self.chosen.valid,
             "chosen_phrases": [c.phrase() for c in chosen],
-            "hindsight_phrases": [c.phrase() for c in self.hindsight],
-            "linked": self.linked.graph.to_json(),
-            "linked_valid": self.linked.valid,
+            "labelled": self.labels is not None,
+            "label_phrases": [c.phrase() for c in self.labels or []],
+            # The same three command sets, structured, for measuring (``mcgnn.graphs.tracking``).
+            "commands": {
+                "written": [c.to_json() for c in written],
+                "chosen": [c.to_json() for c in chosen],
+                "labels": [c.to_json() for c in self.labels or []],
+            },
             "slots": [[s.number, s.x, s.y, s.size] for s in self.slots],
             "raw": {
                 "belief": self.belief.text,
+                "written": self.written.text,
                 "chosen": self.chosen.text,
-                "linked": self.linked.text,
             },
         }
+        # Each comparison under its own keys, in the same layout as "written".
+        for kind, (answer, commands) in compared.items():
+            row[kind] = answer.graph.to_json()
+            row[f"{kind}_valid"] = answer.valid
+            row[f"{kind}_phrases"] = [c.phrase() for c in commands]
+            row["commands"][kind] = [c.to_json() for c in commands]
+            row["raw"][kind] = answer.text
+        return row
 
 
-def annotate_clips(clips: list[ClipInput], engine: Engine, period: int) -> list[TickRecord]:
-    """Annotate every tick of every clip, causally and in lockstep; records in tick order."""
-    memories = {c.clip_id: NO_MEMORY for c in clips}
+def annotate_clips(
+    clips: list[ClipInput],
+    engine: Engine,
+    period: int,
+    compare_frames: tuple[int, ...] = (),
+) -> list[TickRecord]:
+    """Annotate every tick of every clip, in lockstep; records in tick order.
+
+    ``compare_frames``: extra footage calls with these frame counts, stored
+    on each record for comparison only (never the training commands).
+    """
+    memories = {c.clip_id: first_memory(c.task) for c in clips}
     records: list[TickRecord] = []
     n_ticks = max((c.n_steps + period - 1) // period for c in clips) if clips else 0
     for k in range(n_ticks):
         step = k * period
         active = [c for c in clips if step < c.n_steps]
-        frame_steps = [watch_frame_steps(step, period) for _ in active]
-        images, slots = [], []
-        for clip, steps in zip(active, frame_steps, strict=True):
-            if max(steps) > step:  # never a frame after the tick (causality)
+        past_steps = [watch_frame_steps(step, period) for _ in active]
+        future_steps = [future_frame_steps(step, period, c.n_steps) for c in active]
+        past, future, slots = [], [], []
+        for clip, steps, ahead in zip(active, past_steps, future_steps, strict=True):
+            if max(steps) > step:  # the causal calls never see a frame after the tick
                 raise AssertionError(f"{clip.clip_id}: frame after step {step} requested")
             # Menu slots numbered on every frame shown (Set-of-Mark, mcgnn.graphs.slots).
             marked = [menu_marks(clip.frame_at(s), clip.menu_open(s)) for s in steps]
-            images.append([frame for frame, _ in marked])
+            past.append([frame for frame, _ in marked])
             slots.append(marked[-1][1])
+            future.append([menu_marks(clip.frame_at(s), clip.menu_open(s))[0] for s in ahead])
         tasks = [c.task for c in active]
         memory_in = [memories[c.clip_id] for c in active]
-        beliefs = engine.beliefs(images, tasks, memory_in)
+        beliefs = engine.beliefs(past, tasks, memory_in)
         graphs = [b.graph for b in beliefs]
-        chosen = engine.commands(tasks, graphs, [None] * len(active))
-        given = [c.hindsight.ticks[k] for c in active]
-        linked = engine.commands(tasks, graphs, list(given))
+        written = engine.commands(tasks, graphs, future, "footage")
+        chosen = engine.commands(tasks, graphs, past, "choose")
+        compared: dict[int, list[CommandAnswer]] = {}
+        for n in compare_frames:
+            fewer = [
+                [
+                    menu_marks(c.frame_at(s), c.menu_open(s))[0]
+                    for s in future_frame_steps(step, period, c.n_steps, n)
+                ]
+                for c in active
+            ]
+            compared[n] = engine.commands(tasks, graphs, fewer, "footage", f"footage_{n}")
         for i, clip in enumerate(active):
-            if clip.hindsight.steps[k] != step:
-                raise AssertionError(f"{clip.clip_id}: hindsight tick {k} is not step {step}")
-            memories[clip.clip_id] = beliefs[i].memory
+            if clip.labels is not None and clip.labels.steps[k] != step:
+                raise AssertionError(f"{clip.clip_id}: label tick {k} is not step {step}")
+            new_memory = beliefs[i].memory
+            if new_memory is not None:  # no new memory (invalid answer): keep the previous
+                memories[clip.clip_id] = new_memory
             records.append(
                 TickRecord(
                     clip.clip_id,
+                    clip.source,
+                    clip.task,
                     step,
-                    frame_steps[i],
+                    past_steps[i],
+                    future_steps[i],
                     memory_in[i],
                     beliefs[i],
+                    written[i],
                     chosen[i],
-                    given[i],
-                    linked[i],
+                    clip.labels.ticks[k] if clip.labels is not None else None,
                     slots[i],
+                    {n: answers[i] for n, answers in compared.items()},
                 )
             )
     return records

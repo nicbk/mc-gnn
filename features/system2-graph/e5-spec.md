@@ -1,0 +1,145 @@
+# E5 Specification: the Decided Design
+
+The canonical statement of what E5 is, as decided. Every row says who
+decided it, and where it is implemented, or that it is not built yet or
+awaits a decision. The reasoning, options and history behind each are in
+[e5-design.md](./e5-design.md); what ran and what it cost is in
+[status.md](./status.md); pass/fail criteria are in
+[acceptance.md](./acceptance.md) (E5).
+
+**Keeping it true:** a decision is recorded here when it is made, in the
+same change as the code that implements it (AGENTS.md, "Record a decision
+where the next agent will look"). Who decided is stated exactly: **user**
+for the user's decisions, **agent** for an agent's proposal or reading of
+them (awaiting the user unless marked confirmed). Choices nobody decided
+are listed at the end. Checked row by row against the code by an
+independent review on 2026-10-13; its corrections are applied here.
+
+Status words: **built** (with the file), **not built**, **open** (needs a
+decision).
+
+## Goal
+
+| Decision | Source | Status |
+|---|---|---|
+| System 2's interface to System 1 is a graph Qwen writes every tick, not a tracker | user | built (annotation side) |
+| No task token in System 1: the task reaches it only through Qwen's nodes | user | not built (System 1) |
+| Question: stay as good as E4-min on sheep while being general; does graph structure beat full attention over the same nodes? | user | criteria proposed by the agent (`acceptance.md`, E5), awaiting the user |
+| Arms: (A) fully connected transformer over all nodes, (B) graph transformer along Qwen's edges, (C) GCN along the same edges; the rest of the policy fixed across arms | user | not built |
+| E4.1 is not run; E5's non-GNN baseline is arm A | user | — |
+| No hand-coded heuristics in E5: no tracker, search sweep, box-size rule, or geometry facts fed to Qwen | user | built (none in the E5 path; reviewed) |
+| Crafting is in scope from the start | user | built (sample groups, task sentences) |
+| The annotation must cost a small fraction of the ~$50 the Hugging Face path would have cost (that path was rejected) | user | built (vLLM; projected $7–14 at greedy speeds) |
+
+## System 2 (Qwen)
+
+| Decision | Source | Status |
+|---|---|---|
+| Qwen3.5-9B at a pinned revision, frozen (only System 1 trains) | user | built (`system2.PINNED_REVISIONS`, `modal_e5.SYSTEM2_MODEL`) |
+| Its own vLLM image (vLLM 0.30.0), one H100 per annotation job | agent proposal; the user approved the stage-1 runs on it | built (`modal_e5.py`, `graphs/vllm_engine.py`) |
+| One System 2 service for annotation and evaluation: same model, prompts, frame sampling, period, decoding | agent proposal (e5-design.md, "How each concern is resolved") | built for annotation; evaluation not built |
+| Called every 5 decision steps (1 s); the graph is held between calls | user | built (`period=5`) |
+| Calls per tick: belief (causal), then commands: in training written from the next second's footage, at evaluation chosen from the frames up to now | user (two calls; commands from footage: corrected 2026-10-13) | built (`graphs/annotate.py`) |
+| In the annotation, also the causal choice, to measure what evaluation would get (never trained on) | agent | built |
+| Belief and choose calls see only frames at or before the tick | user (causal beliefs) | built, asserted (`watch_frame_steps`) |
+| 3 frames per call, spread over the last second | agent (carried over from E4's `WATCH_FRAMES`) | built |
+| The footage call sees every stored frame of the next second: 6 (now and each 0.2 s step), so fast moves are less likely to fall between frames; near a clip's end each available frame once | agent, answering the user's concern that 3 frames miss fast moves | built (`annotate.FOOTAGE_FRAMES`) |
+| Stage 1 also runs the footage call with 3 frames on the same ticks and scores both against the labels, to show whether the extra frames help | agent | built (`compare_frames`) |
+| Memory: Qwen's own buffer, rewritten each call, chained per clip; long-horizon state lives there, not in a node System 1 sees | user | built (`annotate.py`, `prompts.py`) |
+| Memory size: "up to 512 tokens", which the user later called arbitrary and allowed to grow if useful. Now 300 words (≤ 512 tokens as measured); stage 1's memories reach 113 words | user; the word count is the agent's | built (`prompts.MEMORY_MAX_WORDS`) |
+| Qwen is prompted to keep where it has looked and where things went (user), plus progress and its plan (agent) | user + agent | built (belief prompt) |
+| First tick: memory is the task plus "I have just started, so there are no earlier screenshots yet" — "for now, as long as it is sufficient" | user | built (`prompts.first_memory`); see "Open" |
+| A missing or invalid memory keeps the previous one (never wiped) | agent fix, reported to the user | built, tested |
+| Menu slots numbered on the images (Set-of-Mark), allowed for initial performance | user | built (`graphs/slots.py`) |
+| Slot numbering only when a menu is open | agent | built |
+| Decoding: greedy looped; try the model card's instruct settings and thinking mode, each against greedy | user | built (`vllm_engine.DECODINGS`); choice open until stage 1 runs |
+
+## The graph Qwen writes
+
+| Decision | Source | Status |
+|---|---|---|
+| Two kinds of node: belief nodes (causal: task levels, objects, where they are, what just happened) and command nodes (reflexive actions, above all camera moves) | user | built |
+| Fine-grained nodes: words or very short phrases, connected so structure carries how information flows between levels | user | built; the 4-word limit is the agent's, and longer text is kept and flagged (`schema.MAX_TEXT_WORDS`) |
+| Each node is embedded by the frozen text embedder | user | not built (System 1 data) |
+| Open vocabulary: node text is free (any mob, item, block, place), embedded on the fly; only node and edge types are fixed | agent, answering the user's question; awaiting confirmation | parsing built; embedding not built |
+| Belief node types: task, subgoal, object, property, location, event (the schema as built, kept by the user if flexible enough for other and harder tasks) | user | built (`schema.BELIEF_TYPES`) |
+| `concept`: a catch-all node type for things that fit no other type | agent (added with `relates`) | built |
+| Subgoal hierarchies: subgoals may have subgoals (`has_part`) and an order (`then`), and a status as a property ("done", "next"); Qwen marks a finished subgoal done or drops it and adds the next | user (the flexibility); agent (these edges and the prompt) | built |
+| Edges run along the flow task → subgoal → object → command (→ action) | user ("reverse them") | built (`schema.py`) |
+| Describing nodes point into what they describe (property, location, event, direction, manner) | agent's reading of "reverse them" (reversing these would cut them off from the action) | built |
+| Which node types each edge may join | agent's table implementing the flow | built (`schema.EDGE_ENDS`), awaiting review |
+| `relates`: any other relation, with a short free-text label | user | built (`schema.LABELLED_EDGES`) |
+| Not necessarily a DAG: cycles allowed where Qwen judges feedback useful; self-loops dropped | user | built, tested |
+| Modifiers are nodes pointing to commands ("fast" → "turn camera") | user | built |
+| Commands are linked into the belief graph (intricate graph), not only to the action node | user | built (`LINK_EDGES`) |
+| Object nodes link to the patches under Qwen's box, refreshed each call | user | box built; patch links not built |
+
+## Commands
+
+| Decision | Source | Status |
+|---|---|---|
+| Training commands are written by Qwen from the next second's footage, not computed from labels; evaluation commands are Qwen's causal choice; the same writer in both | user (corrected 2026-10-13) | built |
+| A fixed command vocabulary, so evaluation commands are phrases System 1 has seen | agent | built (`commands.HEADS`), awaiting review |
+| Only some heads take arguments (camera and cursor: direction and manner; walk: direction); at most one manner per head; a node's text must be in its type's vocabulary | agent | built (`commands.HEAD_ARGUMENTS`, `prompts.parse_command`), awaiting review |
+| Measure: Qwen's commands should generally track what the player did, not reproduce the labels' exact combinations | user | built (`graphs/tracking.py`) |
+| How: 7 per-action channels scored by balanced accuracy against chance (1/k); labels for measuring only | agent | built, awaiting review |
+
+## Data and staged generation
+
+| Decision | Source | Status |
+|---|---|---|
+| Training graphs are written by Qwen, not built by code | user | built |
+| The budget may rise, but generation is staged, with manual checks before anything at scale | user | stage 1 built; stages 2–3 not built |
+| Stage 1: about 20 recorded clips (about 100 calls) plus 3 simulator rollouts; every graph reviewed by the user and the agent | user (the plan of e5-design.md, "Staged generation") | built (`stages/graph_sample.py`); not yet run or reviewed |
+| Training graphs must match evaluation graphs: rollouts annotated like the clips and compared | user | built, compared task by task (`graph_annotate.by_source`) |
+| Stage 2: 300–500 clips; statistics against thresholds, 30 random graphs reviewed, recorded clips against simulator frames | user (the plan) | not built |
+| Stage 3: full annotation, cached per clip, resumable, starting only if stage 2's record passes | user (the plan) | not built |
+| Clip length: keep GameWAM's 4.8 s event clips and add a few hundred 30 s windows from the raw VPT segments, for multi-step tasks where memory and subgoals matter | user (option 3 of e5-design.md, "Window length") | not built |
+| Every training run records the quantity of data and what it covers (clips, decision steps and hours, by event family and event, training and validation), next to its training time, GPU and cost, so architectures and prior approaches are compared at a known amount of data and compute | user | built (`mcgnn/data_card.py`, in the train stage's metrics) |
+
+## System 1 (not built)
+
+| Decision | Source | Status |
+|---|---|---|
+| DINOv3 patch nodes update every System 1 step; the System 2 graph is held between Qwen's calls | user | not built |
+| The graph always includes the vision patch nodes and action output node(s), and information must reach the action head | user | proposed by the agent: code adds them every step, with guaranteed paths (e5-design.md, "System 1's graph") |
+
+## Open
+
+- **System 1's code-added nodes and edges** (proposal in e5-design.md).
+- **The first tick of a recorded clip** starts a 4.8 s window, not the
+  player's episode, yet its memory says "I have just started". The user
+  accepted the wording for now; warming up from earlier frames or dropping
+  tick 0 from training remain options. Longer windows would make it rare.
+- **Acceptance criteria for E5** (proposed in `acceptance.md`).
+
+## Agent choices awaiting review
+
+Choices the code makes that the user has not decided. Each shapes the data
+or the measure.
+
+- **Sample:** stage 1's 20 clips by event group (`graph_sample.STAGE1_GROUPS`)
+  and the 3 rollouts (`STAGE1_SIM`, 24 steps each).
+- **Task sentences:** "Kill a sheep.", "Make …" for crafting and smelting.
+- **Prompt wording,** including the examples Qwen copies the format from.
+- **Parsing:** at most 40 nodes per graph (more are cut); a `relates` edge
+  without a label of at most 4 words is dropped; boxes clipped to the image;
+  the command call is shown the belief graph without boxes.
+- **The labels' command thresholds,** used only to measure: camera turn
+  ≥ 15°, slow < 30°, fast ≥ 60°; keys held ≥ half the second; attack ≥ 25%;
+  the menu state at the second's first step decides camera or cursor.
+- **The tracking measure:** channels camera left/right, camera up/down,
+  forward, attack, use, jump, inventory (walking back or sideways, sneak,
+  sprint, drop and hotbar are not measured); invalid answers are left out
+  of the scores (their count is reported); both directions on one axis
+  count as none.
+- **The rollout comparison:** per task, on validity, size and node, edge and
+  command-head shares; text embeddings and object correctness are left to
+  the review sheets. Rollout frames show a tutorial hint and chat lines that
+  recordings lack.
+- **Rollouts' menu state** from the slot detector (≥ 30 slots), and the
+  detector's own settings (`graphs/slots.py`: minimum 9 slots, GUI scales,
+  border thresholds).
+- **Engine:** per-call token limits (belief 1200, commands 400, thinking
+  +3000); one sampling seed (0) for every request; model length 6144;
+  bfloat16.

@@ -114,7 +114,8 @@ decision).
 | Decision | Source | Status |
 |---|---|---|
 | DINOv3 patch nodes update every System 1 step; the System 2 graph is held between Qwen's calls | user | not built |
-| The graph always includes the vision patch nodes and action output node(s), and information must reach the action head | user | proposed by the agent: code adds them every step, with guaranteed paths (e5-design.md, "System 1's graph") |
+| The graph always includes the vision patch nodes and action output node(s), and information must reach the action head | user | not built |
+| How: Qwen writes only the task-level graph and is not told about these nodes; code adds, every step, the 576 DINOv3 patch nodes and one action node, with edges patch → action (all patches), patch → object (the patches under Qwen's box, or under the numbered slot it names), command → action (every command head), and a `readout` edge to the action node from any Qwen node with no path to it (e5-design.md, "System 1's graph") | agent proposal, approved by the user 2026-10-13 ("that makes sense"; recorded late) | not built |
 
 ## Open
 

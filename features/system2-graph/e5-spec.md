@@ -80,7 +80,7 @@ decision).
 | Not necessarily a DAG: cycles allowed where Qwen judges feedback useful; self-loops dropped | user | built, tested |
 | Modifiers are nodes pointing to commands ("fast" → "turn camera") | user | built |
 | Commands are linked into the belief graph (intricate graph), not only to the action node | user | built (`LINK_EDGES`) |
-| Object nodes link to the patches under Qwen's box, refreshed each call | user | box built; patch links not built |
+| *(Superseded 2026-10-13 by the user: no Qwen boxes feed System 1; Qwen routes the vision node instead, see "System 1".)* Object nodes link to the patches under Qwen's box | user | box parsed; patch links not built |
 
 ## Commands
 
@@ -120,24 +120,27 @@ decision).
 |---|---|---|
 | DINOv3 patch nodes update every System 1 step; the System 2 graph is held between Qwen's calls | user | not built |
 | The graph always includes the vision patch nodes and action output node(s), and information must reach the action head | user | not built |
-| How: Qwen writes only the task-level graph and is not told about these nodes; code adds, every step, the 576 DINOv3 patch nodes and one action node, with edges patch → action (all patches), patch → object (the patches under Qwen's box, or under the numbered slot it names), command → action (every command head), and a `readout` edge to the action node from any Qwen node with no path to it (e5-design.md, "System 1's graph") | agent proposal, approved by the user 2026-10-13 ("that makes sense"; recorded late) | not built |
+| How: Qwen writes only the task-level graph and is not told about these nodes; code adds, every step, the 576 DINOv3 patch nodes and one action node, with edges patch → action (all patches), patch → object (the patches under Qwen's box, or under the numbered slot it names), command → action (every command head), and a `readout` edge to the action node from any Qwen node with no path to it (e5-design.md, "System 1's graph") | agent proposal, approved by the user 2026-10-13 ("that makes sense"; recorded late); **partly superseded by the user's routing below** (Qwen is told of the vision and action nodes; no box edges) | not built |
+| **No tracker and no Qwen boxes** feed System 1: iterate on the current design without the tracking modules, and revisit only if performance degrades (the $0.9 check on E4's checkpoint without its tracked object was declined) | user, 2026-10-13 | not built (System 1); Qwen is still asked for boxes until the routing below is built |
+| The DINOv3 patch nodes are always kept, each with a skip edge to the action node whatever Qwen writes | user, 2026-10-13 | not built |
+| **Qwen routes vision:** Qwen is told of one "vision" node (in reality the many patch nodes) and draws edges from it to the nodes it judges related; when the graph is built, every patch node gets an edge to each node Qwen linked the vision node to | user, 2026-10-13 | not built: **next after the command history** |
+| **Qwen routes to the action:** Qwen is told of the action node. Every command head ("turn camera", "walk", …) is always linked to it; argument nodes (directions, manners) feed their head, not the action. Qwen may add edges from any other node to the action node as it sees fit | user, 2026-10-13 | not built: **next after the command history** |
+| Slot letters are available at training and at evaluation: both letter the slots with the same function (`slots.slot_closeup`) from the frame and the menu state (the recordings' `gui_open`; the simulator's menu state), so slot → patch links are built the same way in both | agent's answer to the user's question | built for annotation and rollouts; the evaluation service is not built |
 
 ## Open
 
-- **System 1's code-added nodes and edges** (proposal in e5-design.md).
 - **The first tick of a recorded clip** starts a 4.8 s window, not the
   player's episode, yet its memory says "I have just started". The user
   accepted the wording for now; warming up from earlier frames or dropping
   tick 0 from training remain options. Longer windows would make it rare.
 - **Acceptance criteria for E5** (proposed in `acceptance.md`).
-- **Object boxes** (stage 1 rerun: often off the object). The user asks
-  whether to drop Qwen's boxes and let System 1 ground objects from the
-  patches and Qwen's camera commands (e5-design.md, "Boxes and held
-  commands").
-- **Commands held over several seconds** at evaluation (turning around,
-  mining): Qwen's causal choice may alternate; the user proposes keeping
-  the last few commands and asking for smooth continuation (e5-design.md,
-  "Boxes and held commands").
+- **Questions for the vision and action routing** (to settle when it is
+  built): whether the approved `readout` edges for nodes with no path to
+  the action stay beside Qwen's own action edges; whether an object on a
+  lettered slot keeps its slot's patch edges beside Qwen's vision edges;
+  and dropping the box request from the belief prompt. The controller
+  sentence (`prompts.CONTROLLER_NOTE`) will then say that Qwen can draw
+  edges from the vision node and to the action node.
 
 ## Agent choices awaiting review
 

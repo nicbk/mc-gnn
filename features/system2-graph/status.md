@@ -1409,3 +1409,40 @@
       sample's `sample.npz`, render `scripts/review_graphs.py`, review
       hallucinations, close-ups and edges with the user; then stage 2
       (300–500 clips, about $1) and the 30 s windows (not built).
+- **2026-10-13 (E5 stage 1 again, instruct; user go-ahead after compaction;
+  app `ap-Fgm35Nu05flHFCRkMCOHeu`, 19:23–19:31 UTC, stopped):**
+  - **Run:** sample `2b40605f3b09719b` (rebuilt: graph modules changed),
+    annotations `276897f075e3ea5a`; 115 ticks (20 recorded clips, 3
+    rollouts). Model load 142 s, calls 140 s. **Cost** about $0.35 (Modal's
+    estimate in the record) plus cents for the sample; spend so far about
+    $47.5. Projection for full annotation: 2.24 GPU-hours, $9.67 ($13.89
+    with the causal choice).
+  - **Against the expectations written before launch:**
+    - belief valid 0.965 (≥ 0.95: met); footage 1.0, choose 0.983, none cut
+      off (met);
+    - footage tracking camera up/down **0.86** (was 0.59; ≥ 0.8: met);
+      others 0.81–0.98 against chance 0.33–0.5;
+    - reversed shares: beliefs 30 of 503 (6.0%, was 7.7%: lower, not
+      clearly); footage links 31 of 314 (**9.9%, was 7.8%: not met**);
+    - choose 1.44 commands per tick (was 1.03; about 2 expected: partly
+      met); its heads are 39% "attack" against 14% in training commands;
+      its tracking is near chance on the camera (0.43, 0.31) and jump;
+    - "right click" 1.1% of footage heads, 1.8% of choose (met);
+    - custom types: rare (1 custom edge "contains"; node types "item",
+      "slot", "menu" 4 times).
+  - **Found in the records and sheets (review with the user pending):**
+    - **Slot numbers without a close-up:** 65 of 82 ticks with no menu
+      open name a "slot" on objects (hotbar positions such as "stone sword
+      [1]", and nonsense such as "sheep [1]"). System 1 would link patches
+      to a slot that is not on screen.
+    - **Stack counts read as slot numbers** in a menu (8xx-015420: "oak log
+      [16]", the 16 being a count; memory "hotbar slot 16").
+    - **Boxes often off the object** (e.g. 7xx-046882 steps 5, 10, 20;
+      sim-1 every tick; 8xx-015420 step 0), never measured so far.
+    - **Hallucination remains** at a rollout's first tick: "holding an egg
+      (slot 1)" with an empty hand (sim-1).
+    - The close-ups work: items and counts are visible, and slot 39 named
+      correctly for the log (8xx-015420 step 5).
+    - Command answers restate belief nodes (the parser drops them; 90
+      footage and 280 choose "repeated id" problems), harmless but noisy.
+  - Review sheets rendered locally (`scripts/review_graphs.py`; 23 sheets).

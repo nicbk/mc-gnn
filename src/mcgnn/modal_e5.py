@@ -11,7 +11,7 @@ summary:
 1. ``e5_sample`` (CPU, the base image): about 20 training clips across event
    groups, decoded and checked against the stored labels
    (``mcgnn.stages.graph_sample``);
-2. ``e5_annotate`` (one L4, its own vLLM image): every tick through both
+2. ``e5_annotate`` (one H100, its own vLLM image): every tick through both
    Qwen calls, then a throughput check (``mcgnn.stages.graph_annotate``).
 
 Both are cached by key (config, code, inputs, model revision); a record is
@@ -184,7 +184,7 @@ def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, A
     choose = bulk["link_bulk"]["seconds_per_call"] * sample["full_ticks"]
     return {
         "full_ticks": sample["full_ticks"],
-        "l4_hours": round(seconds / 3600, 2),
+        "gpu_hours": round(seconds / 3600, 2),  # on ANNOTATE_RES.gpu
         "usd": round(seconds * rate, 2),
         "usd_with_choice": round((seconds + choose) * rate, 2),
     }

@@ -1048,3 +1048,36 @@
     compiling. Not chosen: a CUDA-devel image, which would compile on every
     cold start.
   - **Relaunch** reuses the cached sample; awaiting go-ahead.
+- **2026-10-13 (E5 stage 1 ran, user go-ahead; app `ap-f7JIFak72YeXyVQj4IlLdV`;
+  sample `544d1b94…` (cached), annotations `e985e2ed…`):**
+  - **Against the expected outputs:**
+    - LOADED 184.5 s (expected within about 5 min): met;
+    - belief output mean 567 tokens per call (expected 300–900): met;
+    - "few truncated": **not met**, 20/100 belief and 21/100 choose answers
+      hit the token limit; 70/192 in the bulk check;
+    - `belief_valid` ≥ 0.9: **not met, 0.80** (`chosen_valid` 0.79,
+      `linked_valid` 1.0).
+  - **Cause, from the raw answers** (`records.jsonl`): every invalid belief
+    and choose answer is one that hit the token limit (20/20, 21/21), and
+    every truncated belief answer is a repetition loop under greedy
+    decoding: the same node repeated until the limit (e.g. `"iron ore"`
+    with the same box as `n3` … `n27`). No valid answer failed the schema;
+    a few have single edges or nodes dropped.
+  - **Other numbers:** belief nodes median 6 (max 18); 2.3 links per tick;
+    commands linked on 76/95 ticks; 27 menu ticks with numbered slots;
+    Qwen's chosen command equals the player's hindsight command on 1/100
+    ticks.
+  - **Throughput (H100, bulk of 192):** belief 0.099 s/call, link 0.021
+    s/call. **Projection for all 50,815 training ticks:** 1.68 H100-hours,
+    about $7.27 ($8.53 with Qwen's own choice). The looping answers inflate
+    this (bulk output mean 685 tokens).
+  - **Cost:** about $0.36 (annotate estimate) + $0.002 (sample, earlier).
+    **Spend: about $45.8.**
+  - **Qwen3.5-9B model card** (huggingface.co/Qwen/Qwen3.5-9B): for
+    non-thinking mode it recommends temperature 0.7, top_p 0.8, top_k 20,
+    presence_penalty 1.5, and names `presence_penalty` (0–2) as the
+    setting against endless repetitions (it warns that higher values can
+    cause language mixing). It does not discuss greedy decoding.
+  - Fixed (free): the projection's `l4_hours` field is `gpu_hours` (it was
+    already priced at the H100 rate); `modal_e5` docstring says H100.
+  - **Next: the user decides how to stop the loops** before any full run.

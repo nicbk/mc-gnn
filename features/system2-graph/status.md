@@ -1501,3 +1501,28 @@
     codes ≥ 0.95 similarity; highlighted slot right on ≥ 80%; items
     precision and recall ≥ 0.8.
   - **Stop if:** no model load by 12 min, or a traceback.
+- **2026-10-13 (legibility probe result; app `ap-hC744cF5yUpnK5bwPB1zUf`,
+  stopped; results `e5/legibility/5b96c52469a016fb`):**
+  - **Cost** about $0.24 (Modal's estimate: load 181 s, 226 answers in
+    11 s); spend so far about $47.75.
+  - **Against the pass levels:**
+    - highlighted hotbar slot: **78/78** (≥ 80%: met);
+    - hotbar codes read exactly: 0.84 (≥ 0.90: **not met**), similarity
+      0.93;
+    - menu codes: similarity 0.951 (≥ 0.95: met), exact 0.30;
+    - items: precision 0.70, recall 0.83 (≥ 0.8: **precision not met**).
+  - **Why, from the answers:**
+    - every hotbar miss (13) lists only the slots holding items, in order,
+      leaving out the empty slots' codes; no code was misread;
+    - menu misses are mostly the crafting group (K, L, N, P, Q) left out
+      of the row-by-row reading; codes not on the close-up were given 3
+      times in 33 menus;
+    - many item "false positives" are slots outside the four rows asked
+      about; within those rows, precision 0.80 and recall 0.90 (345 right,
+      84 extra, 37 missed); the extra ones concentrate in two crowded
+      menus (9xx-000350 steps 15-20, with an item on the cursor;
+      7xx-035028, where the detector missed occupied slots, which get no
+      letter).
+  - **Reading:** the letters are legible (the held slot always right; no
+    misread codes); linking a letter to the item under it is the weaker
+    part in crowded menus, and the detector's missed slots add to it.

@@ -138,8 +138,8 @@ class _Engine:
 
     def commands(self, tasks, beliefs, images, mode, kind=None, records=None, histories=None):
         assert (records is not None) == (mode == "footage")  # only footage gets the record
-        # choose: 3 frames and the lettered close-up; footage: up to 6 frames, no close-up
-        most = {"choose": 4, "footage_3": 3}.get(kind or mode, 6)
+        assert mode == "footage"  # the evaluation-time choice is not run (user, 2026-10-13)
+        most = 3 if kind == "footage_3" else 6  # frames only, no close-up
         assert all(1 <= len(frames) <= most for frames in images)
         self._count(kind or mode, len(beliefs))
         return [prompts.parse_command(COMMAND_ANSWER, b) for b in beliefs]
@@ -206,15 +206,14 @@ def test_sample_then_annotate_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
     rows = [json.loads(x) for x in lines]
     assert len(rows) == 9  # 3 clips × 3 ticks
     quality = result["quality"]
-    assert quality["belief_valid"] == quality["written_valid"] == quality["chosen_valid"] == 1.0
+    assert quality["belief_valid"] == quality["written_valid"] == 1.0
     assert quality["ticks_with_written_commands_linked"] == "9/9"
     assert result["calls"]["belief"]["calls"] == 9
-    assert result["calls"]["footage"]["calls"] == result["calls"]["choose"]["calls"] == 9
+    assert result["calls"]["footage"]["calls"] == 9
+    assert "choose" not in result["calls"]
     assert result["calls"]["footage_3"]["calls"] == 9  # the 3-frame comparison, kept apart
-    assert set(quality["tracking"]) == {"written", "chosen", "written_3"}
-    side = quality["train_against_eval"]
-    assert side["written"]["commands_per_tick"] == side["chosen"]["commands_per_tick"] == 2.0
-    assert side["written"]["head_share"] == {"turn camera": 0.5, "walk": 0.5}
+    assert set(quality["tracking"]) == {"written", "written_3"}
+    assert "chosen" not in rows[0]
     assert rows[0]["written_3_phrases"] == rows[0]["written_phrases"]
     assert rows[0]["commands"]["written_3"] == rows[0]["commands"]["written"]
     assert result["bulk"]["belief_bulk"]["calls"] == result["bulk"]["footage_bulk"]["calls"] == 7

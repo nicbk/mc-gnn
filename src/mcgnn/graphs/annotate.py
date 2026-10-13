@@ -13,20 +13,22 @@ For every System 2 tick of a clip (steps ``0, period, …``), in order:
    what the player did, as commands linked into its beliefs. This is the
    training graph's command part (user, 2026-10-13: the facts come from the
    record, the wording and links from Qwen).
-3. the **command call by choice** (``choose``): the belief call's frames,
-   and what it chose at the clip's last ``prompts.HISTORY_TICKS`` ticks;
-   Qwen chooses what to do over the next second, as it will at evaluation.
-   Causal; kept to measure test-time commands, never trained on.
+
+The evaluation-time command call (``choose``, with its command history) is
+not run here (user, 2026-10-13): replayed on recorded footage it measures
+agreement with that player, not the quality of Qwen's commands, and the
+history it is shown would hold choices that never happened in the footage.
+It is judged in closed-loop rollouts instead.
 
 The player's commands from the labels (``mcgnn.graphs.commands.clip_commands``)
 are given to the footage call as the game's record, and kept on each record
 to measure whether Qwen's commands follow them (``mcgnn.graphs.tracking``).
-The choose call never sees them. Stage 1 (2026-10-13) showed Qwen cannot
+Stage 1 (2026-10-13) showed Qwen cannot
 read keys and mouse moves from frames alone, hence the record.
 
 Causality is a property of the inputs (e4-design.md, "Causality and the
 judge"): frames are requested through ``ClipInput.frame_at``, and the driver
-refuses to give the belief or choose call a frame after the tick's step.
+refuses to give the belief call a frame after the tick's step.
 Only the footage call looks ahead, and only up to the next second. A test
 drives this with a recording frame source.
 
@@ -43,7 +45,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import numpy as np
 
 from mcgnn.graphs import commands as cmd
-from mcgnn.graphs.prompts import HISTORY_TICKS, BeliefAnswer, CommandAnswer, first_memory
+from mcgnn.graphs.prompts import BeliefAnswer, CommandAnswer, first_memory
 from mcgnn.graphs.schema import keep_shown_slots
 from mcgnn.graphs.slots import Slot, hud_scale, slot_closeup
 
@@ -80,7 +82,7 @@ def future_frame_steps(step: int, period: int, n_steps: int, n: int = FOOTAGE_FR
 def causal_images(
     clip: ClipInput, steps: list[int], scale: float = 1.0
 ) -> tuple[list[npt.NDArray[np.uint8]], list[Slot], float]:
-    """The images the belief and choose calls see, the slots lettered for them, the GUI scale.
+    """The images the belief call sees, the slots lettered for them, and the GUI scale.
 
     The game frames at ``steps``, unmarked, then a lettered close-up
     (``slots.slot_closeup``): of the menu when one is open at the last step,
@@ -149,14 +151,11 @@ class Engine(Protocol):
         mode: str,
         kind: str | None = None,
         records: list[list[cmd.Command] | None] | None = None,
-        histories: list[list[list[cmd.Command]]] | None = None,
     ) -> list[CommandAnswer]:
         """Command calls in ``mode`` (``prompts.COMMAND_MODES``), one per clip, in input order.
 
         ``kind`` names the calls in the engine's statistics (default: ``mode``);
-        ``records``: per clip, the game's record for the footage call, or None;
-        ``histories``: per clip, the commands chosen at its last ticks, oldest
-        first, for the choose call (``prompts.history_text``).
+        ``records``: per clip, the game's record for the footage call, or None.
         """
         ...
 
@@ -169,13 +168,11 @@ class TickRecord:
     source: str  # "recorded" or "simulator"
     task: str
     step: int
-    frame_steps: list[int]  # the belief and choose calls' frames (≤ step)
+    frame_steps: list[int]  # the belief call's frames (≤ step)
     future_steps: list[int]  # the footage call's frames (step … step + period)
     memory_in: str
-    history_in: list[list[cmd.Command]]  # the choose call's earlier commands, oldest first
     belief: BeliefAnswer
     written: CommandAnswer  # from footage: the training commands
-    chosen: CommandAnswer  # by choice, causally: what evaluation would get
     labels: list[cmd.Command] | None  # what the player did, from the labels (measuring only)
     slots: list[Slot]  # lettered on the tick's own (last causal) frame: the hotbar's or a menu's
     menu: bool  # whether a menu was open at the tick (else the slots are the HUD hotbar's)
@@ -185,7 +182,6 @@ class TickRecord:
     def to_json(self) -> dict[str, Any]:
         """The stored row: graphs, memory, the command sets, validity and raw answers."""
         written, _ = cmd.parse_command_graph(self.written.graph)
-        chosen, _ = cmd.parse_command_graph(self.chosen.graph)
         compared = {
             f"written_{n}": (answer, cmd.parse_command_graph(answer.graph)[0])
             for n, answer in self.compared.items()
@@ -198,22 +194,17 @@ class TickRecord:
             "frame_steps": self.frame_steps,
             "future_steps": self.future_steps,
             "memory_in": self.memory_in,
-            "history_in": [[c.phrase() for c in tick] for tick in self.history_in],
             "memory_out": self.belief.memory,
             "belief": self.belief.graph.to_json(),
             "belief_valid": self.belief.valid,
             "written": self.written.graph.to_json(),
             "written_valid": self.written.valid,
             "written_phrases": [c.phrase() for c in written],
-            "chosen": self.chosen.graph.to_json(),
-            "chosen_valid": self.chosen.valid,
-            "chosen_phrases": [c.phrase() for c in chosen],
             "labelled": self.labels is not None,
             "label_phrases": [c.phrase() for c in self.labels or []],
             # The same three command sets, structured, for measuring (``mcgnn.graphs.tracking``).
             "commands": {
                 "written": [c.to_json() for c in written],
-                "chosen": [c.to_json() for c in chosen],
                 "labels": [c.to_json() for c in self.labels or []],
             },
             "slots": [[s.label, s.x, s.y, s.size] for s in self.slots],
@@ -221,7 +212,6 @@ class TickRecord:
             "raw": {
                 "belief": self.belief.text,
                 "written": self.written.text,
-                "chosen": self.chosen.text,
             },
         }
         # Each comparison under its own keys, in the same layout as "written".
@@ -247,8 +237,6 @@ def annotate_clips(
     """
     memories = {c.clip_id: first_memory(c.task) for c in clips}
     scales = {c.clip_id: 1.0 for c in clips}  # the hotbar's GUI scale, measured as frames come
-    # What the choose call chose at each clip's last ticks, oldest first: chained like memory.
-    histories: dict[str, list[list[cmd.Command]]] = {c.clip_id: [] for c in clips}
     records: list[TickRecord] = []
     n_ticks = max((c.n_steps + period - 1) // period for c in clips) if clips else 0
     for k in range(n_ticks):
@@ -277,8 +265,6 @@ def annotate_clips(
         # The footage call gets the labels as the game's record (user, 2026-10-13).
         game_records = [c.labels.ticks[k] if c.labels is not None else None for c in active]
         written = engine.commands(tasks, graphs, future, "footage", records=game_records)
-        history_in = [list(histories[c.clip_id]) for c in active]
-        chosen = engine.commands(tasks, graphs, past, "choose", histories=history_in)
         compared: dict[int, list[CommandAnswer]] = {}
         for n in compare_frames:
             fewer = [
@@ -291,9 +277,6 @@ def annotate_clips(
         for i, clip in enumerate(active):
             if clip.labels is not None and clip.labels.steps[k] != step:
                 raise AssertionError(f"{clip.clip_id}: label tick {k} is not step {step}")
-            # An invalid choice is recorded as nothing chosen: no command was given then.
-            choice, _ = cmd.parse_command_graph(chosen[i].graph) if chosen[i].valid else ([], [])
-            histories[clip.clip_id] = [*histories[clip.clip_id], choice][-HISTORY_TICKS:]
             new_memory = beliefs[i].memory
             if new_memory is not None:  # no new memory (invalid answer): keep the previous
                 memories[clip.clip_id] = new_memory
@@ -306,10 +289,8 @@ def annotate_clips(
                     past_steps[i],
                     future_steps[i],
                     memory_in[i],
-                    history_in[i],
                     beliefs[i],
                     written[i],
-                    chosen[i],
                     clip.labels.ticks[k] if clip.labels is not None else None,
                     slots[i],
                     menus[i],

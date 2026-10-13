@@ -455,37 +455,19 @@ def test_annotation_is_causal_in_lockstep_and_chains_memory():
     assert "just started" in engine.memories[0][0]
     assert engine.memories[1] == ["calls 1", "calls 1"]
     assert engine.memories[3] == ["calls 3"]  # tick 15: only clip a is left
-    # Every tick: commands from the next second's footage, then chosen from the past.
+    # Every tick: commands from the next second's footage only; the evaluation-time choice
+    # is not run in the annotation (user, 2026-10-13).
     modes = [mode for mode, _ in engine.command_calls]
-    assert modes == ["footage", "choose"] * 5
-    footage_frames, choose_frames = engine.command_calls[2][1], engine.command_calls[3][1]
+    assert modes == ["footage"] * 5
+    footage_frames = engine.command_calls[1][1]
     assert footage_frames[0] == future_frame_steps(5, 5, 24) == [5, 6, 7, 8, 9, 10]  # tick 5
-    assert max(choose_frames[0]) == 5  # chosen causally
     row = records[0].to_json()
     assert row["future_steps"] == [0, 1, 2, 3, 4, 5]
     assert row["written_phrases"] == ["attack"]
-    assert row["chosen_phrases"] == ["attack"]
+    assert "chosen" not in row
     assert row["label_phrases"] == ["turn camera left fast"]  # measuring only
     assert row["commands"]["labels"] == [["turn camera", ["left"], "fast"]]
     assert row["written"]["edges"] == [{"from": "n2", "to": "c1", "type": "calls_for"}]
-
-
-def test_the_choose_call_is_shown_its_last_three_choices_per_clip():
-    # User, 2026-10-13: Qwen may alternate where an action must be held at evaluation.
-    clips = [
-        ClipInput("a", "Kill a sheep.", 24, lambda s: np.zeros((4, 4, 3), np.uint8),
-                  lambda s: False, None, "simulator"),
-    ]  # fmt: skip
-    engine = _FakeEngine()
-    records = annotate_clips(clips, engine, 5)
-    shown = [h for mode, h in engine.histories if mode == "choose"]
-    attack = [cmd.Command("attack")]
-    assert shown[0] == [[]]  # the first tick: nothing chosen yet
-    assert shown[1] == [[attack]]
-    assert shown[3] == [[attack] * 3]
-    assert shown[4] == [[attack] * prompts.HISTORY_TICKS]  # capped at the last 3
-    assert [h for mode, h in engine.histories if mode == "footage"] == [None] * 5
-    assert records[2].to_json()["history_in"] == [["attack"], ["attack"]]
 
 
 def test_history_text_lists_the_last_choices_and_asks_to_continue():
@@ -571,7 +553,6 @@ def test_the_footage_call_gets_the_record_and_the_choice_never_does():
     annotate_clips([recorded, sim], engine, 5)
     footage = [r for mode, r in engine.records if mode == "footage"]
     assert footage[0] == [[cmd.Command("attack")], None]  # the rollout has no labels
-    assert all(r is None for mode, r in engine.records if mode == "choose")
 
 
 def test_the_record_is_in_the_footage_prompt_only():

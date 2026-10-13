@@ -255,9 +255,8 @@ def e5_legibility(sample_key: str, period: int = 5, decoding: str = "instruct") 
 def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, Any]:
     """Cost of annotating every training clip, from the bulk seconds per call.
 
-    A training tick needs the belief call and the footage call; the causal
-    choice (measuring only) is priced separately, at the footage call's rate
-    (both are command calls with three images).
+    A training tick needs the belief call and the footage call (the
+    evaluation-time choice is not part of the annotation).
     """
     bulk = annotated["bulk"]
     footage = bulk["footage_bulk"]["seconds_per_call"]
@@ -265,12 +264,10 @@ def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, A
     rate = costs.estimate_cost(
         1.0, ANNOTATE_RES.gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024
     )
-    choose = footage * sample["full_ticks"]
     return {
         "full_ticks": sample["full_ticks"],
         "gpu_hours": round(seconds / 3600, 2),  # on ANNOTATE_RES.gpu
         "usd": round(seconds * rate, 2),
-        "usd_with_choice": round((seconds + choose) * rate, 2),
     }
 
 

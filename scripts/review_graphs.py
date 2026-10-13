@@ -13,8 +13,8 @@ One PNG per clip, one row per System 2 tick:
   blue when Qwen routed to them), edges as lines labelled with their type. Belief nodes are
   white; the training commands (Qwen's, from the footage) are green;
   dropped parts of the answers are listed under "problems";
-- **right:** the memory Qwen wrote, the commands from footage, the commands
-  Qwen chose causally, and what the player did according to the labels.
+- **right:** the memory Qwen wrote, the commands from footage, and what the player
+  did according to the labels.
 
 The checklist the sheets are reviewed against is in
 features/system2-graph/e5-design.md ("Staged generation").
@@ -135,9 +135,6 @@ def sheet(rows: list[dict], frames: dict[tuple[int, int], np.ndarray]) -> Image.
         draw_graph(d, ax + AHEAD[0], y0, nodes, edges)
         lines = ["memory: " + (row["memory_out"] or "(none written; the previous one is kept)")]
         lines += ["Qwen from footage: " + "; ".join(row["written_phrases"] or ["(nothing)"])]
-        lines += ["Qwen chose: " + "; ".join(row["chosen_phrases"] or ["(nothing)"])]
-        if row["chosen"]["problems"] or not row["chosen_valid"]:
-            lines += ["choice problems: " + "; ".join(row["chosen"]["problems"] or ["INVALID"])]
         if row.get("labelled", True):
             lines += ["labels: " + "; ".join(row["label_phrases"] or ["(nothing)"])]
         else:

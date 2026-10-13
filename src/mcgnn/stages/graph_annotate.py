@@ -3,10 +3,11 @@
 features/system2-graph/e5-design.md ("Staged generation", "Speed"). Reads the
 output of ``mcgnn.stages.graph_sample`` and runs every tick of every clip
 through ``mcgnn.graphs.annotate.annotate_clips`` on ``VllmEngine``: the belief
-call, the commands Qwen writes from the next second's footage (the training
-commands), and the commands it chooses causally (what evaluation would get).
+call and the commands Qwen writes from the next second's footage (the
+training commands). The evaluation-time choice is not run here (user,
+2026-10-13; ``mcgnn.graphs.annotate``).
 
-The summary scores whether both kinds of command track what the player did
+The summary scores whether the training commands track what the player did
 (``mcgnn.graphs.tracking``, against the labels), per action channel.
 
 Then a **throughput check**: the belief and footage prompts, repeated to
@@ -86,7 +87,7 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
     n = max(len(rows), 1)
     problems: Counter[str] = Counter()
     for r in rows:
-        for p in r["belief"]["problems"] + r["written"]["problems"] + r["chosen"]["problems"]:
+        for p in r["belief"]["problems"] + r["written"]["problems"]:
             problems[p.split(":")[-1].strip()[:60]] += 1
     nodes = [len(r["belief"]["nodes"]) for r in rows]
     links = [sum(e["type"] not in ARGUMENT_EDGES for e in r["written"]["edges"]) for r in rows]
@@ -98,7 +99,6 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "ticks": len(rows),
         "belief_valid": round(sum(r["belief_valid"] for r in rows) / n, 3),
         "written_valid": round(sum(r["written_valid"] for r in rows) / n, 3),
-        "chosen_valid": round(sum(r["chosen_valid"] for r in rows) / n, 3),
         "belief_nodes_median": float(np.median(nodes)) if nodes else 0.0,
         "belief_nodes_max": max(nodes, default=0),
         "links_per_tick_mean": round(float(np.mean(links)), 2) if links else 0.0,
@@ -110,7 +110,6 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "tracking": {kind: tracking(rows, kind) for kind in _command_kinds(rows)},
         "continuity": command_continuity(rows),
         "routing": routing(rows),
-        "train_against_eval": train_against_eval(rows),
         "by_source": by_source(rows),
         "top_problems": problems.most_common(12),
     }
@@ -152,35 +151,10 @@ def edge_direction(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def train_against_eval(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """The training commands (footage) beside what evaluation gets (choose), on valid answers.
-
-    Given the game's record, Qwen may write every recorded action, while at
-    evaluation it chooses one or two: commands per tick and head shares
-    side by side show such a mismatch before System 1 trains on it.
-    """
-    out: dict[str, Any] = {}
-    for kind in ("written", "chosen"):
-        valid = [r for r in rows if r[f"{kind}_valid"]]
-        heads = Counter(c[0] for r in valid for c in r["commands"][kind])
-        total = max(sum(heads.values()), 1)
-        out[kind] = {
-            "ticks": len(valid),
-            "commands_per_tick": round(
-                sum(len(r["commands"][kind]) for r in valid) / max(len(valid), 1), 2
-            ),
-            "empty_share": round(
-                sum(not r["commands"][kind] for r in valid) / max(len(valid), 1), 3
-            ),
-            "head_share": {h: round(c / total, 3) for h, c in heads.most_common()},
-        }
-    return out
-
-
 def _command_kinds(rows: list[dict[str, Any]]) -> list[str]:
-    """The command sets on the rows: written, chosen, and any frame-count comparisons."""
+    """The command sets on the rows: written, and any frame-count comparisons."""
     extra = sorted({k for r in rows for k in r["commands"] if k.startswith("written_")})
-    return ["written", "chosen", *extra]
+    return ["written", *extra]
 
 
 def by_source(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -191,7 +165,7 @@ def by_source(rows: list[dict[str, Any]]) -> dict[str, Any]:
     for tasks both sources have (sheep with sheep, crafting table with
     crafting table), so a difference is not just a different task mix. Per
     (task, source): ticks, belief validity, graph size, and the shares of
-    node types, edge types and footage and chosen command heads.
+    node types, edge types and footage command heads.
     """
     out: dict[str, Any] = {}
     tasks = sorted({r["task"] for r in rows if r["source"] == "simulator"})
@@ -227,7 +201,6 @@ def _graph_profile(part: list[dict[str, Any]]) -> dict[str, Any]:
         "node_type_share": shares(node_types),
         "edge_type_share": shares(edge_types),
         "written_head_share": heads("written"),
-        "chosen_head_share": heads("chosen"),
     }
 
 
@@ -288,7 +261,7 @@ def routing(rows: list[dict[str, Any]], width: int = 640, height: int = 360) -> 
 
 
 def command_continuity(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """``tracking.continuity`` of the player's, the footage and the chosen commands.
+    """``tracking.continuity`` of the player's and the footage commands.
 
     On recorded clips only (the player's labels are the reference), each
     clip's ticks in order; an invalid answer counts as no command.
@@ -302,7 +275,7 @@ def command_continuity(rows: list[dict[str, Any]]) -> dict[str, Any]:
         kind: continuity(
             [[[cmd.Command.from_json(c) for c in r["commands"][kind]] for r in t] for t in ordered]
         )
-        for kind in ("labels", "written", "chosen")
+        for kind in ("labels", "written")
     }
 
 

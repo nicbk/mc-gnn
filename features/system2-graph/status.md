@@ -1630,3 +1630,11 @@
   history fed back holds Qwen's own choices, which never happened in the
   footage, a situation evaluation never produces. The choice's tracking
   and continuity numbers are therefore not evidence about the history.
+- **2026-10-13 (the choice dropped from the annotation; user decision;
+  built, free):** `annotate_clips` runs the belief and footage calls only;
+  records, summary (`chosen_valid`, its tracking and continuity,
+  `train_against_eval`), the cost projection (`usd_with_choice`) and the
+  review sheets no longer carry the choice. The choose prompt, its
+  command history (`prompts.history_text`) and the engine's support stay
+  for the evaluation service. A stage run now costs about a third less
+  GPU time. Tests: 208 pass.

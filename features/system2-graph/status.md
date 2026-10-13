@@ -1174,3 +1174,21 @@
     action nodes, guaranteed paths to the action) and how much freedom Qwen
     has (`e5-design.md`, "System 1's graph").
   - **Tests:** 171 pass; ruff clean; data keys unchanged.
+- **2026-10-13 (open vocabulary, `relates`, the decided-design spec; built,
+  free; not launched):**
+  - **Answered:** node text is open (any mob, item or place, embedded by the
+    frozen text embedder at System 1 time; embedding not built yet); only
+    types are fixed. The command vocabulary stays fixed by design.
+  - **Built (user agreed):** `relates` edges with a free-text label
+    (`schema.LABELLED_EDGES`, stored in `Graph.labels`), and a catch-all
+    `concept` node type for things that fit no other type (agent addition
+    with `relates`, flagged to the user). Tested.
+  - **Window length (user question):** 4.8 s is GameWAM's clip format, not a
+    principle; raw 7.x segments still answer byte-range reads (17 of 20
+    sampled; 3 missing). Options and costs in `e5-design.md`, "Window
+    length". Open.
+  - **Documentation (user: decided details were systematically missing):**
+    `e5-spec.md` now states every decided detail with source and where it is
+    built; `e5-design.md` and `description.md` point to it. Root cause fixed
+    in `AGENTS.md` ("Record a decision where the next agent will look").
+  - **Tests:** 172 pass; ruff clean; data keys unchanged.

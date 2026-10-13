@@ -156,6 +156,27 @@ def test_belief_graphs_may_nest_subgoals_and_contain_cycles():
     assert answer.graph.problems == ["edge n3 -> n3: self-loop"]
 
 
+def test_relates_edges_carry_a_short_label_and_concepts_are_nodes():
+    text = json.dumps({
+        "nodes": [{"id": "n1", "type": "object", "text": "creeper"},
+                  {"id": "n2", "type": "concept", "text": "night"},
+                  {"id": "n3", "type": "object", "text": "sheep"}],
+        "edges": [{"from": "n2", "to": "n1", "type": "relates", "label": "spawns"},
+                  {"from": "n1", "to": "n3", "type": "relates"},
+                  {"from": "n3", "to": "n1", "type": "relates",
+                   "label": "a label that is far too long"}],
+        "memory": "Night is coming.",
+    })  # fmt: skip
+    answer = prompts.parse_belief(text, 640, 360)
+    assert [n.type for n in answer.graph.nodes] == ["object", "concept", "object"]
+    assert answer.graph.edges == [("n2", "n1", "relates")]
+    assert answer.graph.labels == {("n2", "n1", "relates"): "spawns"}
+    assert sum("needs a label" in p for p in answer.graph.problems) == 2
+    stored = answer.graph.to_json()
+    assert stored["edges"] == [{"from": "n2", "to": "n1", "type": "relates", "label": "spawns"}]
+    assert Graph.from_json(stored).labels == answer.graph.labels
+
+
 def test_memory_is_cut_to_the_limit():
     long = " ".join(["word"] * (prompts.MEMORY_MAX_WORDS + 10))
     answer = prompts.parse_belief(json.dumps({"nodes": [], "edges": [], "memory": long}), 640, 360)

@@ -1,5 +1,8 @@
 # E5 Design: Qwen-Written Task Graphs for System 1
 
+**The decided design is in [e5-spec.md](./e5-spec.md).** This file is the
+discussion behind it: options, reasoning and history.
+
 Design record, started 2026-10-13. Stages 0 and 1 are built; stage 1 has run
 once (status.md). The user's decisions are marked as such; everything else
 is a proposal awaiting review.
@@ -352,6 +355,35 @@ Proposal:
   - (c) free types for nodes and edges: the most expressive, and the
     hardest for System 1 to learn from limited data.
   - Proposed: (b), with stage 1 measuring how often Qwen uses it.
+
+## Window length (open, 2026-10-13)
+
+The user asked whether there is a principled reason for 4.8 s windows, and
+whether longer recordings could be used.
+
+- **Why 4.8 s:** it is GameWAM's clip format (96 frames at 20 Hz ending at
+  the event), chosen for the feasibility gate because those clips could be
+  downloaded by event (`research/datasets/training-data.md`). Not a design
+  principle. The same record already plans longer windows (e.g. 30 s) cut
+  from the raw VPT segments after the gate.
+- **The raw segments are still served** (checked 2026-10-13): the 7.x index
+  (17,886 files) downloads; of 20 random segments, 17 answered byte-range
+  reads for both video and actions and 3 were missing (404). A segment is
+  about 115 MB (about 5 min).
+- **What longer windows give E5:** memory and subgoal hierarchies over many
+  ticks instead of 5; fewer cold first ticks (1 in 25 at 30 s instead of 1 in
+  5); room for tasks that take longer than 4.8 s (an obsidian mine takes
+  about 9.4 s).
+- **What they cost:** extraction and annotation grow with the frames. At the
+  gate's measured rates (extraction about $3.6 for all clips; full annotation
+  projected at $7–14), 30 s windows for every clip would be roughly 6× both,
+  about $65–110, beyond the remaining budget.
+- **Options:**
+  1. keep 4.8 s clips (no new cost);
+  2. 12 s windows for every clip (2.5×: about $25–45);
+  3. keep the 4.8 s clips and add a few hundred 30 s windows for multi-step
+     tasks (crafting chains, obsidian) where memory and subgoals matter
+     (a few dollars).
 
 ## Audit against the user's decisions (2026-10-13)
 

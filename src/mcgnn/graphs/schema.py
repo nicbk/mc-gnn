@@ -23,6 +23,12 @@ memory (causal):
 | ``property`` | a quality of an object, or a subgoal's status | "close", "hurt", "done" |
 | ``location`` | where something is | "left", "behind", "out of view" |
 | ``event`` | something that just happened | "left the view", "was hit" |
+| ``concept`` | anything else that matters and fits no other type | "night", "low hunger" |
+
+Node text is open: Qwen may name any mob, item, block or place, and System 1
+embeds the text with the frozen text embedder (no fixed node vocabulary).
+Only the types are fixed. Relations outside the typed set use ``relates``
+with a short free-text ``label`` (user, 2026-10-13), embedded the same way.
 
 **Command nodes** say what to do over the next second, from a fixed
 vocabulary (``mcgnn.graphs.commands``): a ``command`` head ("turn camera",
@@ -42,7 +48,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-BELIEF_TYPES = ("task", "subgoal", "object", "property", "location", "event")
+BELIEF_TYPES = ("task", "subgoal", "object", "property", "location", "event", "concept")
 COMMAND_TYPES = ("command", "direction", "manner")
 NODE_TYPES = BELIEF_TYPES + COMMAND_TYPES
 
@@ -55,7 +61,9 @@ BELIEF_EDGES = {
     "property_of": "a property describes this object or subgoal (e.g. a subgoal is done)",
     "location_of": "a location says where this object is",
     "event_of": "an event happened to this object",
+    "relates": 'any other relation, named by the edge\'s "label" (a word or short phrase)',
 }
+LABELLED_EDGES = ("relates",)  # edge types that carry a free-text "label"
 # Edges of command subgraphs: arguments into their head (from the vocabulary), and Qwen's
 # links from its beliefs into a command head (``LINK_EDGES``).
 COMMAND_EDGES = {
@@ -90,13 +98,16 @@ class Node:
 class Graph:
     """A task graph: nodes in order, edges as ``(source id, target id, type)``.
 
-    ``problems`` lists what was wrong in the answer it was parsed from (and
-    dropped or cut); an empty list means it was taken exactly as written.
+    ``labels`` holds the free-text label of each ``LABELLED_EDGES`` edge,
+    keyed by the edge. ``problems`` lists what was wrong in the answer it was
+    parsed from (and dropped or cut); an empty list means it was taken
+    exactly as written.
     """
 
     nodes: list[Node] = field(default_factory=list)
     edges: list[tuple[str, str, str]] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    labels: dict[tuple[str, str, str], str] = field(default_factory=dict)
 
     def ids(self) -> set[str]:
         """The node ids."""
@@ -118,7 +129,11 @@ class Graph:
             nodes.append(row)
         return {
             "nodes": nodes,
-            "edges": [{"from": a, "to": b, "type": t} for a, b, t in self.edges],
+            "edges": [
+                {"from": a, "to": b, "type": t}
+                | ({"label": self.labels[(a, b, t)]} if (a, b, t) in self.labels else {})
+                for a, b, t in self.edges
+            ],
             "problems": list(self.problems),
         }
 
@@ -136,7 +151,12 @@ class Graph:
             for n in obj["nodes"]
         ]
         edges = [(str(e["from"]), str(e["to"]), str(e["type"])) for e in obj["edges"]]
-        return cls(nodes, edges, list(obj.get("problems", [])))
+        labels = {
+            (str(e["from"]), str(e["to"]), str(e["type"])): str(e["label"])
+            for e in obj["edges"]
+            if "label" in e
+        }
+        return cls(nodes, edges, list(obj.get("problems", [])), labels)
 
     def merged(self, other: Graph) -> Graph:
         """This graph plus ``other``'s nodes and edges (ids must not clash)."""
@@ -144,7 +164,10 @@ class Graph:
         if clash:
             raise ValueError(f"node ids in both graphs: {sorted(clash)}")
         return Graph(
-            self.nodes + other.nodes, self.edges + other.edges, self.problems + other.problems
+            self.nodes + other.nodes,
+            self.edges + other.edges,
+            self.problems + other.problems,
+            self.labels | other.labels,
         )
 
 
@@ -226,16 +249,19 @@ def parse_nodes(
 
 def parse_edges(
     raw: Any, allowed_types: tuple[str, ...], ids: set[str]
-) -> tuple[list[tuple[str, str, str]], list[str]]:
-    """Validate a list of edge dicts against the node ids; return edges kept and problems.
+) -> tuple[list[tuple[str, str, str]], list[str], dict[tuple[str, str, str], str]]:
+    """Validate a list of edge dicts against the node ids; return edges kept, problems, labels.
 
     An edge is dropped if an end is not a node, its type is not allowed, it
-    is a self-loop, or it repeats an earlier edge.
+    is a self-loop, or it repeats an earlier edge. A ``LABELLED_EDGES`` edge
+    also needs a "label" of at most ``MAX_TEXT_WORDS`` words; ``labels`` maps
+    each kept one to it.
     """
     problems: list[str] = []
     edges: list[tuple[str, str, str]] = []
+    labels: dict[tuple[str, str, str], str] = {}
     if not isinstance(raw, list):
-        return [], ["edges is not a list"]
+        return [], ["edges is not a list"], {}
     for item in raw:
         if not isinstance(item, dict):
             problems.append("an edge is not an object")
@@ -250,6 +276,17 @@ def parse_edges(
             problems.append(f"edge {a} -> {b}: self-loop")
         elif edge in edges:
             problems.append(f"edge {a} -> {b} ({t}) repeated")
+        elif t in LABELLED_EDGES and not _short_text(item.get("label")):
+            problems.append(
+                f"edge {a} -> {b} ({t}): needs a label of at most {MAX_TEXT_WORDS} words"
+            )
         else:
             edges.append((str(a), str(b), str(t)))
-    return edges, problems
+            if t in LABELLED_EDGES:
+                labels[edges[-1]] = str(item["label"]).strip()
+    return edges, problems, labels
+
+
+def _short_text(value: Any) -> bool:
+    """Whether ``value`` is a non-empty string of at most ``MAX_TEXT_WORDS`` words."""
+    return isinstance(value, str) and 0 < len(value.split()) <= MAX_TEXT_WORDS

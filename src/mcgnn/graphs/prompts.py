@@ -77,7 +77,9 @@ _TYPES_TEXT = """\
 bottom). If it is on a numbered menu slot in the LAST image, give "slot": the number.
 - "property": a quality of an object (e.g. "close", "far", "hurt", "running")
 - "location": where an object is (e.g. "left", "behind", "out of view", "in hotbar")
-- "event": something that just happened (e.g. "left the view", "was hit")"""
+- "event": something that just happened (e.g. "left the view", "was hit")
+- "concept": anything else that matters for the task and fits no other type (e.g. \
+"night", "low hunger")"""
 
 BELIEF_PROMPT = """These are {n} consecutive first-person screenshots from Minecraft \
 (Java Edition), oldest first, spread over the last second (at the start, the same \
@@ -249,8 +251,8 @@ def parse_belief(text: str, width: int, height: int) -> BeliefAnswer:
         return BeliefAnswer(Graph(problems=["not one JSON object"]), None, False, text)
     nodes, problems = parse_nodes(obj.get("nodes"), BELIEF_TYPES, width, height)
     graph = Graph(nodes)
-    edges, edge_problems = parse_edges(obj.get("edges"), tuple(BELIEF_EDGES), graph.ids())
-    graph.edges, graph.problems = edges, problems + edge_problems
+    edges, edge_problems, labels = parse_edges(obj.get("edges"), tuple(BELIEF_EDGES), graph.ids())
+    graph.edges, graph.problems, graph.labels = edges, problems + edge_problems, labels
     memory = obj.get("memory")
     if isinstance(memory, str) and memory.strip():
         words = memory.split()
@@ -291,7 +293,7 @@ def parse_command(text: str, beliefs: Graph) -> CommandAnswer:
     nodes = [n for n in nodes if n not in vocab_bad]
     by_id = {n.id: n for n in nodes}
     heads = {n.id for n in nodes if n.type == "command"}
-    edges, edge_problems = parse_edges(
+    edges, edge_problems, _ = parse_edges(
         obj.get("edges"), tuple(COMMAND_EDGES), set(by_id) | beliefs.ids()
     )
     kept: list[tuple[str, str, str]] = []

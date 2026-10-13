@@ -61,7 +61,7 @@ NO_JIT_ENV = {"VLLM_USE_FLASHINFER_SAMPLER": "0"}
 THINK_OFF = "<think>\n\n</think>\n\n"  # what enable_thinking=False puts before the answer
 THINK_ON = "<think>\n"  # what enable_thinking=True ends the prompt with
 THINK_END = "</think>"
-BELIEF_MAX_TOKENS = 1200  # a word-level graph plus up to 350 words of memory
+BELIEF_MAX_TOKENS = 1200  # a word-level graph plus up to 300 words (about 500 tokens) of memory
 COMMAND_MAX_TOKENS = 400
 THINK_TOKENS = 3000  # added to every call's answer limit when thinking (reasoning budget)
 SAMPLING_SEED = 0

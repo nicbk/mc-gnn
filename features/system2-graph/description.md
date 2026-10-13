@@ -43,4 +43,6 @@ same information?
   user decisions, critique and open questions: [e4-design.md](./e4-design.md).
 - **E5:** Qwen-written task graphs as System 1's input, with no task token;
   fully connected vs graph transformer vs GCN over Qwen's edges. Design and
-  the user's decisions: [e5-design.md](./e5-design.md).
+  the user's decisions: [e5-design.md](./e5-design.md). **The decided design,
+  one row per decision with where it is built: [e5-spec.md](./e5-spec.md)**
+  (start there).

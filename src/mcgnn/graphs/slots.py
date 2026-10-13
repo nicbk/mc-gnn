@@ -51,6 +51,14 @@ clip, whose true result-slot click is known:
   numbered), and 1 is unexplained;
 - most frames give 43-48 slots (the inventory has 46);
 - one dim inventory frame among the sheep frames gave only 4 slots.
+
+**Two fixes after the legibility probe (2026-10-13)**, checked on the 177
+menu frames of stage 1's sample: a dark area framed in light is not a slot
+(``OUTSIDE_DARK``: the player preview's corner, tooltips; 124 false slots
+removed, among them one real armour slot in 2 frames), and the inventory's
+regular grid fills in slots whose border a stack count or the cursor hides
+(``_complete_inventory``; 254 slots added, e.g. 3 occupied slots of 36 in
+7xx-035028).
 """
 
 from __future__ import annotations
@@ -68,6 +76,7 @@ GREY_SPREAD = 24  # both sides are grey: the channels differ by at most this
 # the cursor; the light sides (bottom, right) also by stack counts drawn over the corner.
 DARK_SHARE = 0.85
 LIGHT_SHARE = 0.5
+OUTSIDE_DARK = 0.5  # share of the line just outside a dark side that may be dark too
 SCALES = (1, 2)  # GUI scales searched; the one with the most slots wins
 ROW_TOLERANCE = 6  # px: slots whose tops differ by less are on the same row
 
@@ -138,8 +147,16 @@ def _candidates(
     light_sides = np.minimum(
         right[ys + scale, xs + size - scale], bottom[ys + size - scale, xs + scale]
     )
+    # Just outside the dark top and left sides lies the menu's background or a
+    # neighbour's light side, never more dark: a dark area framed in light (the
+    # inventory's black player preview, stage 1) is not a slot.
+    above = top[np.maximum(ys - scale, 0), xs]
+    beside = left[ys, np.maximum(xs - scale, 0)]
+    outside_dark = np.maximum(above, beside)
     s = dark_sides + light_sides
-    hit = np.argwhere((dark_sides >= DARK_SHARE) & (light_sides >= LIGHT_SHARE))
+    hit = np.argwhere(
+        (dark_sides >= DARK_SHARE) & (light_sides >= LIGHT_SHARE) & (outside_dark < OUTSIDE_DARK)
+    )
     return [(float(s[y, x]), int(x), int(y)) for y, x in hit]
 
 
@@ -170,7 +187,54 @@ def detect(frame: npt.NDArray[np.uint8]) -> list[Slot]:
         else:
             rows.append([(x, y, size)])
     rows = [sorted(row) for row in rows]
-    return _letter_menu(rows)
+    return _letter_menu(_complete_inventory(rows, dark))
+
+
+INVENTORY_GAP = 4  # GUI pixels between the main inventory's last row and the hotbar
+WEAK_SIDE = 0.5  # a filled-in slot shows at least this share of its dark top or left side
+
+
+def _complete_inventory(
+    rows: list[list[tuple[int, int, int]]], dark: npt.NDArray[np.bool_]
+) -> list[list[tuple[int, int, int]]]:
+    """Rows of slots ``(x, y, size)`` with the inventory's grid filled in where slots were missed.
+
+    A stack count drawn over a slot's bottom border, the cursor, or video
+    compression can hide enough of a border that the slot is not found (stage
+    1: 3 of 36 inventory slots in 7xx-035028, all holding items). Every menu
+    showing the player's inventory ends with the same grid: 3 rows of 9
+    slots one slot apart, then the hotbar ``INVENTORY_GAP`` GUI pixels
+    lower. When the four bottom rows have that spacing and their columns
+    are found (``_hotbar_columns``), each missing grid position is added if
+    at least ``WEAK_SIDE`` of its dark top or left side is there. Otherwise
+    the rows are returned unchanged.
+    """
+    if len(rows) < 4:
+        return rows
+    block = rows[-4:]
+    size = block[-1][0][2]
+    scale = size // 18
+    tops = [int(np.median([y for _, y, _ in row])) for row in block]
+    gaps = np.diff(tops)
+    expected = (size, size, size + INVENTORY_GAP * scale)
+    if any(abs(g - e) > ALIGN_PX for g, e in zip(gaps, expected, strict=True)):
+        return rows
+    columns = _hotbar_columns([slot for row in block for slot in row])
+    if not columns:
+        return rows
+    side = 17 * scale
+    filled = []
+    for row, y in zip(block, tops, strict=True):
+        row = list(row)
+        for x in columns:
+            if any(abs(x - rx) <= ALIGN_PX for rx, _, _ in row):
+                continue
+            top_side = dark[y, x : x + side].mean()
+            left_side = dark[y : y + side, x].mean()
+            if max(top_side, left_side) >= WEAK_SIDE:
+                row.append((x, y, size))
+        filled.append(sorted(row))
+    return rows[:-4] + filled
 
 
 def _letter_menu(rows: list[list[tuple[int, int, int]]]) -> list[Slot]:

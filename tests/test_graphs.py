@@ -629,6 +629,45 @@ def test_menu_slots_are_lettered_with_the_bottom_row_as_the_hotbar():
     assert slot_at(slots, 50.0, 50.0) is None
 
 
+def _inventory_frame() -> np.ndarray:
+    """A menu with the player's inventory: 3 rows of 9 slots, then the hotbar 4 px lower."""
+    frame = np.full((360, 640, 3), 198, dtype=np.uint8)
+    for r in range(4):
+        for c in range(9):
+            x, y = 100 + 18 * c, 150 + 18 * r + (4 if r == 3 else 0)
+            frame[y, x : x + 17] = 51
+            frame[y : y + 17, x] = 51
+            frame[y + 17, x + 1 : x + 18] = 250
+            frame[y + 1 : y + 18, x + 17] = 250
+            frame[y + 1 : y + 17, x + 1 : x + 17] = 139
+    return frame
+
+
+def test_a_slot_whose_border_is_hidden_is_filled_in_from_the_inventory_grid():
+    from mcgnn.graphs.slots import detect
+
+    frame = _inventory_frame()
+    assert len(detect(frame)) == 36
+    x, y = 100 + 18 * 4, 150 + 18  # row 1, column 4: a stack count over its light sides
+    frame[y + 17, x + 1 : x + 18] = (90, 200, 90)  # covered: not the light grey border
+    frame[y + 1 : y + 18, x + 17] = (90, 200, 90)
+    slots = detect(frame)
+    assert len(slots) == 36
+    assert any((s.x, s.y) == (x, y) for s in slots)
+    assert [s.label for s in slots[-9:]] == list("ABCDEFGHI")
+
+
+def test_a_dark_area_framed_in_light_is_not_a_slot():
+    # Stage 1: the inventory's black player preview gave a false slot at its bottom right.
+    from mcgnn.graphs.slots import detect
+
+    frame = _inventory_frame()
+    frame[40:110, 300:352] = 10  # the preview: black inside
+    frame[110, 300:353] = 250  # its light bottom and right sides
+    frame[40:111, 352] = 250
+    assert len(detect(frame)) == 36
+
+
 def test_a_hidden_hotbar_slot_does_not_shift_the_letters_and_a_stray_one_is_not_lettered():
     from mcgnn.graphs.slots import _letter_menu
 

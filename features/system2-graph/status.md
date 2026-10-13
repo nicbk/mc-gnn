@@ -1526,3 +1526,18 @@
   - **Reading:** the letters are legible (the held slot always right; no
     misread codes); linking a letter to the item under it is the weaker
     part in crowded menus, and the detector's missed slots add to it.
+- **2026-10-13 (slot detector fixes; user go-ahead; built, free):**
+  - **False slots:** a slot's dark top and left sides must have a
+    non-dark line just outside them (`OUTSIDE_DARK`), so the black player
+    preview and dark tooltips no longer give slots.
+  - **Hidden slots:** when the four bottom rows have the inventory's
+    spacing (3 rows one slot apart, the hotbar 4 GUI pixels lower) and its
+    9 columns are found, each missing grid position is added if half of
+    its dark top or left side is there (`_complete_inventory`).
+  - **Checked on the 177 menu frames of the sample:** 124 slots removed
+    (player-preview corners, tooltips, a dark panel; one real armour slot
+    in 2 frames of 7xx-035028), 254 added (inventory slots under stack
+    counts or the cursor). Close-ups viewed: 7xx-035028, 9xx-000350 and
+    8xx-015420 now letter every inventory slot, and "S" on the preview is
+    gone. Tests: 202 pass (the two new ones fail on the old detector).
+  - Not fixed: menus at a GUI scale below 1 (1 of 20 clips).

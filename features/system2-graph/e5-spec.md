@@ -177,9 +177,13 @@ or the measure.
   (kept from earlier ticks where not found, 1 at a clip's start); close-ups
   at least 54 px per slot. Known gaps: menus at a GUI scale below 1 (1 of
   20 stage-1 clips) are not detected, so those ticks get the hotbar's
-  close-up; the inventory screen's player preview yields one false slot
-  ("S"); in one menu (7xx-035028) about 5 of 36 inventory slots holding
-  items are not detected, so they get no letter.
+  close-up. Fixed 2026-10-13 (the agent's suggestion, the user's go-ahead):
+  false slots on dark areas framed in light (the player preview, tooltips)
+  are rejected by the line just outside a slot's dark sides; inventory
+  slots whose border a stack count or the cursor hides are filled in from
+  the inventory's grid (3 rows of 9, the hotbar 4 GUI pixels lower). On
+  stage 1's 177 menu frames: 124 false slots removed (one real armour slot
+  lost in 2 frames), 254 hidden slots added.
 - **Engine:** per-call token limits (belief 1200, commands 1000, thinking
   +3000); one sampling seed (0) for every request; model length 6144;
   bfloat16.

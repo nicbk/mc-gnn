@@ -1698,3 +1698,25 @@
     slots named on at least half the ticks without a menu.
   - **Stop if:** no model load by 12 min, an OOM or traceback, or the
     first belief batch mostly cut off or invalid.
+- **2026-10-13 (stage 1 check result; app `ap-2BscX4XKzc7HBgJ28gVvbS`,
+  22:44–22:50 UTC, stopped; annotations `c041128c264c8669`):**
+  - **Cost** about $0.40 (Modal's estimate); spend so far about $49.0.
+    Full annotation projected at $11.42 (timing varies run to run: belief
+    answers were shorter than last run, 393 against 400 tokens in bulk).
+  - **Against the expectations:**
+    - **directions lost 5** (from 16; ≤ 5: met); footage links lost 27
+      (from 68: met); footage tracking: camera left/right **0.91** (from
+      0.80), up/down 0.92, every channel ≥ 0.9 (met);
+    - belief valid 0.974, footage 1.0 (met); vision on 99% of ticks;
+      belief edges lost 6; the hotbar slot named on 41 of 79 ticks
+      without a menu (≥ half: met);
+    - slot nodes 26 (last 20) and controller nodes declared 35 (last 24):
+      slightly worse, within what one sampled run per prompt can show;
+    - the 4 memories flagged as quoting the prompt are first-tick
+      memories left unchanged, not copied instructions (4 of 23 clips
+      kept "I have just started…" after their first look);
+    - **mobs still given hotbar letters: 15** (last run 18): the sentence
+      "never a thing in the world" barely helps; each puts a sheep or a
+      skeleton on a hotbar slot's patches.
+    - footage links written from command to belief and reversed by the
+      parser: 56 of 288 (last 22 of 278).

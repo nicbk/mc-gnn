@@ -991,3 +991,31 @@
     findings caused by the missing module.
   - Modal credentials are set in this environment, so stage 1 can be
     launched from here once approved.
+- **2026-10-13 (E5 stage 1 launched from the cloud session, user go-ahead;
+  failed in the CPU sample step, app `ap-QtMQTuq5cfUjv8wDzcxylE`):**
+  - **Launching Modal from a cloud session:** its credentials are
+    `MODAL_API_TOKEN_ID`/`MODAL_API_TOKEN_SECRET`, which Modal does not read;
+    pass them as `MODAL_TOKEN_ID`/`MODAL_TOKEN_SECRET`. The session's HTTPS
+    proxy also needs `modal[api-proxy-support]` (`python-socks`) in the venv.
+    The first attempt failed on the token before reaching Modal (no cost).
+  - **Failure:** `e5_sample` found no clips (`np.concatenate` of an empty
+    list). Without `src/mcgnn/data/`, `runs.stage_sources` silently skipped
+    the missing module, so `data_keys()` gave extract keys `1e331a1f…` and
+    `21a482ee…` instead of `b9ddf4c6…` and `812311e6…`; neither exists on the
+    Volume. The GPU never started.
+  - **Cost:** at most about $0.02 (4 CPU, 16 GB, under 4 min of app life).
+    **Spend: about $45.2.**
+  - **Fixed (free):**
+    - `runs.stage_sources` raises `ModuleNotFoundError` when an imported
+      package module has no source file. Every stage hash that resolves is
+      unchanged (checked for every stage before and after). Tests:
+      `test_stage_sources_refuse_a_missing_module`,
+      `test_stage_sources_allow_names_defined_in_a_module`.
+    - `graph_sample.run` raises `FileNotFoundError` naming the directories
+      when they hold no training clips (test in `test_graph_stages.py`).
+  - **Tests here:** 143 pass. Every failure needs `mcgnn/data/gamewam.py`:
+    the two unimportable files, `test_runs.py` (2), `test_train.py` (1),
+    and 4 in `test_modal_app.py` that now refuse to compute keys without it
+    instead of computing wrong ones.
+  - **Blocked until `src/mcgnn/data/` is committed** from the machine that
+    has it. Then relaunch stage 1 (same estimate, about $0.5–0.7).

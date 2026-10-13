@@ -144,7 +144,10 @@ def run(
 
     started = time.time()
     _init_decoder()  # the action codec _decode_clip uses (set per worker in the extract stage)
-    chosen = choose(_candidates(extract_dirs), cfg.groups, cfg.seed)
+    candidates = _candidates(extract_dirs)
+    if not candidates:  # e.g. extract keys computed by different code point at no result
+        raise FileNotFoundError(f"no training clips under {[str(d) for d in extract_dirs]}")
+    chosen = choose(candidates, cfg.groups, cfg.seed)
     frames, row_clips, row_steps, row_gui = [], [], [], []
     clips_meta = []
     for ref in chosen:

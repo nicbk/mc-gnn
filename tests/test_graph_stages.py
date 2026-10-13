@@ -183,3 +183,15 @@ def test_choose_is_seeded_and_disjoint():
     assert a == b
     assert len({r.clip_id for r in a}) == 7
     assert sum(r.event == "kill_entity:sheep" for r in a[:3]) == 3
+
+
+def test_sample_refuses_extractions_with_no_clips(tmp_path: Path):
+    # Extract keys from different code point at empty directories: fail by name,
+    # not with a bare numpy error after the loop.
+    from mcgnn.stages import graph_sample
+
+    with pytest.raises(FileNotFoundError, match="no training clips"):
+        graph_sample.run(
+            graph_sample.GraphSampleConfig(), [tmp_path / "missing"], [tmp_path], [tmp_path],
+            [1], [1], TICKS, tmp_path / "out",
+        )  # fmt: skip

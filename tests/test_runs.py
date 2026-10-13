@@ -65,6 +65,34 @@ def test_stage_code_hash_follows_imports_only(tmp_path: Path):
     assert runs.stage_code_hash("pkg.stage", pkg) != first
 
 
+def test_stage_sources_refuse_a_missing_module(tmp_path: Path):
+    # A missing file must not silently change the hash (and so the cache key).
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "stage.py").write_text("from pkg.data import gamewam\n")
+    with pytest.raises(ModuleNotFoundError, match=r"pkg\.data"):
+        runs.stage_sources("pkg.stage", pkg)
+
+    # A namespace package (no __init__.py) defines no names: the submodule must exist.
+    (pkg / "data").mkdir()
+    with pytest.raises(ModuleNotFoundError, match=r"pkg\.data\.gamewam"):
+        runs.stage_sources("pkg.stage", pkg)
+    (pkg / "data" / "gamewam.py").write_text("")
+    assert pkg / "data" / "gamewam.py" in runs.stage_sources("pkg.stage", pkg)
+
+
+def test_stage_sources_allow_names_defined_in_a_module(tmp_path: Path):
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "helper.py").write_text("CONSTANT = 1\n")
+    (pkg / "stage.py").write_text("from pkg.helper import CONSTANT\n")
+    assert runs.stage_sources("pkg.stage", pkg) == sorted(
+        [pkg / "__init__.py", pkg / "helper.py", pkg / "stage.py"]
+    )
+
+
 def test_real_stage_sources():
     # Editing the policy must not invalidate cached features, but must retrain.
     import mcgnn

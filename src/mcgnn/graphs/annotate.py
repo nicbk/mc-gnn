@@ -124,6 +124,7 @@ class TickRecord:
 
     clip_id: str
     source: str  # "recorded" or "simulator"
+    task: str
     step: int
     frame_steps: list[int]  # the belief and choose calls' frames (≤ step)
     future_steps: list[int]  # the footage call's frames (step … step + period)
@@ -141,6 +142,7 @@ class TickRecord:
         return {
             "clip_id": self.clip_id,
             "source": self.source,
+            "task": self.task,
             "step": self.step,
             "frame_steps": self.frame_steps,
             "future_steps": self.future_steps,
@@ -206,6 +208,7 @@ def annotate_clips(clips: list[ClipInput], engine: Engine, period: int) -> list[
                 TickRecord(
                     clip.clip_id,
                     clip.source,
+                    clip.task,
                     step,
                     past_steps[i],
                     future_steps[i],

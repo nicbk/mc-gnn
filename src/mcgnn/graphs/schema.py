@@ -64,6 +64,26 @@ BELIEF_EDGES = {
     "relates": 'any other relation, named by the edge\'s "label" (a word or short phrase)',
 }
 LABELLED_EDGES = ("relates",)  # edge types that carry a free-text "label"
+
+_GOALS = ("task", "subgoal")
+_DESCRIBED = ("object", "subgoal", "task", "concept")
+# Which node types each edge type may join, "from" → "to" (None: any type). This is
+# where the flow task → subgoal → object → command is enforced, not only asked for
+# (agent's table implementing the user's decision of 2026-10-13; awaiting review).
+EDGE_ENDS: dict[str, tuple[tuple[str, ...] | None, tuple[str, ...] | None]] = {
+    "has_part": (_GOALS, _GOALS),
+    "then": (_GOALS, _GOALS),
+    "needs": (_GOALS, ("object",)),
+    "targets": (_GOALS, ("object",)),
+    "property_of": (("property",), _DESCRIBED),
+    "location_of": (("location",), ("object", "concept")),
+    "event_of": (("event",), ("object", "concept")),
+    "relates": (None, None),
+    "direction_of": (("direction",), ("command",)),
+    "manner_of": (("manner",), ("command",)),
+    "calls_for": (_GOALS, ("command",)),
+    "guides": (("object",), ("command",)),
+}
 # Edges of command subgraphs: arguments into their head (from the vocabulary), and Qwen's
 # links from its beliefs into a command head (``LINK_EDGES``).
 COMMAND_EDGES = {
@@ -248,15 +268,17 @@ def parse_nodes(
 
 
 def parse_edges(
-    raw: Any, allowed_types: tuple[str, ...], ids: set[str]
+    raw: Any, allowed_types: tuple[str, ...], node_types: dict[str, str]
 ) -> tuple[list[tuple[str, str, str]], list[str], dict[tuple[str, str, str], str]]:
-    """Validate a list of edge dicts against the node ids; return edges kept, problems, labels.
+    """Validate a list of edge dicts against the nodes; return edges kept, problems, labels.
 
-    An edge is dropped if an end is not a node, its type is not allowed, it
-    is a self-loop, or it repeats an earlier edge. A ``LABELLED_EDGES`` edge
-    also needs a "label" of at most ``MAX_TEXT_WORDS`` words; ``labels`` maps
-    each kept one to it.
+    ``node_types`` maps every node id an edge may use to its type. An edge is
+    dropped if an end is not a node, its type is not allowed, its ends'
+    types do not fit ``EDGE_ENDS``, it is a self-loop, or it repeats an
+    earlier edge. A ``LABELLED_EDGES`` edge also needs a "label" of at most
+    ``MAX_TEXT_WORDS`` words; ``labels`` maps each kept one to it.
     """
+    ids = set(node_types)
     problems: list[str] = []
     edges: list[tuple[str, str, str]] = []
     labels: dict[tuple[str, str, str], str] = {}
@@ -272,6 +294,10 @@ def parse_edges(
             problems.append(f"edge {a!r} -> {b!r}: unknown node")
         elif t not in allowed_types:
             problems.append(f"edge {a} -> {b}: type {t!r} not allowed")
+        elif not _ends_fit(t, node_types[a], node_types[b]):
+            problems.append(
+                f"edge {a} -> {b} ({t}): does not join a {node_types[a]} to a {node_types[b]}"
+            )
         elif a == b:
             problems.append(f"edge {a} -> {b}: self-loop")
         elif edge in edges:
@@ -285,6 +311,12 @@ def parse_edges(
             if t in LABELLED_EDGES:
                 labels[edges[-1]] = str(item["label"]).strip()
     return edges, problems, labels
+
+
+def _ends_fit(edge_type: str, source: str, target: str) -> bool:
+    """Whether an edge of ``edge_type`` may run from a ``source`` node to a ``target`` node."""
+    sources, targets = EDGE_ENDS[edge_type]
+    return (sources is None or source in sources) and (targets is None or target in targets)
 
 
 def _short_text(value: Any) -> bool:

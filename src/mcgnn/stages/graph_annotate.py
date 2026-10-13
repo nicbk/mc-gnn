@@ -109,33 +109,51 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def by_source(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Recorded clips against simulator rollouts: do training graphs look like evaluation's?
+    """Recorded clips against simulator rollouts of the same task.
 
-    Per source: ticks, belief validity, graph size, node-type shares, and the
-    share of footage and chosen command heads (the planned stage-1 check,
-    e5-design.md "How each concern is resolved").
+    Do training graphs look like evaluation's? The planned stage-1 check
+    (e5-design.md, "How each concern is resolved"). Compared per task, only
+    for tasks both sources have (sheep with sheep, crafting table with
+    crafting table), so a difference is not just a different task mix. Per
+    (task, source): ticks, belief validity, graph size, and the shares of
+    node types, edge types and footage and chosen command heads.
     """
     out: dict[str, Any] = {}
-    for source in sorted({r["source"] for r in rows}):
-        part = [r for r in rows if r["source"] == source]
-        valid = [r for r in part if r["belief_valid"]]
-        types = Counter(n["type"] for r in valid for n in r["belief"]["nodes"])
-        n_nodes = sum(types.values())
-
-        def heads(kind: str, part: list[dict[str, Any]] = part) -> dict[str, int]:
-            return dict(Counter(c[0] for r in part for c in r["commands"][kind]).most_common(8))
-
-        out[source] = {
-            "ticks": len(part),
-            "belief_valid": round(len(valid) / max(len(part), 1), 3),
-            "belief_nodes_median": float(np.median([len(r["belief"]["nodes"]) for r in valid]))
-            if valid
-            else 0.0,
-            "node_type_share": {t: round(c / n_nodes, 3) for t, c in types.most_common()},
-            "written_heads": heads("written"),
-            "chosen_heads": heads("chosen"),
-        }
+    tasks = sorted({r["task"] for r in rows if r["source"] == "simulator"})
+    for task in tasks:
+        sources = {}
+        for source in ("recorded", "simulator"):
+            part = [r for r in rows if r["task"] == task and r["source"] == source]
+            if part:
+                sources[source] = _graph_profile(part)
+        if len(sources) == 2:
+            out[task] = sources
     return out
+
+
+def _graph_profile(part: list[dict[str, Any]]) -> dict[str, Any]:
+    """What one set of ticks' graphs look like (see ``by_source``)."""
+    valid = [r for r in part if r["belief_valid"]]
+    node_types = Counter(n["type"] for r in valid for n in r["belief"]["nodes"])
+    edge_types = Counter(e["type"] for r in valid for e in r["belief"]["edges"])
+
+    def shares(counts: Counter[str]) -> dict[str, float]:
+        total = max(sum(counts.values()), 1)
+        return {k: round(c / total, 3) for k, c in counts.most_common()}
+
+    def heads(kind: str) -> dict[str, float]:
+        return shares(Counter(c[0] for r in part for c in r["commands"][kind]))
+
+    sizes = [len(r["belief"]["nodes"]) for r in valid]
+    return {
+        "ticks": len(part),
+        "belief_valid": round(len(valid) / len(part), 3),
+        "belief_nodes_median": float(np.median(sizes)) if sizes else 0.0,
+        "node_type_share": shares(node_types),
+        "edge_type_share": shares(edge_types),
+        "written_head_share": heads("written"),
+        "chosen_head_share": heads("chosen"),
+    }
 
 
 def tracking(rows: list[dict[str, Any]], kind: str) -> dict[str, Any]:

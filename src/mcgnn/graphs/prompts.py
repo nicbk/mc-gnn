@@ -22,7 +22,8 @@ E5 (features/system2-graph/e5-design.md, decisions of 2026-10-13). Each System
    training and at evaluation, by the same writer.
 
 Engines (Hugging Face, vLLM) render the messages with Qwen's chat template,
-thinking off, and prefill the answer with the call's ``PREFIX``.
+and, with thinking off, prefill the answer with the call's ``PREFIX``
+(``mcgnn.graphs.vllm_engine``: with thinking on, nothing is prefilled).
 """
 
 from __future__ import annotations
@@ -251,7 +252,8 @@ def parse_belief(text: str, width: int, height: int) -> BeliefAnswer:
         return BeliefAnswer(Graph(problems=["not one JSON object"]), None, False, text)
     nodes, problems = parse_nodes(obj.get("nodes"), BELIEF_TYPES, width, height)
     graph = Graph(nodes)
-    edges, edge_problems, labels = parse_edges(obj.get("edges"), tuple(BELIEF_EDGES), graph.ids())
+    types = {n.id: n.type for n in nodes}
+    edges, edge_problems, labels = parse_edges(obj.get("edges"), tuple(BELIEF_EDGES), types)
     graph.edges, graph.problems, graph.labels = edges, problems + edge_problems, labels
     memory = obj.get("memory")
     if isinstance(memory, str) and memory.strip():
@@ -277,31 +279,43 @@ class CommandAnswer:
 def parse_command(text: str, beliefs: Graph) -> CommandAnswer:
     """Parse a command answer (``COMMAND_PREFIX`` + generated text); never raises.
 
-    Keeps Qwen's command-vocabulary nodes, the argument edges each head takes
-    (``mcgnn.graphs.commands.HEAD_ARGUMENTS``: "attack" ← "forward" keeps
-    "attack" and drops the argument), and links from a command head to a
-    belief node. Everything else, including argument nodes left attached to
-    no command, is dropped and listed in ``problems``.
+    Keeps Qwen's command subgraph only where it spells valid commands, so the
+    stored graph and ``commands.parse_command_graph`` always agree:
+
+    - a node's text must be in its type's vocabulary (a "command" node names
+      a head, a "direction" node a direction, a "manner" node a manner);
+    - an argument edge must give a head an argument it takes
+      (``commands.HEAD_ARGUMENTS``), and a head keeps at most one manner:
+      "attack" ← "forward" keeps "attack" and drops the argument;
+    - links run from a belief node of the right type into a command head
+      (``schema.EDGE_ENDS``: ``calls_for`` from a task or subgoal, ``guides``
+      from an object).
+
+    Everything else, including argument nodes attached to no command, is
+    dropped and listed in ``problems``.
     """
     try:
         obj = first_json_object(text)
     except (ValueError, TypeError):
         return CommandAnswer(Graph(problems=["not one JSON object"]), False, text)
     nodes, problems = parse_nodes(obj.get("nodes"), COMMAND_TYPES, 0, 0, known_ids=beliefs.ids())
-    vocab_bad = [n for n in nodes if n.text not in cmd.VOCABULARY]
-    problems += [f"node {n.id}: {n.text!r} is not in the command vocabulary" for n in vocab_bad]
-    nodes = [n for n in nodes if n not in vocab_bad]
+    off = [n for n in nodes if n.text not in cmd.TYPE_VOCABULARY[n.type]]
+    problems += [f"node {n.id}: {n.text!r} is not a {n.type} in the vocabulary" for n in off]
+    nodes = [n for n in nodes if n not in off]
     by_id = {n.id: n for n in nodes}
     heads = {n.id for n in nodes if n.type == "command"}
-    edges, edge_problems, _ = parse_edges(
-        obj.get("edges"), tuple(COMMAND_EDGES), set(by_id) | beliefs.ids()
-    )
+    types = {n.id: n.type for n in nodes} | {n.id: n.type for n in beliefs.nodes}
+    edges, edge_problems, _ = parse_edges(obj.get("edges"), tuple(COMMAND_EDGES), types)
     kept: list[tuple[str, str, str]] = []
+    has_manner: set[str] = set()
     for a, b, t in edges:
-        if t in LINK_EDGES:  # from a belief node into a command head
+        if t in LINK_EDGES:  # from a belief node into a command head (types checked)
             fits = a in beliefs.ids() and b in heads
         else:  # direction_of / manner_of: an argument into a head that takes it
             fits = a in by_id and b in heads and _takes(by_id[b].text, by_id[a], t)
+            if fits and t == "manner_of":
+                fits = b not in has_manner  # one manner per head: the first is kept
+                has_manner.add(b)
         if not fits:
             problems.append(f"edge {a} -> {b} ({t}) does not fit this call")
         elif (a, b, t) not in kept:

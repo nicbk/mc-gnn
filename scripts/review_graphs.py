@@ -39,7 +39,7 @@ FULL = (640, 360)  # the newest frame, full size, so slot numbers can be read
 GRAPH_W, TEXT_W = 620, 360
 ROW_H = 360
 BANDS = (
-    ("task",), ("subgoal",), ("object",), ("property", "location", "event"),
+    ("task",), ("subgoal",), ("object",), ("property", "location", "event", "concept"),
     ("command",), ("direction", "manner"),
 )  # fmt: skip
 BELIEF, COMMAND, EDGE, TEXT = (235, 235, 235), (120, 230, 120), (150, 150, 150), (230, 230, 230)
@@ -75,7 +75,8 @@ def draw_graph(
         if e["from"] in where and e["to"] in where:
             (xa, ya), (xb, yb) = where[e["from"]], where[e["to"]]
             d.line((xa, ya, xb, yb), fill=EDGE, width=1)
-            d.text(((xa + xb) / 2, (ya + yb) / 2), e["type"], fill=(200, 200, 120))
+            name = f"{e['type']}: {e['label']}" if e.get("label") else e["type"]
+            d.text(((xa + xb) / 2, (ya + yb) / 2), name, fill=(200, 200, 120))
     for n in nodes:
         if n["id"] not in where:
             continue
@@ -125,6 +126,8 @@ def sheet(rows: list[dict], frames: dict[tuple[int, int], np.ndarray]) -> Image.
         lines = ["memory: " + (row["memory_out"] or "(none written; the previous one is kept)")]
         lines += ["Qwen from footage: " + "; ".join(row["written_phrases"] or ["(nothing)"])]
         lines += ["Qwen chose: " + "; ".join(row["chosen_phrases"] or ["(nothing)"])]
+        if row["chosen"]["problems"] or not row["chosen_valid"]:
+            lines += ["choice problems: " + "; ".join(row["chosen"]["problems"] or ["INVALID"])]
         lines += ["labels: " + "; ".join(row["label_phrases"] or ["(nothing)"])]
         problems = row["belief"]["problems"] + row["written"]["problems"]
         valid = row["belief_valid"] and row["written_valid"]

@@ -1192,3 +1192,30 @@
     built; `e5-design.md` and `description.md` point to it. Root cause fixed
     in `AGENTS.md` ("Record a decision where the next agent will look").
   - **Tests:** 172 pass; ruff clean; data keys unchanged.
+- **2026-10-13 (independent review of the spec against the code; fixes; free;
+  not launched):**
+  - **Review** (separate read-only reviewer): 31 of 36 "built" rows
+    confirmed; 5 partly true; several rows credited the user with agent
+    choices; some decided details missing; unlisted code choices.
+  - **Code fixed (both reproduced first):**
+    - command parsing kept "left" as a manner, three manners on one head,
+      a command named "right", and a `guides` link from a property; the
+      stored graph and the tracking measure then disagreed. Now a node's
+      text must be in its type's vocabulary, one manner per head, links
+      only from the right belief types; a test asserts graph and measure
+      agree;
+    - belief edges were not checked for the node types they join, so
+      reversed edges passed. Now `schema.EDGE_ENDS` enforces the flow
+      (agent's table, awaiting review); tested;
+    - review sheets now draw `concept` nodes, `relates` labels and the
+      causal choice's problems (rendered on a fake run);
+    - the rollout comparison is per task (sheep with sheep, crafting table
+      with crafting table) and adds edge-type shares; records carry their
+      task;
+    - stale docstrings in `prompts.py`.
+  - **Spec corrected:** each row now says exactly who decided (user or
+    agent); added the rejected Hugging Face path, stages 2–3 (not built),
+    the open first-tick question for recorded clips, and an "Open" list;
+    the agent-choice list now covers the edge table, tracking details,
+    parsing caps, slot-detector and engine settings.
+  - **Tests:** 174 pass; ruff clean; data keys unchanged.

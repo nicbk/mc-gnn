@@ -68,6 +68,7 @@ HEADS = (
 DIRECTIONS = ("left", "right", "up", "down", "forward", "back")
 MANNERS = ("slow", "fast")
 VOCABULARY = HEADS + DIRECTIONS + MANNERS  # every text a command subgraph may contain
+TYPE_VOCABULARY = {"command": HEADS, "direction": DIRECTIONS, "manner": MANNERS}
 
 _TURN = ("left", "right", "up", "down")
 # The arguments each head takes: (directions, whether it takes a manner). Heads not

@@ -115,10 +115,12 @@ attention (arm A) over the same nodes?
     objects correct for the last frame, nothing in the beliefs that needs
     the future, footage commands that describe the footage, memory not
     looping, subgoals sensible on crafting;
-  - **training graphs look like evaluation graphs:** on the simulator
-    rollouts, belief validity and node-type shares within 10 points of the
-    recorded clips; every visible difference listed (e.g. the tutorial
-    hint and chat lines on rollout frames).
+  - **training graphs look like evaluation graphs:** for each task both
+    have (sheep, crafting table), the rollouts' belief validity and
+    node-type shares within 10 points of the recorded clips of that task;
+    every visible difference listed (e.g. the tutorial hint and chat lines
+    on rollout frames). With 2 sheep rollouts and 1 crafting rollout this
+    flags gross differences only.
 - **Stage 2** (300–500 clips): the stage-1 thresholds hold on the larger
   set; 30 random graphs reviewed; the full-annotation cost quoted and
   approved before stage 3.

@@ -215,8 +215,8 @@ def test_sample_then_annotate_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
     camera = quality["tracking"]["written"]["channels"]["camera_x"]
     assert camera["recall"].get("left") == 1.0
     assert all(r == 0.0 for label, r in camera["recall"].items() if label != "left")
-    assert set(quality["by_source"]) == {"recorded"}
-    assert quality["by_source"]["recorded"]["written_heads"] == {"turn camera": 9, "walk": 9}
+    assert quality["by_source"] == {}  # no simulator clips here: nothing to compare
+    assert rows[0]["task"] == "Kill a sheep." or rows[0]["task"].startswith(("Mine", "Make"))
 
 
 def test_choose_is_seeded_and_disjoint():

@@ -968,3 +968,20 @@ def test_an_edge_written_with_its_type_as_the_key_is_read():
     })  # fmt: skip
     graph = prompts.parse_belief(text, 640, 360).graph
     assert graph.edges == [("n1", "n2", "targets")]  # the second has no type: dropped
+
+
+def test_format_checks_count_the_slips_stage_1_showed():
+    from mcgnn.stages.graph_annotate import format_checks
+
+    row = {
+        "memory_out": "After the screenshots comes a close-up of the hotbar.",
+        "belief": {
+            "nodes": [{"id": "n1", "type": "slot", "text": "B"}],
+            "problems": ["node n7: taken as the controller's 'vision' node",
+                         "edge 'n2' -> None: unknown node"],
+        },
+    }  # fmt: skip
+    clean = {"memory_out": "Sheep to the left.", "belief": {"nodes": [], "problems": []}}
+    assert format_checks([row, clean]) == {
+        "slot_nodes": 1, "memory_quotes_prompt": 1, "controller_declared": 1, "edges_lost": 1,
+    }  # fmt: skip

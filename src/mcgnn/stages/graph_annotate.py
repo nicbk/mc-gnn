@@ -110,6 +110,7 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "tracking": {kind: tracking(rows, kind) for kind in _command_kinds(rows)},
         "continuity": command_continuity(rows),
         "routing": routing(rows),
+        "format": format_checks(rows),
         "by_source": by_source(rows),
         "top_problems": problems.most_common(12),
     }
@@ -225,6 +226,32 @@ def tracking(rows: list[dict[str, Any]], kind: str) -> dict[str, Any]:
         "balanced_accuracy": {c: s["balanced_accuracy"] for c, s in scores.items()},
         "chance": {c: s["chance"] for c, s in scores.items()},
         "channels": scores,
+    }
+
+
+# Phrases of the belief prompt that a memory about the game would not contain.
+PROMPT_PHRASES = ("close-up", "lettered", "screenshots", "I know nothing of what happened")
+
+
+def format_checks(rows: list[dict[str, Any]]) -> dict[str, int]:
+    """Answer-format slips seen in stage 1 (2026-10-13), counted over all belief answers.
+
+    ``slot_nodes``: nodes of Qwen's own type "slot" (a slot written as a node,
+    not as an object's ``slot``); ``memory_quotes_prompt``: memories holding
+    a phrase of the prompt (``PROMPT_PHRASES``); ``controller_declared``:
+    "vision" or "action" listed as Qwen's own nodes (read as the
+    controller's); ``edges_lost``: belief edges dropped for an unknown end.
+    """
+    beliefs = [r["belief"] for r in rows]
+    return {
+        "slot_nodes": sum(n["type"] == "slot" for b in beliefs for n in b["nodes"]),
+        "memory_quotes_prompt": sum(
+            any(p in (r["memory_out"] or "") for p in PROMPT_PHRASES) for r in rows
+        ),
+        "controller_declared": sum(
+            "taken as the controller" in p for b in beliefs for p in b["problems"]
+        ),
+        "edges_lost": sum("unknown node" in p for b in beliefs for p in b["problems"]),
     }
 
 

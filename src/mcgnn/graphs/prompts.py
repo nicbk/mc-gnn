@@ -79,9 +79,9 @@ _TYPES_TEXT = """\
 - "subgoal": what you are doing now (e.g. "kill", "find", "craft")
 - "object": a thing in the world or in a menu that matters for the task (e.g. "sheep", \
 "oak planks"). If it is on a lettered slot of the close-up, give "slot": its letters \
-(e.g. "C").
+(e.g. "C"). A slot is never a node of its own: it is the "slot" of the object on it.
 - "property": a quality of an object or a subgoal (e.g. "close", "hurt", "done")
-- "location": where an object is (e.g. "left", "behind", "out of view", "in hotbar")
+- "location": where an object is (e.g. "left", "behind", "out of view")
 - "event": something that just happened (e.g. "left the view", "was hit")"""
 
 # The schema is soft (user, 2026-10-13): the listed types keep graphs consistent, and Qwen
@@ -131,7 +131,8 @@ Write what you believe now, as a graph of short nodes (a word or a phrase of at 
 {max_words} words each) joined by typed edges, so that the graph shows how the task \
 breaks down and what matters for it right now. Name only what you can see in these \
 images or know from your memory; if unsure, leave it out. The item you hold is the one in \
-the highlighted slot of the hotbar at the bottom of the screen. Never guess what will \
+the highlighted slot of the hotbar; when it matters for the task, include it as an object \
+with that slot's letter. Never guess what will \
 happen next. {direction} A subgoal may have subgoals of its own; when one is achieved, \
 mark it "done" (a property) or leave it out, and add the next.
 
@@ -148,7 +149,8 @@ Edge types ("from" → "to"):
 Then rewrite your memory (at most {memory_words} words) for your next look. Keep in it \
 what you will need later and cannot see then: progress on the task (e.g. how many \
 collected), your plan, where important things went when they left the view, and which \
-directions you have already looked in.
+directions you have already looked in. The memory is about the game only: never copy these \
+instructions into it.
 
 Reply with one JSON object and nothing else, for example:
 {{"nodes": [{{"id": "n1", "type": "task", "text": "mine"}}, {{"id": "n2", "type": \

@@ -1638,3 +1638,20 @@
   command history (`prompts.history_text`) and the engine's support stay
   for the evaluation service. A stage run now costs about a third less
   GPU time. Tests: 208 pass.
+- **2026-10-13 (plan documented; prompt fixes; stage 1 check run; user
+  go-ahead; about $0.30, hard stop 30 min ≈ $2.2):**
+  - **Plan:** [e5-plan.md](./e5-plan.md) (the agreed order of the rest).
+  - **Prompt fixes:** a slot is never a node of its own, it is the object's
+    "slot"; the held item, when it matters, is an object with its slot's
+    letter; "in hotbar" dropped from the location examples; the memory is
+    about the game only, never these instructions. The summary's `format`
+    counts the slips (last run, re-parsed: slot nodes 46, memories quoting
+    the prompt 6, controller nodes declared 150, belief edges lost 7).
+  - **Expected:** belief valid ≥ 0.95, footage ≈ 1.0; `format.slot_nodes`
+    well below 46 and `memory_quotes_prompt` 0–1; `edges_lost` < 20;
+    `controller_declared` well below 150 (the prompt now says not to list
+    them); `routing.ticks_with_vision` ≥ 0.9; hotbar slots named on at
+    least half the ticks without a menu (was 18 of 79); footage camera
+    up/down ≥ 0.8; about two thirds of the last run's GPU time.
+  - **Stop if:** no model load by 12 min, an OOM or traceback, or the
+    first belief batch mostly cut off or invalid.

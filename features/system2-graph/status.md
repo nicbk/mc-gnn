@@ -1478,3 +1478,20 @@
     footage and the choice (rerun baseline: choice 4 same / 0 flipped / 23
     start-stop / 53 neither; player 9 / 11 / 34 / 26).
   - **Tests:** 194 pass; ruff clean.
+- **2026-10-13 (routing answers; letter legibility probe; built, free; not launched):**
+  - **User, for the routing build:** keep the `readout` fallback beside
+    Qwen's action edges; an object on a lettered slot also gets its slot's
+    patch edges; stop asking Qwen for boxes (recorded in the spec).
+  - **User question:** are the slot letters legible to Qwen? Qwen's
+    processor (pinned revision: 65,536 to 16,777,216 pixels, multiples of
+    32) keeps the close-ups at about their size (hotbar 102×582 → 128×640;
+    menu 492×528 → 480×512); letters are about 10 px tall. Readable by eye
+    at that size; not yet measured for Qwen.
+  - **Built:** `graphs/legibility.py` and `modal_e5.e5_legibility`: on
+    every tick's close-up of sample `2b40605f3b09719b`, Qwen (instruct)
+    reads all codes (115), names the inventory slots holding items (33
+    menus) and the highlighted hotbar slot (78), each against a truth from
+    the pixels (checked on the sample; dry run with perfect answers scores
+    1.0). Tests: 200 pass.
+  - **Detector faults seen while checking:** a false slot "S" on the
+    inventory's player preview; some occupied slots undetected in one menu.

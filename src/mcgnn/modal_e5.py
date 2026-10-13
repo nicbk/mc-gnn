@@ -185,6 +185,73 @@ def e5_annotate(
     return {"key": key, "decoding": decoding, **summary}
 
 
+@app.function(
+    image=vllm_image,
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    gpu=ANNOTATE_RES.gpu,
+    cpu=ANNOTATE_RES.cpu,
+    memory=ANNOTATE_RES.memory_mb,
+    timeout=15 * 60,  # a model load (about 2.5 min) and a few hundred short answers
+    retries=0,
+)
+def e5_legibility(sample_key: str, period: int = 5, decoding: str = "instruct") -> dict[str, Any]:
+    """Can Qwen read the slot letters? Known-answer questions on a sample's close-ups.
+
+    ``mcgnn.graphs.legibility``: per tick, Qwen reads every letter code, names
+    the inventory slots holding items (menus), and the highlighted hotbar slot
+    (no menu). Cached by key like ``e5_annotate``.
+
+        uv run modal run src/mcgnn/modal_e5.py::e5_legibility --sample-key <key>
+    """
+    from mcgnn.graphs import legibility
+    from mcgnn.graphs.vllm_engine import DECODINGS, VllmEngine
+    from mcgnn.stages.graph_annotate import load_clips
+    from mcgnn.system2 import PINNED_REVISIONS, snapshot_dir
+
+    revision = PINNED_REVISIONS[SYSTEM2_MODEL]
+    config = {
+        "model": SYSTEM2_MODEL, "revision": revision, "vllm": VLLM_VERSION, "period": period,
+        "engine_code": runs.stage_code_hash("mcgnn.graphs.vllm_engine"),
+        "decoding": decoding, "decoding_settings": asdict(DECODINGS[decoding]),
+    }  # fmt: skip
+    key = runs.cache_key(
+        "e5_legibility", config, runs.stage_code_hash("mcgnn.graphs.legibility"), sample_key
+    )[:16]
+    out = OUT_ROOT / "legibility" / key
+    if (record := runs.read_record(out)) is not None:
+        return {"key": key, **record["summary"], "cached": True}
+    weights = snapshot_dir(str(modal_app.VOLUME_ROOT / "hf-cache"), SYSTEM2_MODEL, revision)
+    if not (Path(weights) / ".complete").exists():
+        raise FileNotFoundError(f"no cached weights at {weights}")
+    items = legibility.probe_items(load_clips(OUT_ROOT / "samples" / sample_key), period)
+    started = time.time()
+    engine = VllmEngine(weights, decoding=decoding)
+    print("LOADED", round(time.time() - started, 1), "s", flush=True)
+    answers = engine.ask(
+        [[item["image"]] for item in items],
+        [f"{legibility.INTRO} {legibility.QUESTIONS[item['question']]}" for item in items],
+        "legibility",
+        legibility.MAX_TOKENS,
+    )
+    rows = [legibility.score(item, answer) for item, answer in zip(items, answers, strict=True)]
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    seconds = time.time() - started
+    summary = {
+        "scores": legibility.summarise(rows),
+        "calls": engine.stats_dict(),
+        "seconds": round(seconds, 1),
+        "cost_usd_est": costs.estimate_cost(
+            seconds, ANNOTATE_RES.gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024
+        ),
+    }
+    runs.write_record(out, {"stage": "e5_legibility", "config": config, "sample": sample_key,
+                            "summary": summary})  # fmt: skip
+    modal_app.volume.commit()
+    print("LEGIBILITY", json.dumps(summary), flush=True)
+    return {"key": key, **summary}
+
+
 def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, Any]:
     """Cost of annotating every training clip, from the bulk seconds per call.
 

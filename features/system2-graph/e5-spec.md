@@ -59,6 +59,7 @@ decision).
 | A slot Qwen names that was not on the close-up is dropped from the node (the node is kept), so no object points at patches that were not lettered | agent fix after the stage 1 rerun (65 of 82 ticks without a menu named a slot) | built (`schema.keep_shown_slots`) |
 | The marks must not hide the slots' contents (numbers drawn on the 640×360 frame covered them: a major problem) | user, 2026-10-13 | built: the game frames stay unmarked, and a lettered close-up (3× larger, or more for small GUI scales; small corner labels) follows them in the belief and choose calls (`slots.closeup`; agent's design) |
 | Menu slots are looked for only when a menu is open (else the hotbar's close-up) | agent | built |
+| Whether Qwen can read the letters is measured, not assumed (the user asked): known-answer questions on every close-up of a sample: read all codes; name the inventory slots holding items (menus); name the highlighted hotbar slot. Qwen receives the close-ups at about their drawn size (its processor rounds sides to multiples of 32 px); letters are about 10 px tall | user's question; the probe is the agent's | built (`graphs/legibility.py`, `modal_e5.e5_legibility`); not run |
 | Decoding: greedy looped; try the model card's instruct settings and thinking mode, each against greedy | user | built (`vllm_engine.DECODINGS`) |
 | Instruct is used: belief answers 97% valid, none looping. Thinking was stopped by the stop rule (half its answers never finished reasoning within 3,000 tokens) and would cost several times more | agent recommendation after stage 1; the user approved running instruct only | built |
 
@@ -126,6 +127,9 @@ decision).
 | The DINOv3 patch nodes are always kept, each with a skip edge to the action node whatever Qwen writes | user, 2026-10-13 | not built |
 | **Qwen routes vision:** Qwen is told of one "vision" node (in reality the many patch nodes) and draws edges from it to the nodes it judges related; when the graph is built, every patch node gets an edge to each node Qwen linked the vision node to | user, 2026-10-13 | not built: **next after the command history** |
 | **Qwen routes to the action:** Qwen is told of the action node. Every command head ("turn camera", "walk", …) is always linked to it; argument nodes (directions, manners) feed their head, not the action. Qwen may add edges from any other node to the action node as it sees fit | user, 2026-10-13 | not built: **next after the command history** |
+| The fallback stays beside Qwen's own action edges: code adds a `readout` edge to the action node from any Qwen node with no path to it | user, 2026-10-13 | not built (with the routing) |
+| An object on a lettered slot also gets edges from that slot's patches, beside Qwen's vision-node edges (the slot pins the exact item) | user, 2026-10-13 | not built (with the routing) |
+| Qwen is no longer asked for boxes (System 1 does not use them; fewer output tokens) | user, 2026-10-13 | not built (with the routing: the belief prompt, its example, and the review sheets' boxes) |
 | Slot letters are available at training and at evaluation: both letter the slots with the same function (`slots.slot_closeup`) from the frame and the menu state (the recordings' `gui_open`; the simulator's menu state), so slot → patch links are built the same way in both | agent's answer to the user's question | built for annotation and rollouts; the evaluation service is not built |
 
 ## Open
@@ -135,13 +139,9 @@ decision).
   accepted the wording for now; warming up from earlier frames or dropping
   tick 0 from training remain options. Longer windows would make it rare.
 - **Acceptance criteria for E5** (proposed in `acceptance.md`).
-- **Questions for the vision and action routing** (to settle when it is
-  built): whether the approved `readout` edges for nodes with no path to
-  the action stay beside Qwen's own action edges; whether an object on a
-  lettered slot keeps its slot's patch edges beside Qwen's vision edges;
-  and dropping the box request from the belief prompt. The controller
-  sentence (`prompts.CONTROLLER_NOTE`) will then say that Qwen can draw
-  edges from the vision node and to the action node.
+- **When the routing is built,** the controller sentence
+  (`prompts.CONTROLLER_NOTE`) changes to say that Qwen can draw edges from
+  the vision node and to the action node.
 
 ## Agent choices awaiting review
 
@@ -175,9 +175,11 @@ or the measure.
   as the hotbar); other menu slots J, K, … in reading order; the HUD
   hotbar's GUI scale measured from its outline on the frame's bottom row
   (kept from earlier ticks where not found, 1 at a clip's start); close-ups
-  at least 54 px per slot. Known gap: menus at a GUI scale below 1 (1 of
+  at least 54 px per slot. Known gaps: menus at a GUI scale below 1 (1 of
   20 stage-1 clips) are not detected, so those ticks get the hotbar's
-  close-up.
+  close-up; the inventory screen's player preview yields one false slot
+  ("S"); in one menu (7xx-035028) about 5 of 36 inventory slots holding
+  items are not detected, so they get no letter.
 - **Engine:** per-call token limits (belief 1200, commands 1000, thinking
   +3000); one sampling seed (0) for every request; model length 6144;
   bfloat16.

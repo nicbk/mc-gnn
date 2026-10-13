@@ -295,6 +295,29 @@ class VllmEngine:
             for (a, raw), b in zip(answers, beliefs, strict=True)
         ]
 
+    def ask(
+        self,
+        images: list[list[npt.NDArray[np.uint8]]],
+        texts: list[str],
+        kind: str,
+        max_tokens: int,
+    ) -> list[str]:
+        """Plain questions: per request its images, then its text; the answers, in order.
+
+        For probes (``mcgnn.graphs.legibility``), with the same model, chat
+        template and decoding as the annotation calls; nothing is prefilled.
+        """
+        from PIL import Image
+
+        requests = []
+        for frames, text in zip(images, texts, strict=True):
+            content: list[dict[str, Any]] = [{"type": "image"} for _ in frames]
+            content.append({"type": "text", "text": text})
+            prompt = self.render([{"role": "user", "content": content}], "")
+            pil = [Image.fromarray(f) for f in frames]
+            requests.append({"prompt": prompt, "multi_modal_data": {"image": pil}})
+        return [answer for answer, _ in self._generate(kind, requests, max_tokens)]
+
     def stats_dict(self) -> dict[str, Any]:
         """``stats`` as JSON."""
         return {k: v.as_dict() for k, v in self.stats.items()}

@@ -204,3 +204,13 @@ def test_the_choose_history_reaches_the_prompt():
     with_history, first = (r["prompt"] for r in engine.llm.requests)
     assert "1 s ago: attack." in with_history
     assert "What you chose" not in first
+
+
+def test_ask_sends_its_images_and_the_text_without_a_prefix():
+    engine = _engine("instruct", [_Done("A B", [6])])
+    image = np.zeros((40, 80, 3), dtype=np.uint8)
+    assert engine.ask([[image]], ["Read the codes."], "legibility", 50) == ["A B"]
+    request = engine.llm.requests[0]
+    assert len(request["multi_modal_data"]["image"]) == 1
+    assert request["prompt"].endswith("Read the codes.<|im_start|>assistant\n" + ve.THINK_OFF)
+    assert engine.llm.params["max_tokens"] == 50

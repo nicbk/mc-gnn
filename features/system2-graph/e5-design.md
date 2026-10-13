@@ -111,10 +111,10 @@ Qwen3-Embedding-0.6B already used for instructions.
 | `state` | Qwen | "The sheep went out of view on the left." | — |
 | `command` | Qwen. Training: from the next second's footage. Evaluation: chosen from the frames up to now (see "Commands") | "turn camera" ← "left" | Fixed vocabulary; only some heads take arguments |
 
-**Edges among belief nodes are Qwen's,** from a fixed set of edge types:
-- `part_of`: subgoal → task;
-- `target_of`: object → subgoal;
-- `describes`: state → object.
+**Edges among belief nodes are Qwen's,** from a fixed set of edge types.
+*(Superseded: this first proposal had `part_of`, `target_of` and
+`describes`. The built set, oriented along the flow by the user's decision,
+is in `mcgnn/graphs/schema.py` and "Decisions on the audit" below.)*
 
 *(Superseded: "command nodes connect by fixed edges (command → action
 node)". The user's "intricate graph" decision links commands into the belief
@@ -285,6 +285,74 @@ cases.
 - **Stop:** no LOADED line by 12 min, any OOM or traceback, or the first
   belief batch mostly truncated or invalid.
 
+## Decisions on the audit (user, 2026-10-13)
+
+1. **Belief schema: kept,** provided it stays flexible for other tasks and
+   for tasks of growing complexity, e.g. a hierarchy of subgoals where each
+   subgoal has its own subgraph, and when Qwen judges one achieved it
+   introduces the next. Built: subgoals may have subgoals (`has_part`), an
+   order (`then`), and a status as a property ("done", "next"); the prompt
+   says to mark a finished subgoal done or leave it out and add the next.
+2. **Edges reversed** to run along the flow task → subgoal → object →
+   command (→ action). Built: `has_part` (task → subgoal), `targets`
+   (subgoal → object), `calls_for` (subgoal → command), `guides` (object →
+   command); describing nodes keep pointing into what they describe
+   (property, location, event → object; direction, manner → command), since
+   reversing those would cut them off from the action. **The graph need not
+   be a DAG:** cycles are allowed where Qwen judges feedback useful; only
+   self-loops are dropped.
+3. **First tick:** memory starts as the task and the fact that the agent
+   has just started, with no earlier screenshots yet
+   (`prompts.first_memory`). Not found in the records before; recorded now.
+   - *Note for review:* a training clip's first tick is the start of a 4.8 s
+     window, not of the player's episode, so its frames can show activity
+     already under way; the simulator rollouts start at a real episode
+     start.
+4. **Simulator rollouts in stage 1:** two sheep rollouts of the latest E4
+   evaluation and one crafting-table rollout, annotated like the recorded
+   clips; the summary compares the two sources (`by_source`).
+5. **E5 acceptance criteria:** proposed in `acceptance.md` (E5).
+6. **Memory size:** the 512-token limit was arbitrary and may rise if that
+   helps. Stage 1's memories are at most 113 words (median 46) against the
+   300-word limit, so it does not bind on 4.8 s clips; revisit for longer
+   tasks.
+
+## System 1's graph: the nodes code adds (proposal, 2026-10-13)
+
+The user asked whether the graph always includes the DINOv3 patch
+embeddings and the action output node(s), and whether it is well defined
+that information reaches the action head. Neither is built for E5 yet
+(E1's `mcgnn/fusion.py` has patch and action nodes, but not Qwen's graph).
+Proposal:
+
+- **Qwen writes only the task-level graph** (beliefs and commands). The
+  patch nodes (576 per step) and the action node are added by code every
+  step, so they are always present and never depend on Qwen's answer:
+  Qwen could not write 576 patch nodes, and asking it to name the action
+  node would only add a way to fail.
+- **Edges code adds, every step:**
+  - patch → action, from every patch (the sensory path always exists, as
+    in E1);
+  - patch → object, from the patches under the object's box (the user's
+    decision: "object nodes link to the patches under Qwen's box");
+  - command → action, from every command head;
+  - **no stranded information:** any Qwen node with no directed path to
+    the action node gets a `readout` edge to it, a separate edge type so
+    the model can tell Qwen's structure from the fallback.
+- **One action node** feeding both heads (camera and buttons), as in E1;
+  one per head is the alternative.
+- **Freedom against consistency (open):**
+  - (a) as built: fixed node and edge types, free node text (at most 4
+    words): consistent for System 1, but a new kind of relation needs a
+    schema change;
+  - (b) add one free relation, `relates`, whose short text label is
+    embedded by the same frozen text embedder as an edge feature: new
+    relations without a schema change, while the typed core keeps the flow
+    rule;
+  - (c) free types for nodes and edges: the most expressive, and the
+    hardest for System 1 to learn from limited data.
+  - Proposed: (b), with stage 1 measuring how often Qwen uses it.
+
 ## Audit against the user's decisions (2026-10-13)
 
 The user asked for all E5 code to be checked against the actual design.
@@ -320,12 +388,9 @@ acting.
      `location_of`, `event_of`;
    - command edges: `direction_of`, `manner_of`, `serves`, `acts_on`;
    - at most 4 words per node and 40 nodes per graph.
-2. **Edge direction.** The user described the flow as task → subgoal →
-   object → command. Every edge as built points the other way (subgoal →
-   task, object → subgoal, command → belief, argument → command). In arms B
-   and C, messages follow edges, so this decides which way information
-   moves. Options: reverse, both directions, or as written. Needed before
-   System 1 is built.
+2. **Edge direction.** *(Decided: see "Decisions on the audit". This item
+   wrongly listed argument → command as pointing against the flow; it
+   points into the command, along it.)*
 3. **The first tick of every clip starts cold:** no memory, and one frame
    shown three times. That is about 1 in 5 training graphs; at evaluation
    memory runs over the whole episode. Options: warm up from frames before

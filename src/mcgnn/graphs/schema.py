@@ -5,24 +5,31 @@ graph of short text nodes (a word or a very short phrase each) joined by
 typed edges, so that the structure itself says how information flows from
 the task down to the next action.
 
+**Every edge points along that flow** (user, 2026-10-13): task → subgoal →
+object → command, with describing nodes pointing into what they describe
+(property, location, event → object; direction, manner → command). In the
+graph arms messages follow the edges, so this is the direction information
+moves toward the action head. Cycles are allowed (Qwen may judge feedback
+useful); self-loops are not.
+
 **Belief nodes** are written by Qwen from the frames up to now and its
 memory (causal):
 
 | Type | Holds | Example |
 |---|---|---|
 | ``task`` | a piece of the overall goal | "obtain", "wool" |
-| ``subgoal`` | what is being done now | "kill" |
+| ``subgoal`` | a step of the task; subgoals may have their own subgoals | "kill" |
 | ``object`` | a thing in the world or a menu, optionally boxed or on a numbered slot | "sheep" |
-| ``property`` | a quality of an object | "close", "hurt" |
+| ``property`` | a quality of an object, or a subgoal's status | "close", "hurt", "done" |
 | ``location`` | where something is | "left", "behind", "out of view" |
 | ``event`` | something that just happened | "left the view", "was hit" |
 
 **Command nodes** say what to do over the next second, from a fixed
 vocabulary (``mcgnn.graphs.commands``): a ``command`` head ("turn camera",
 "walk", "attack") with ``direction`` ("left") and ``manner`` ("fast")
-arguments. In training they are the player's actual next second; at
-evaluation Qwen chooses them. Either way Qwen links them into its belief
-graph (the second call of a tick, ``mcgnn.graphs.prompts``).
+arguments. In training Qwen writes them from the next second's footage; at
+evaluation it chooses them. Either way Qwen links its beliefs into them
+(``LINK_EDGES``; the command call of a tick, ``mcgnn.graphs.prompts``).
 
 Node features are the frozen text embedding of the node's text; the node's
 type and the edge types are separate learned embeddings in System 1.
@@ -39,23 +46,25 @@ BELIEF_TYPES = ("task", "subgoal", "object", "property", "location", "event")
 COMMAND_TYPES = ("command", "direction", "manner")
 NODE_TYPES = BELIEF_TYPES + COMMAND_TYPES
 
-# Edges among belief nodes (Qwen's): source type(s) → target type(s), by meaning.
+# Edges among belief nodes (Qwen's), "from" → "to", each along the flow toward the action.
 BELIEF_EDGES = {
-    "part_of": "a subgoal or task piece is part of a larger task piece",
-    "needs": "a task or subgoal needs an object",
-    "target_of": "an object is what a subgoal acts on",
-    "property_of": "a property describes an object",
-    "location_of": "a location says where an object is",
-    "event_of": "an event happened to an object",
+    "has_part": "a task piece or subgoal has this smaller piece or subgoal",
+    "then": "this task piece or subgoal comes before that one",
+    "needs": "a task piece or subgoal needs this object",
+    "targets": "a subgoal acts on this object",
+    "property_of": "a property describes this object or subgoal (e.g. a subgoal is done)",
+    "location_of": "a location says where this object is",
+    "event_of": "an event happened to this object",
 }
-# Edges of command subgraphs: arguments to their head (fixed, from the vocabulary) and the
-# head into the belief graph (Qwen's links).
+# Edges of command subgraphs: arguments into their head (from the vocabulary), and Qwen's
+# links from its beliefs into a command head (``LINK_EDGES``).
 COMMAND_EDGES = {
-    "direction_of": "a direction argument of a command",
-    "manner_of": "a manner argument of a command",
-    "serves": "a command serves a subgoal or task piece",
-    "acts_on": "a command acts on an object",
+    "direction_of": "a direction argument of this command",
+    "manner_of": "a manner argument of this command",
+    "calls_for": "a subgoal or task piece calls for this command",
+    "guides": "this object is what the command acts on",
 }
+LINK_EDGES = ("calls_for", "guides")
 EDGE_TYPES = tuple(BELIEF_EDGES) + tuple(COMMAND_EDGES)
 MAX_TEXT_WORDS = 4  # a node is a word or a very short phrase
 MAX_NODES = 40  # per graph; a longer answer is cut, and flagged

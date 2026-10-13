@@ -37,6 +37,7 @@ from mcgnn.graphs.schema import (
     BELIEF_TYPES,
     COMMAND_EDGES,
     COMMAND_TYPES,
+    LINK_EDGES,
     MAX_TEXT_WORDS,
     Graph,
     Node,
@@ -49,7 +50,21 @@ from mcgnn.graphs.schema import (
 # tokenizer: 1.26 tokens per word (median), 1.68 at most; 300 words stays under 512 even
 # at the most.
 MEMORY_MAX_WORDS = 300
-NO_MEMORY = "nothing yet"
+NO_MEMORY = "nothing yet"  # only for tests and old callers; a clip starts from first_memory
+
+
+def first_memory(task: str) -> str:
+    """Qwen's memory at a clip's or episode's first tick (user, 2026-10-13).
+
+    The task, and that the agent has just started: there are no earlier
+    screenshots, so the first call's images all repeat the current view.
+    """
+    return (
+        f"Task: {task} I have just started, so there are no earlier screenshots yet: "
+        "the images all show this first moment."
+    )
+
+
 BELIEF_PREFIX = '{"nodes": ['
 COMMAND_PREFIX = "{"
 
@@ -75,7 +90,10 @@ Your memory from your previous look: "{memory}"
 Write what you believe now, as a graph of short nodes (a word or a phrase of at most \
 {max_words} words each) joined by typed edges, so that the graph shows how the task \
 breaks down and what matters for it right now. Use only what the images and your \
-memory show: never guess what will happen next.
+memory show: never guess what will happen next. Edges point from the task toward what to \
+do: from a task piece to its subgoals, from a subgoal to the objects it acts on, and from \
+a describing node into what it describes. A subgoal may have subgoals of its own; when one \
+is achieved, mark it "done" (a property) or leave it out, and add the next.
 
 Node types:
 {types}
@@ -92,8 +110,8 @@ Reply with one JSON object and nothing else, for example:
 {{"nodes": [{{"id": "n1", "type": "task", "text": "mine"}}, {{"id": "n2", "type": \
 "subgoal", "text": "reach"}}, {{"id": "n3", "type": "object", "text": "iron ore", \
 "bbox_2d": [610, 420, 700, 560]}}, {{"id": "n4", "type": "location", "text": "ahead"}}], \
-"edges": [{{"from": "n2", "to": "n1", "type": "part_of"}}, {{"from": "n3", "to": "n2", \
-"type": "target_of"}}, {{"from": "n4", "to": "n3", "type": "location_of"}}], "memory": \
+"edges": [{{"from": "n1", "to": "n2", "type": "has_part"}}, {{"from": "n2", "to": "n3", \
+"type": "targets"}}, {{"from": "n4", "to": "n3", "type": "location_of"}}], "memory": \
 "Task: mine iron ore. Iron ore ahead in the cave wall. Already looked left and right."}}"""
 
 COMMAND_PROMPT = """These are {n} first-person screenshots from Minecraft (Java Edition), \
@@ -110,8 +128,8 @@ Use as many commands as needed (e.g. turning and walking together), or none.
 
 Each command is a "command" node with its "direction" and "manner" nodes, joined by \
 "direction_of" and "manner_of" edges (from the argument to the command). Only the \
-commands listed with directions or manners take them. Link each command node into your \
-beliefs with edges from the command:
+commands listed with directions or manners take them. Link your beliefs into each command \
+node with edges from a belief node to the command:
 {links}
 
 Reply with one JSON object and nothing else, for example:
@@ -133,7 +151,7 @@ COMMAND_MODES = {
 COMMAND_EXAMPLE = (
     '{"nodes": [{"id": "c1", "type": "command", "text": "turn camera"}, {"id": "c2", '
     '"type": "direction", "text": "right"}], "edges": [{"from": "c2", "to": "c1", '
-    '"type": "direction_of"}, {"from": "c1", "to": "n2", "type": "acts_on"}]}'
+    '"type": "direction_of"}, {"from": "n2", "to": "c1", "type": "guides"}]}'
 )
 
 
@@ -188,7 +206,7 @@ def _beliefs_for_prompt(beliefs: Graph) -> str:
 def command_text(task: str, beliefs: Graph, mode: str, n_images: int) -> str:
     """The command call's text, for ``mode`` in ``COMMAND_MODES`` (images come first)."""
     frames, ask = COMMAND_MODES[mode]
-    links = _bullets({k: v for k, v in COMMAND_EDGES.items() if k in ("serves", "acts_on")})
+    links = _bullets({k: v for k, v in COMMAND_EDGES.items() if k in LINK_EDGES})
     return COMMAND_PROMPT.format(
         n=n_images,
         frames=frames,
@@ -213,7 +231,7 @@ class BeliefAnswer:
     """A parsed belief call: the graph (with its ``problems``), the new memory, validity."""
 
     graph: Graph
-    memory: str
+    memory: str | None  # None: the answer gave no memory (the caller keeps the previous one)
     valid: bool  # the answer was one JSON object
     text: str  # the raw answer, prefix included
 
@@ -222,12 +240,13 @@ def parse_belief(text: str, width: int, height: int) -> BeliefAnswer:
     """Parse a belief answer (``BELIEF_PREFIX`` + generated text); never raises.
 
     Nodes must have belief types; edges must have belief edge types. An
-    invalid answer gives an empty graph and ``NO_MEMORY``.
+    invalid answer gives an empty graph; an invalid answer or one without a
+    memory gives ``memory`` None, so the memory chain is never wiped.
     """
     try:
         obj = first_json_object(text)
     except (ValueError, TypeError):
-        return BeliefAnswer(Graph(problems=["not one JSON object"]), NO_MEMORY, False, text)
+        return BeliefAnswer(Graph(problems=["not one JSON object"]), None, False, text)
     nodes, problems = parse_nodes(obj.get("nodes"), BELIEF_TYPES, width, height)
     graph = Graph(nodes)
     edges, edge_problems = parse_edges(obj.get("edges"), tuple(BELIEF_EDGES), graph.ids())
@@ -239,7 +258,8 @@ def parse_belief(text: str, width: int, height: int) -> BeliefAnswer:
             graph.problems.append(f"memory cut from {len(words)} words")
         memory = " ".join(words[:MEMORY_MAX_WORDS])
     else:
-        memory = NO_MEMORY
+        graph.problems.append("no memory written")
+        memory = None
     return BeliefAnswer(graph, memory, True, text)
 
 
@@ -276,8 +296,8 @@ def parse_command(text: str, beliefs: Graph) -> CommandAnswer:
     )
     kept: list[tuple[str, str, str]] = []
     for a, b, t in edges:
-        if t in ("serves", "acts_on"):
-            fits = a in heads and b in beliefs.ids()
+        if t in LINK_EDGES:  # from a belief node into a command head
+            fits = a in beliefs.ids() and b in heads
         else:  # direction_of / manner_of: an argument into a head that takes it
             fits = a in by_id and b in heads and _takes(by_id[b].text, by_id[a], t)
         if not fits:

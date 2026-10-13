@@ -33,6 +33,7 @@ from mcgnn.graphs.annotate import (
     future_frame_steps,
     watch_frame_steps,
 )
+from mcgnn.graphs.schema import LINK_EDGES
 from mcgnn.graphs.tracking import channel_scores
 
 if TYPE_CHECKING:
@@ -53,12 +54,16 @@ def load_clips(sample_dir: Path) -> list[ClipInput]:
     clips = []
     for m in meta:
         cid = m["clip_id"]
-        labels = cmd.ClipCommands(  # stored under "hindsight" by the sample stage
-            list(m["tick_steps"]),
-            [
-                [cmd.Command(h, tuple(d), manner) for h, d, manner in tick]
-                for tick in m["hindsight"]
-            ],
+        labels = (  # stored under "hindsight" by the sample stage; None for simulator clips
+            cmd.ClipCommands(
+                list(m["tick_steps"]),
+                [
+                    [cmd.Command(h, tuple(d), manner) for h, d, manner in tick]
+                    for tick in m["hindsight"]
+                ],
+            )
+            if m["hindsight"] is not None
+            else None
         )
         clips.append(
             ClipInput(
@@ -68,6 +73,7 @@ def load_clips(sample_dir: Path) -> list[ClipInput]:
                 lambda s, cid=cid: frames[where[(cid, s)]],
                 lambda s, cid=cid: bool(gui[where[(cid, s)]]),
                 labels,
+                m.get("source", "recorded"),
             )
         )
     return clips
@@ -81,11 +87,10 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         for p in r["belief"]["problems"] + r["written"]["problems"] + r["chosen"]["problems"]:
             problems[p.split(":")[-1].strip()[:60]] += 1
     nodes = [len(r["belief"]["nodes"]) for r in rows]
-    links = [sum(e["type"] in ("serves", "acts_on") for e in r["written"]["edges"]) for r in rows]
+    links = [sum(e["type"] in LINK_EDGES for e in r["written"]["edges"]) for r in rows]
     with_commands = [r for r in rows if r["written_phrases"]]
     linked_any = sum(
-        any(e["type"] in ("serves", "acts_on") for e in r["written"]["edges"])
-        for r in with_commands
+        any(e["type"] in LINK_EDGES for e in r["written"]["edges"]) for r in with_commands
     )
     return {
         "ticks": len(rows),
@@ -98,8 +103,39 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "ticks_with_written_commands_linked": f"{linked_any}/{len(with_commands)}",
         "menu_ticks_with_slots": sum(bool(r["slots"]) for r in rows),
         "tracking": {kind: tracking(rows, kind) for kind in ("written", "chosen")},
+        "by_source": by_source(rows),
         "top_problems": problems.most_common(12),
     }
+
+
+def by_source(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Recorded clips against simulator rollouts: do training graphs look like evaluation's?
+
+    Per source: ticks, belief validity, graph size, node-type shares, and the
+    share of footage and chosen command heads (the planned stage-1 check,
+    e5-design.md "How each concern is resolved").
+    """
+    out: dict[str, Any] = {}
+    for source in sorted({r["source"] for r in rows}):
+        part = [r for r in rows if r["source"] == source]
+        valid = [r for r in part if r["belief_valid"]]
+        types = Counter(n["type"] for r in valid for n in r["belief"]["nodes"])
+        n_nodes = sum(types.values())
+
+        def heads(kind: str, part: list[dict[str, Any]] = part) -> dict[str, int]:
+            return dict(Counter(c[0] for r in part for c in r["commands"][kind]).most_common(8))
+
+        out[source] = {
+            "ticks": len(part),
+            "belief_valid": round(len(valid) / max(len(part), 1), 3),
+            "belief_nodes_median": float(np.median([len(r["belief"]["nodes"]) for r in valid]))
+            if valid
+            else 0.0,
+            "node_type_share": {t: round(c / n_nodes, 3) for t, c in types.most_common()},
+            "written_heads": heads("written"),
+            "chosen_heads": heads("chosen"),
+        }
+    return out
 
 
 def tracking(rows: list[dict[str, Any]], kind: str) -> dict[str, Any]:
@@ -112,7 +148,11 @@ def tracking(rows: list[dict[str, Any]], kind: str) -> dict[str, Any]:
     def commands(r: dict[str, Any], key: str) -> list[cmd.Command]:
         return [cmd.Command.from_json(c) for c in r["commands"][key]]
 
-    pairs = [(commands(r, kind), commands(r, "labels")) for r in rows if r[f"{kind}_valid"]]
+    pairs = [
+        (commands(r, kind), commands(r, "labels"))
+        for r in rows
+        if r[f"{kind}_valid"] and r["labelled"]
+    ]
     scores = channel_scores(pairs)
     return {
         "ticks": len(pairs),
@@ -141,7 +181,7 @@ def throughput(engine: VllmEngine, clips: list[ClipInput], period: int) -> None:
     past = ([shown(c, watch_frame_steps(step, period)) for c in usable] * reps)[:BULK]
     future = ([shown(c, future_frame_steps(step, period, c.n_steps)) for c in usable] * reps)[:BULK]
     tasks = ([c.task for c in usable] * reps)[:BULK]
-    beliefs = engine.beliefs(past, tasks, [prompts.NO_MEMORY] * len(past))
+    beliefs = engine.beliefs(past, tasks, [prompts.first_memory(t) for t in tasks])
     engine.stats["belief_bulk"] = engine.stats.pop("belief")
     engine.commands(tasks, [b.graph for b in beliefs], future, "footage")
     engine.stats["footage_bulk"] = engine.stats.pop("footage")

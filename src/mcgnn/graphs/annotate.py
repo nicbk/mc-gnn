@@ -5,7 +5,8 @@ For every System 2 tick of a clip (steps ``0, period, …``), in order:
 1. the **belief call** sees exactly the frames the agent's System 2 would see
    at that step (``watch_frame_steps``: the last ``period`` steps' frames,
    evenly sampled, never a later one) and the memory Qwen wrote at the
-   clip's previous tick. Causal.
+   clip's previous tick (at the first tick, ``prompts.first_memory``: the
+   task, and that the agent has just started). Causal.
 2. the **command call from footage** (``footage``): the frames from now
    over the next second (``future_frame_steps``); Qwen writes what the
    player did, as commands linked into its beliefs. This is the training
@@ -38,7 +39,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import numpy as np
 
 from mcgnn.graphs import commands as cmd
-from mcgnn.graphs.prompts import NO_MEMORY, BeliefAnswer, CommandAnswer
+from mcgnn.graphs.prompts import BeliefAnswer, CommandAnswer, first_memory
 from mcgnn.graphs.slots import Slot, menu_marks
 
 if TYPE_CHECKING:
@@ -83,7 +84,9 @@ class ClipInput:
     ``frame_at(step)`` returns the ``(H, W, 3)`` uint8 frame at the start of
     decision step ``step``; ``menu_open(step)`` whether a menu is open then
     (the recordings' ``gui_open``). ``labels`` holds the player's commands at
-    each tick (``clip_commands`` on the clip's labels), for measuring only.
+    each tick (``clip_commands`` on the clip's labels), for measuring only;
+    None for a simulator clip, which has no action labels. ``source``:
+    "recorded" (a training clip) or "simulator" (an evaluation rollout).
     """
 
     clip_id: str
@@ -91,7 +94,8 @@ class ClipInput:
     n_steps: int
     frame_at: Callable[[int], npt.NDArray[np.uint8]]
     menu_open: Callable[[int], bool]
-    labels: cmd.ClipCommands
+    labels: cmd.ClipCommands | None
+    source: str = "recorded"
 
 
 class Engine(Protocol):
@@ -119,6 +123,7 @@ class TickRecord:
     """Everything one tick of one clip produced (JSON-ready through ``to_json``)."""
 
     clip_id: str
+    source: str  # "recorded" or "simulator"
     step: int
     frame_steps: list[int]  # the belief and choose calls' frames (≤ step)
     future_steps: list[int]  # the footage call's frames (step … step + period)
@@ -126,7 +131,7 @@ class TickRecord:
     belief: BeliefAnswer
     written: CommandAnswer  # from footage: the training commands
     chosen: CommandAnswer  # by choice, causally: what evaluation would get
-    labels: list[cmd.Command]  # what the player did, from the labels (measuring only)
+    labels: list[cmd.Command] | None  # what the player did, from the labels (measuring only)
     slots: list[Slot]  # numbered on the tick's own (last causal) frame; empty outside menus
 
     def to_json(self) -> dict[str, Any]:
@@ -135,6 +140,7 @@ class TickRecord:
         chosen, _ = cmd.parse_command_graph(self.chosen.graph)
         return {
             "clip_id": self.clip_id,
+            "source": self.source,
             "step": self.step,
             "frame_steps": self.frame_steps,
             "future_steps": self.future_steps,
@@ -148,12 +154,13 @@ class TickRecord:
             "chosen": self.chosen.graph.to_json(),
             "chosen_valid": self.chosen.valid,
             "chosen_phrases": [c.phrase() for c in chosen],
-            "label_phrases": [c.phrase() for c in self.labels],
+            "labelled": self.labels is not None,
+            "label_phrases": [c.phrase() for c in self.labels or []],
             # The same three command sets, structured, for measuring (``mcgnn.graphs.tracking``).
             "commands": {
                 "written": [c.to_json() for c in written],
                 "chosen": [c.to_json() for c in chosen],
-                "labels": [c.to_json() for c in self.labels],
+                "labels": [c.to_json() for c in self.labels or []],
             },
             "slots": [[s.number, s.x, s.y, s.size] for s in self.slots],
             "raw": {
@@ -166,7 +173,7 @@ class TickRecord:
 
 def annotate_clips(clips: list[ClipInput], engine: Engine, period: int) -> list[TickRecord]:
     """Annotate every tick of every clip, in lockstep; records in tick order."""
-    memories = {c.clip_id: NO_MEMORY for c in clips}
+    memories = {c.clip_id: first_memory(c.task) for c in clips}
     records: list[TickRecord] = []
     n_ticks = max((c.n_steps + period - 1) // period for c in clips) if clips else 0
     for k in range(n_ticks):
@@ -190,13 +197,15 @@ def annotate_clips(clips: list[ClipInput], engine: Engine, period: int) -> list[
         written = engine.commands(tasks, graphs, future, "footage")
         chosen = engine.commands(tasks, graphs, past, "choose")
         for i, clip in enumerate(active):
-            if clip.labels.steps[k] != step:
+            if clip.labels is not None and clip.labels.steps[k] != step:
                 raise AssertionError(f"{clip.clip_id}: label tick {k} is not step {step}")
-            if beliefs[i].valid:  # an invalid answer keeps the chain: the previous memory
-                memories[clip.clip_id] = beliefs[i].memory
+            new_memory = beliefs[i].memory
+            if new_memory is not None:  # no new memory (invalid answer): keep the previous
+                memories[clip.clip_id] = new_memory
             records.append(
                 TickRecord(
                     clip.clip_id,
+                    clip.source,
                     step,
                     past_steps[i],
                     future_steps[i],
@@ -204,7 +213,7 @@ def annotate_clips(clips: list[ClipInput], engine: Engine, period: int) -> list[
                     beliefs[i],
                     written[i],
                     chosen[i],
-                    clip.labels.ticks[k],
+                    clip.labels.ticks[k] if clip.labels is not None else None,
                     slots[i],
                 )
             )

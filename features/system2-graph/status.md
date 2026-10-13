@@ -1148,3 +1148,29 @@
   - **Tests:** 168 pass; ruff clean. `test_guidance` failed once in three
     full-suite runs (exact equality of two forward passes, an existing
     test; not touched here).
+- **2026-10-13 (the user's decisions on the audit; built, free; not launched):**
+  - **Schema kept, made flexible for subgoal hierarchies:** `has_part`
+    between subgoals, `then` for order, a subgoal's status as a property
+    ("done"); the prompt says to mark a finished subgoal done or drop it and
+    add the next.
+  - **Edges along the flow** task → subgoal → object → command:
+    `has_part`, `targets`, `calls_for`, `guides` (reversed); describing
+    edges unchanged (they already point into what they describe). Cycles
+    allowed, self-loops dropped (test).
+  - **First tick:** memory starts as the task and "just started, no earlier
+    screenshots" (`prompts.first_memory`). A belief answer without a memory
+    (invalid, or no memory field) now keeps the previous memory.
+  - **Simulator rollouts in stage 1:** sheep rollouts 0 and 2 of the latest
+    E4 evaluation (`2bf2f9dd…`) and crafting-table rollout 0 of
+    `5ca961a5…`, 24 steps each from the episode start; menu state from the
+    slot detector (≥ 30 slots). Checked on the real videos: 0–2 slots or
+    45–48 per step, nothing between; sheep rollout 0's step 20 is the
+    agent's open inventory (looked at). Rollout frames also show a tutorial
+    hint and setup chat lines that recordings lack. Summary compares sources
+    (`by_source`); tracking uses labelled clips only.
+  - **E5 acceptance criteria proposed** (`acceptance.md`, E5), awaiting
+    the user.
+  - **Proposed, open:** System 1's code-added nodes and edges (patch and
+    action nodes, guaranteed paths to the action) and how much freedom Qwen
+    has (`e5-design.md`, "System 1's graph").
+  - **Tests:** 171 pass; ruff clean; data keys unchanged.

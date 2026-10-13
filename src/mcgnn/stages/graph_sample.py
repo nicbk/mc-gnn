@@ -16,8 +16,18 @@ Writes into ``out_dir``:
 - ``sample.npz``: ``frames`` ``(N, 360, 640, 3)`` uint8, one row per (clip,
   step), with ``clip_ids``, ``steps`` and ``gui_open`` ``(N,)`` (also the
   input of ``scripts/review_graphs.py``);
-- ``sample.json``: per clip its id, event, task sentence, step count and
-  hindsight commands per tick.
+- ``sample.json``: per clip its id, source, event, task sentence, step
+  count and the label commands per tick (none for simulator clips).
+
+**Simulator clips** (user, 2026-10-13: stage 1's planned check that training
+graphs match evaluation graphs): the first ``SIM_STEPS`` decision steps of a
+few earlier evaluation rollouts (``SimVideo``), annotated exactly like the
+recorded clips, so the two kinds of graph can be compared. Their first tick
+is a real episode start. Rollouts record no menu state, so a menu counts as
+open when the slot detector finds at least ``SIM_MENU_SLOTS`` slots (an open
+inventory gives 43-48; world frames gave a few false ones at most): a proxy
+for this check only, since the agent reads the simulator's ``isGuiOpen``.
+They have no action labels, so they are left out of the tracking scores.
 """
 
 from __future__ import annotations
@@ -34,9 +44,12 @@ import numpy as np
 
 from mcgnn.graphs.annotate import task_sentence
 from mcgnn.graphs.commands import clip_commands
+from mcgnn.graphs.slots import detect
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import numpy.typing as npt
 
 
 @dataclass(frozen=True)
@@ -70,10 +83,42 @@ STAGE1_GROUPS = (
 
 
 @dataclass(frozen=True)
+class SimVideo:
+    """An evaluation rollout video: its path under the Volume root, and its task's event key."""
+
+    path: str
+    event: str
+
+
+SIM_STEPS = 24  # decision steps per simulator clip: as long as a recorded clip (4.8 s)
+SIM_MENU_SLOTS = 30
+# Stage 1: two sheep rollouts of the latest E4 evaluation (T3+qwen, status.md 2026-10-12)
+# and one crafting-table rollout of an earlier one. Only their frames are used.
+STAGE1_SIM = (
+    SimVideo(
+        "results/2bf2f9dd47290b05de43705c7b9332c004cab80b6528d1deba799c64bf924fe1/videos/"
+        "kill_entity-sheep-00.mp4",
+        "kill_entity:sheep",
+    ),
+    SimVideo(
+        "results/2bf2f9dd47290b05de43705c7b9332c004cab80b6528d1deba799c64bf924fe1/videos/"
+        "kill_entity-sheep-02.mp4",
+        "kill_entity:sheep",
+    ),
+    SimVideo(
+        "results/5ca961a58911dcec90260ee8a3445b5cee50a05246326bdd45f600857580dfd8/videos/"
+        "craft_item-crafting_table-00.mp4",
+        "craft_item:crafting_table",
+    ),
+)
+
+
+@dataclass(frozen=True)
 class GraphSampleConfig:
     """Which clips to sample. ``period``: steps per System 2 tick (as ``TargetConfig``)."""
 
     groups: tuple[Group, ...] = STAGE1_GROUPS
+    sim_videos: tuple[SimVideo, ...] = STAGE1_SIM
     seed: int = 0
     period: int = 5
 
@@ -128,6 +173,28 @@ def _candidates(extract_dirs: list[Path]) -> list[ClipRef]:
     return out
 
 
+def _video_steps(path: Path, ticks: int, n_steps: int) -> npt.NDArray[np.uint8]:
+    """``(n, H, W, 3)`` uint8: the frames starting a rollout's first ``n_steps`` steps.
+
+    Frame ``k`` of an evaluation video is the view after ``k`` ticks
+    (``mcgnn.evaluation.worker``), so decision step ``s`` starts at frame
+    ``s * ticks``. Fewer rows if the video is shorter.
+    """
+    import av
+
+    wanted = {s * ticks for s in range(n_steps)}
+    out = []
+    with av.open(str(path)) as container:
+        for k, frame in enumerate(container.decode(video=0)):
+            if k in wanted:
+                out.append(frame.to_ndarray(format="rgb24"))
+            if k >= max(wanted):
+                break
+    if not out:
+        raise ValueError(f"{path}: no frames")
+    return np.stack(out)
+
+
 def run(
     cfg: GraphSampleConfig,
     extract_dirs: list[Path],
@@ -137,8 +204,12 @@ def run(
     n_packs: list[int],
     ticks: int,
     out_dir: Path,
+    volume_root: Path | None = None,
 ) -> dict[str, Any]:
-    """Sample, decode, check and store the clips (see the module docstring); return a summary."""
+    """Sample, decode, check and store the clips (see the module docstring); return a summary.
+
+    ``volume_root``: where ``cfg.sim_videos`` paths start; None skips them.
+    """
     from mcgnn.stages.extract import _decode_clip, _init_decoder
     from mcgnn.stages.pack import read_index, read_pack
 
@@ -179,10 +250,27 @@ def run(
         row_steps += list(range(ref.n_steps))
         row_gui += [int(g) for g in stored["gui_open"]]
         clips_meta.append({
-            "clip_id": ref.clip_id, "event": ref.event, "task": task_sentence(ref.event),
+            "clip_id": ref.clip_id, "source": "recorded",
+            "event": ref.event, "task": task_sentence(ref.event),
             "n_steps": ref.n_steps, "tick_steps": hindsight.steps,
             "hindsight": [[[c.head, list(c.directions), c.manner] for c in tick]
                           for tick in hindsight.ticks],
+        })  # fmt: skip
+    sims = cfg.sim_videos if volume_root is not None else ()
+    for index, sim in enumerate(sims):
+        assert volume_root is not None
+        sim_frames = _video_steps(volume_root / sim.path, ticks, SIM_STEPS)
+        clip_id = f"sim-{index}-{sim.event.replace(':', '-')}"
+        menu = [len(detect(f)) >= SIM_MENU_SLOTS for f in sim_frames]
+        frames.append(sim_frames)
+        row_clips += [clip_id] * len(sim_frames)
+        row_steps += list(range(len(sim_frames)))
+        row_gui += [int(m) for m in menu]
+        clips_meta.append({
+            "clip_id": clip_id, "source": "simulator", "video": sim.path,
+            "event": sim.event, "task": task_sentence(sim.event),
+            "n_steps": len(sim_frames), "tick_steps": list(range(0, len(sim_frames), cfg.period)),
+            "hindsight": None,
         })  # fmt: skip
     out_dir.mkdir(parents=True, exist_ok=True)
     # Built on local disk, then copied as one large file (Volume I/O rules).
@@ -203,6 +291,7 @@ def run(
         )
     return {
         "n_clips": len(chosen),
+        "n_sim_clips": len(sims),
         "n_frames": len(row_clips),
         "menu_frames": int(sum(row_gui)),
         "by_group": groups,

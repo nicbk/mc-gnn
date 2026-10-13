@@ -109,7 +109,7 @@ COMMAND_ANSWER = json.dumps({
     "edges": [{"from": "c2", "to": "c1", "type": "direction_of"},
               {"from": "c3", "to": "c1", "type": "manner_of"},
               {"from": "c5", "to": "c4", "type": "direction_of"},
-              {"from": "c1", "to": "n2", "type": "acts_on"}],
+              {"from": "n2", "to": "c1", "type": "guides"}],
 })  # fmt: skip
 
 
@@ -132,7 +132,7 @@ class _Engine:
         text = json.dumps({
             "nodes": [{"id": "n1", "type": "subgoal", "text": "kill"},
                       {"id": "n2", "type": "object", "text": "sheep", "bbox_2d": [0, 0, 500, 500]}],
-            "edges": [{"from": "n2", "to": "n1", "type": "target_of"}], "memory": "seen",
+            "edges": [{"from": "n1", "to": "n2", "type": "targets"}], "memory": "seen",
         })  # fmt: skip
         return [prompts.parse_belief(text, 64, 36) for _ in images]
 
@@ -143,6 +143,34 @@ class _Engine:
 
     def stats_dict(self):
         return {k: v.as_dict() for k, v in self.stats.items()}
+
+
+def test_simulator_clips_take_the_frame_starting_each_step_and_carry_no_labels(tmp_path: Path):
+    from mcgnn.stages import graph_annotate, graph_sample
+
+    extract, labels, packs = _fake_extraction(tmp_path)
+    video = tmp_path / "vol" / "results" / "k" / "videos" / "kill_entity-sheep-00.mp4"
+    video.parent.mkdir(parents=True)
+    video.write_bytes(_clip_bytes(0, N_FRAMES)[1])  # 48 frames: brightness (5 i) % 255 at frame i
+    sim = graph_sample.SimVideo("results/k/videos/kill_entity-sheep-00.mp4", "kill_entity:sheep")
+    cfg = graph_sample.GraphSampleConfig(groups=(), sim_videos=(sim,))
+    out = tmp_path / "sample"
+    summary = graph_sample.run(
+        cfg, [extract], [labels], [packs], [1], [1], TICKS, out, volume_root=tmp_path / "vol"
+    )
+    assert summary["n_clips"] == 0
+    assert summary["n_sim_clips"] == 1
+    assert summary["n_frames"] == 12  # a 48-frame video has 12 four-tick steps (fewer than 24)
+    with np.load(out / "sample.npz") as z:
+        brightness = z["frames"][:, 18, 32, 0].astype(int)
+        assert z["gui_open"].sum() == 0  # no slots on plain frames: no menu
+    assert np.abs(brightness - np.arange(12) * TICKS * 5).max() <= 3  # frame 4 s starts step s
+    meta = json.loads((out / "sample.json").read_text())["clips"]
+    assert meta[0]["source"] == "simulator"
+    assert meta[0]["hindsight"] is None
+    clips = graph_annotate.load_clips(out)
+    assert clips[0].labels is None
+    assert clips[0].source == "simulator"
 
 
 def test_sample_then_annotate_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -187,6 +215,8 @@ def test_sample_then_annotate_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
     camera = quality["tracking"]["written"]["channels"]["camera_x"]
     assert camera["recall"].get("left") == 1.0
     assert all(r == 0.0 for label, r in camera["recall"].items() if label != "left")
+    assert set(quality["by_source"]) == {"recorded"}
+    assert quality["by_source"]["recorded"]["written_heads"] == {"turn camera": 9, "walk": 9}
 
 
 def test_choose_is_seeded_and_disjoint():

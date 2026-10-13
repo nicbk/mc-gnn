@@ -122,7 +122,7 @@ def sheet(rows: list[dict], frames: dict[tuple[int, int], np.ndarray]) -> Image.
         nodes = row["belief"]["nodes"] + row["written"]["nodes"]
         edges = row["belief"]["edges"] + row["written"]["edges"]
         draw_graph(d, ax + AHEAD[0], y0, nodes, edges)
-        lines = ["memory: " + row["memory_out"]]
+        lines = ["memory: " + (row["memory_out"] or "(none written; the previous one is kept)")]
         lines += ["Qwen from footage: " + "; ".join(row["written_phrases"] or ["(nothing)"])]
         lines += ["Qwen chose: " + "; ".join(row["chosen_phrases"] or ["(nothing)"])]
         lines += ["labels: " + "; ".join(row["label_phrases"] or ["(nothing)"])]

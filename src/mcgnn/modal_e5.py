@@ -100,6 +100,7 @@ def e5_sample(seed: int = 0) -> dict[str, Any]:
         [PackConfig().n_packs] * 2,
         FeatureConfig().ticks_per_step,
         out,
+        modal_app.VOLUME_ROOT,
     )
     seconds = time.time() - started
     summary["full_ticks"] = _full_ticks(src["extracts"], cfg.period)

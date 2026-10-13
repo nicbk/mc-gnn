@@ -85,6 +85,61 @@ the user.
   and the selected annotation against a random one (the leakage
   measure).
 
+## E5: Qwen-Written Task Graphs (proposed 2026-10-13; awaiting the user's agreement)
+
+Design: [e5-design.md](./e5-design.md). The question (user): can System 1,
+reading Qwen's graphs with no task token, stay as good as E4-min on sheep
+while being general, and does graph structure (arms B, C) beat full
+attention (arm A) over the same nodes?
+
+**Fixed across arms and runs:**
+- the same annotation (one decoding, chosen at stage 1) and the same data
+  pipeline as E4-min; the arms differ only in the module that reads the
+  graph;
+- evaluation with the published protocol (`research/benchmarks/task-suite.md`):
+  30 trials per task, worlds as E4, kills counted by tick 300; any longer
+  budget reported alongside, never instead;
+- training and evaluation worlds, seeds and clips kept apart; validation on
+  held-out players.
+
+### Stage gates (annotation)
+
+- **Stage 1** (about 20 recorded clips and 3 simulator rollouts), to pass:
+  - belief and footage answers valid on at least 90% of ticks, and cut off
+    at the token limit on at most 5%;
+  - **commands track the player:** on the footage commands, balanced
+    accuracy at least 0.15 above chance on camera left/right, moving
+    forward and attack (each with at least 10 ticks of each label);
+    the causal choice is reported, not gated;
+  - **every graph reviewed** on the sheets by the user and the agent:
+    objects correct for the last frame, nothing in the beliefs that needs
+    the future, footage commands that describe the footage, memory not
+    looping, subgoals sensible on crafting;
+  - **training graphs look like evaluation graphs:** on the simulator
+    rollouts, belief validity and node-type shares within 10 points of the
+    recorded clips; every visible difference listed (e.g. the tutorial
+    hint and chat lines on rollout frames).
+- **Stage 2** (300–500 clips): the stage-1 thresholds hold on the larger
+  set; 30 random graphs reviewed; the full-annotation cost quoted and
+  approved before stage 3.
+
+### Experiment outcomes
+
+- **S1 (the task token replaced by Qwen's nodes, arm A):** sheep holds: the
+  kill rate by tick 300 is not clearly below E4-min's T3+qwen (16/30); a
+  drop is "clear" when the paired-world comparison gives p < 0.05.
+- **S2 (full graph; arms A, B, C):**
+  - **general:** on a mob held out of training (none of its clips trained
+    on), the best arm's success rate has a 95% interval that excludes 0
+    (E4-min's task-token policy cannot be given a task it never saw); the
+    crafting-table rate is reported with its interval;
+  - **structure claim:** B or C beats A by more than the spread over at
+    least 2 seeds, on the held-out tasks. Otherwise the result is reported
+    as "no advantage from structure";
+  - **watched, not only counted:** rollout videos show successes reached by
+    acting on the target (approach and hit, or the right clicks), not by an
+    exploit or chance.
+
 ## Budget
 
 - About $13 for E0–E4; the cumulative cap is $30 (spend at the start:

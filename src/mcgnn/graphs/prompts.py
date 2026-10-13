@@ -79,7 +79,8 @@ _TYPES_TEXT = """\
 - "subgoal": what you are doing now (e.g. "kill", "find", "craft")
 - "object": a thing in the world or in a menu that matters for the task (e.g. "sheep", \
 "oak planks"). If it is on a lettered slot of the close-up, give "slot": its letters \
-(e.g. "C"). A slot is never a node of its own: it is the "slot" of the object on it.
+(e.g. "C"). Only an item in the hotbar or an open menu is on a slot, never a thing in \
+the world. A slot is never a node of its own: it is the "slot" of the object on it.
 - "property": a quality of an object or a subgoal (e.g. "close", "hurt", "done")
 - "location": where an object is (e.g. "left", "behind", "out of view")
 - "event": something that just happened (e.g. "left the view", "was hit")"""
@@ -175,7 +176,9 @@ What you believe now, as a graph (node ids, types and texts; edges):
 Use as many commands as needed (e.g. turning and walking together), or none.
 
 Each command is a "command" node with its "direction" and "manner" nodes, joined by \
-"direction_of" and "manner_of" edges (from the argument to the command). Only the \
+"direction_of" and "manner_of" edges (from the argument to the command). List every \
+direction and manner node in "nodes" before an edge uses it, and use only the directions \
+and manners listed above (a manner is "slow" or "fast"; leave it out otherwise). Only the \
 commands listed with directions or manners take them. Link your beliefs into each command \
 node with edges from a belief node to the command:
 {links}

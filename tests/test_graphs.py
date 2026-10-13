@@ -981,7 +981,20 @@ def test_format_checks_count_the_slips_stage_1_showed():
                          "edge 'n2' -> None: unknown node"],
         },
     }  # fmt: skip
-    clean = {"memory_out": "Sheep to the left.", "belief": {"nodes": [], "problems": []}}
+    row |= {
+        "written": {"problems": ["edge 'c1' -> 'd1': unknown node"]},
+        "commands": {
+            "labels": [["turn camera", ["left"], None], ["walk", ["forward"], None]],
+            "written": [["turn camera", [], None], ["walk", ["forward"], None]],
+        },
+    }
+    clean = {
+        "memory_out": "Sheep to the left.",
+        "belief": {"nodes": [], "problems": []},
+        "written": {"problems": []},
+        "commands": {"labels": [], "written": []},
+    }
     assert format_checks([row, clean]) == {
         "slot_nodes": 1, "memory_quotes_prompt": 1, "controller_declared": 1, "edges_lost": 1,
+        "footage_links_lost": 1, "directions_lost": 1,  # the turn lost "left"; walk kept it
     }  # fmt: skip

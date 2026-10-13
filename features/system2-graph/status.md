@@ -1680,3 +1680,21 @@
       outside the vocabulary ("normal").
   - **Also seen on the sheets:** a world object given a hotbar letter
     ("sheep [C]", 7xx-046882 step 20).
+- **2026-10-13 (footage argument fix; stage 1 check run; user go-ahead;
+  about $0.35, hard stop 30 min ≈ $2.2):**
+  - **Prompt fixes (option a):** the footage call is told to list every
+    direction and manner node in "nodes" before an edge uses it, and that
+    a manner is only "slow" or "fast"; the belief call that only items in
+    the hotbar or an open menu are on a slot, never things in the world.
+    The fill-in from the record (option b) is held back unless this fails.
+  - **New counters** in `format`: `footage_links_lost` and
+    `directions_lost` (recorded commands with directions written bare).
+    Last run: 68 and 16.
+  - **Expected:** `directions_lost` well below 16 (≤ 5) and
+    `footage_links_lost` well below 68; footage camera left/right back to
+    ≥ 0.85, up/down ≥ 0.8; belief valid ≥ 0.95, footage ≈ 1.0; the other
+    `format` counters no worse than last run (slot nodes 20, controller
+    declared 24, belief edges lost 10); vision on ≥ 90% of ticks; hotbar
+    slots named on at least half the ticks without a menu.
+  - **Stop if:** no model load by 12 min, an OOM or traceback, or the
+    first belief batch mostly cut off or invalid.

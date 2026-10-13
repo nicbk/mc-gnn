@@ -240,7 +240,9 @@ def format_checks(rows: list[dict[str, Any]]) -> dict[str, int]:
     not as an object's ``slot``); ``memory_quotes_prompt``: memories holding
     a phrase of the prompt (``PROMPT_PHRASES``); ``controller_declared``:
     "vision" or "action" listed as Qwen's own nodes (read as the
-    controller's); ``edges_lost``: belief edges dropped for an unknown end.
+    controller's); ``edges_lost`` and ``footage_links_lost``: belief edges
+    and footage-call edges dropped for an unknown end; ``directions_lost``
+    (``directions_lost``).
     """
     beliefs = [r["belief"] for r in rows]
     return {
@@ -252,7 +254,27 @@ def format_checks(rows: list[dict[str, Any]]) -> dict[str, int]:
             "taken as the controller" in p for b in beliefs for p in b["problems"]
         ),
         "edges_lost": sum("unknown node" in p for b in beliefs for p in b["problems"]),
+        "footage_links_lost": sum(
+            "unknown node" in p for r in rows for p in r["written"]["problems"]
+        ),
+        "directions_lost": directions_lost(rows),
     }
+
+
+def directions_lost(rows: list[dict[str, Any]]) -> int:
+    """Recorded commands with directions that the footage call wrote without any (stage 1).
+
+    Per tick, each head the game's record gives with directions ("turn camera
+    right") that appears in the footage commands only bare ("turn camera").
+    """
+    lost = 0
+    for r in rows:
+        written = r["commands"]["written"]
+        for head, directions, _ in r["commands"]["labels"]:
+            same = [c for c in written if c[0] == head]
+            if directions and same and not any(c[1] for c in same):
+                lost += 1
+    return lost
 
 
 def routing(rows: list[dict[str, Any]], width: int = 640, height: int = 360) -> dict[str, Any]:

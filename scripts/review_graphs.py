@@ -8,8 +8,9 @@ One PNG per clip, one row per System 2 tick:
   its top-right corner;
 - **next:** the footage call's frames (now and the next second), small, so
   the commands Qwen wrote from them can be checked against what happened;
-- **middle:** the graph, one band per node type (task at the top, commands at
-  the bottom), edges as lines labelled with their type. Belief nodes are
+- **middle:** the graph, one band per node type (Qwen's "vision" node at the
+  top, then task down to commands, and "action" at the bottom, both in
+  blue when Qwen routed to them), edges as lines labelled with their type. Belief nodes are
   white; the training commands (Qwen's, from the footage) are green;
   dropped parts of the answers are listed under "problems";
 - **right:** the memory Qwen wrote, the commands from footage, the commands
@@ -40,10 +41,11 @@ FULL = (640, 360)  # the newest frame, full size, so slot numbers can be read
 GRAPH_W, TEXT_W = 620, 360
 ROW_H = 360
 BANDS = (
-    ("task",), ("subgoal",), ("object",), ("property", "location", "event", "concept"),
-    ("command",), ("direction", "manner"),
+    ("vision",), ("task",), ("subgoal",), ("object",), ("property", "location", "event"),
+    ("command",), ("direction", "manner"), ("action",),
 )  # fmt: skip
 BELIEF, COMMAND, EDGE, TEXT = (235, 235, 235), (120, 230, 120), (150, 150, 150), (230, 230, 230)
+CONTROLLER = (110, 200, 255)  # the controller's "vision" and "action" nodes Qwen routes to
 
 
 def wrap(text: str, width: int) -> list[str]:
@@ -64,6 +66,8 @@ def draw_graph(
     """Nodes in type bands, edges as labelled lines."""
     band_h = ROW_H // len(BANDS)
     band_of = {t: b for b, types in enumerate(BANDS) for t in types}
+    routed = {e[k] for e in edges for k in ("from", "to")} & {"vision", "action"}
+    nodes = [*nodes, *({"id": c, "type": c, "text": c.upper()} for c in sorted(routed))]
     placed = [n for n in nodes if n["type"] in band_of]
     where: dict[str, tuple[float, float]] = {}
     # One column per node, in order, so edges between bands run diagonally and their
@@ -83,6 +87,7 @@ def draw_graph(
             continue
         x, y = where[n["id"]]
         colour = COMMAND if n["type"] in ("command", "direction", "manner") else BELIEF
+        colour = CONTROLLER if n["type"] in ("vision", "action") else colour
         label = n["text"] + (f" [{n['slot']}]" if n.get("slot") is not None else "")
         left, top, right, bottom = d.textbbox((x, y), label, anchor="mm")
         d.rectangle((left - 3, top - 2, right + 3, bottom + 2), fill=(30, 30, 30), outline=colour)

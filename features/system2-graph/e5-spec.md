@@ -125,11 +125,11 @@ decision).
 | How: Qwen writes only the task-level graph and is not told about these nodes; code adds, every step, the 576 DINOv3 patch nodes and one action node, with edges patch → action (all patches), patch → object (the patches under Qwen's box, or under the numbered slot it names), command → action (every command head), and a `readout` edge to the action node from any Qwen node with no path to it (e5-design.md, "System 1's graph") | agent proposal, approved by the user 2026-10-13 ("that makes sense"; recorded late); **partly superseded by the user's routing below** (Qwen is told of the vision and action nodes; no box edges) | not built |
 | **No tracker and no Qwen boxes** feed System 1: iterate on the current design without the tracking modules, and revisit only if performance degrades (the $0.9 check on E4's checkpoint without its tracked object was declined) | user, 2026-10-13 | not built (System 1); Qwen is still asked for boxes until the routing below is built |
 | The DINOv3 patch nodes are always kept, each with a skip edge to the action node whatever Qwen writes | user, 2026-10-13 | not built |
-| **Qwen routes vision:** Qwen is told of one "vision" node (in reality the many patch nodes) and draws edges from it to the nodes it judges related; when the graph is built, every patch node gets an edge to each node Qwen linked the vision node to | user, 2026-10-13 | not built: **next after the command history** |
-| **Qwen routes to the action:** Qwen is told of the action node. Every command head ("turn camera", "walk", …) is always linked to it; argument nodes (directions, manners) feed their head, not the action. Qwen may add edges from any other node to the action node as it sees fit | user, 2026-10-13 | not built: **next after the command history** |
-| The fallback stays beside Qwen's own action edges: code adds a `readout` edge to the action node from any Qwen node with no path to it | user, 2026-10-13 | not built (with the routing) |
-| An object on a lettered slot also gets edges from that slot's patches, beside Qwen's vision-node edges (the slot pins the exact item) | user, 2026-10-13 | not built (with the routing) |
-| Qwen is no longer asked for boxes (System 1 does not use them; fewer output tokens) | user, 2026-10-13 | not built (with the routing: the belief prompt, its example, and the review sheets' boxes) |
+| **Qwen routes vision:** Qwen is told of one "vision" node (in reality the many patch nodes) and draws edges from it to the nodes it judges related; when the graph is built, every patch node gets an edge to each node Qwen linked the vision node to | user, 2026-10-13 | built: prompt and parsing (`prompts.ROUTING`, `schema.VISION`, the `shows` edge); graph assembly (`graphs/assemble.py`); System 1 model not built |
+| **Qwen routes to the action:** Qwen is told of the action node. Every command head ("turn camera", "walk", …) is always linked to it; argument nodes (directions, manners) feed their head, not the action. Qwen may add edges from any other node to the action node as it sees fit | user, 2026-10-13 | built: the `informs` edge; `controls` edges from every command head (`graphs/assemble.py`) |
+| The fallback stays beside Qwen's own action edges: code adds a `readout` edge to the action node from any Qwen node with no path to it | user, 2026-10-13 | built (`assemble.py`) |
+| An object on a lettered slot also gets edges from that slot's patches, beside Qwen's vision-node edges (the slot pins the exact item) | user, 2026-10-13 | built (`assemble.slot_patches`: the patches a slot overlaps by ≥ 20% of its area) |
+| Qwen is no longer asked for boxes (System 1 does not use them; fewer output tokens) | user, 2026-10-13 | built (belief prompt and example; the parser still accepts a box if one is written) |
 | Slot letters are available at training and at evaluation: both letter the slots with the same function (`slots.slot_closeup`) from the frame and the menu state (the recordings' `gui_open`; the simulator's menu state), so slot → patch links are built the same way in both | agent's answer to the user's question | built for annotation and rollouts; the evaluation service is not built |
 
 ## Open
@@ -139,9 +139,6 @@ decision).
   accepted the wording for now; warming up from earlier frames or dropping
   tick 0 from training remain options. Longer windows would make it rare.
 - **Acceptance criteria for E5** (proposed in `acceptance.md`).
-- **When the routing is built,** the controller sentence
-  (`prompts.CONTROLLER_NOTE`) changes to say that Qwen can draw edges from
-  the vision node and to the action node.
 
 ## Agent choices awaiting review
 
@@ -187,6 +184,15 @@ or the measure.
   slot (crafting table, furnace, villager trades) is detected too (the
   user saw it unlettered): found in 77 of the sample's menu frames; missed
   where the cursor and an item tooltip cover it (10 frames).
+- **Routing** (`schema.py`, `prompts.ROUTING`, `graphs/assemble.py`): the
+  routing paragraph's wording; edge type names `shows` (vision → node) and
+  `informs` (node → action), and `reads`, `slot`, `controls`, `readout` for
+  code's edges; routing is asked for in the belief call only (the command
+  call sees the routed beliefs); any edge into "vision" or out of "action"
+  is reversed whatever its type, and one between them dropped; a command
+  head's action edge is always `controls`, whatever Qwen wrote; one action
+  edge per node (Qwen's first type wins); a slot's patches are those it
+  overlaps by ≥ 20% of its area.
 - **Engine:** per-call token limits (belief 1200, commands 1000, thinking
   +3000); one sampling seed (0) for every request; model length 6144;
   bfloat16.

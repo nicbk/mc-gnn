@@ -1548,3 +1548,20 @@
   matches the same bevel (scores 2.0 and 1.96 of 2). On the sample: found
   in 77 menu frames; 10 frames still miss it under the cursor and an item
   tooltip; 3 frames flagged as a menu show none yet (hotbar close-up).
+- **2026-10-13 (vision and action routing; user go-ahead; built, free; not launched):**
+  - **Prompt:** the belief call is told of two more nodes, "vision" (the
+    controller's view of the screen) and "action" (what it does), with
+    default edges `shows` (vision → node) and `informs` (node → action),
+    and that commands are always linked to the action. Boxes are no longer
+    asked for (the example now shows the two routing edges instead).
+  - **Parsing:** routing edges are kept; one into "vision" or out of
+    "action" is reversed, one between them dropped; Qwen's nodes may not
+    use those ids or types.
+  - **Assembly** (`graphs/assemble.py`): per step, every patch → action
+    (`reads`); every patch → each node Qwen linked from vision; a slot's
+    patches → its object; every command head → action (`controls`);
+    Qwen's `informs` edges; `readout` for nodes with no path to the
+    action; arguments feed their head. The summary's `routing` counts
+    vision, informs, readout and slot edges per tick.
+  - **Checked:** a dry run on two sample clips with a fake Qwen (the
+    review sheet draws VISION and ACTION in blue); 207 tests pass.

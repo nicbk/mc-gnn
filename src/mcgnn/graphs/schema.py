@@ -43,6 +43,16 @@ evaluation it chooses them. Either way Qwen links its beliefs into them
 
 Node features are the frozen text embedding of the node's text; the node's
 type and the edge types are separate learned embeddings in System 1.
+
+**Routing to and from the controller** (user, 2026-10-13). System 1 adds the
+DINOv3 patch nodes and an action node to every graph; Qwen is told of them
+as two nodes it may link to, ``VISION`` and ``ACTION``. An edge from
+``VISION`` to a node (``shows``) becomes an edge from every patch to that
+node; an edge from a node to ``ACTION`` (``informs``) feeds the action
+directly. Vision has no inputs and the action no outputs, so an edge into
+``VISION`` or out of ``ACTION`` is reversed, whatever its type, and one
+between the two is dropped (every patch already feeds the action). Command
+heads are always linked to the action by code (``mcgnn.graphs.assemble``).
 """
 
 from __future__ import annotations
@@ -65,7 +75,13 @@ BELIEF_EDGES = {
     "property_of": "a property describes this object or subgoal (e.g. a subgoal is done)",
     "location_of": "a location says where this object is",
     "event_of": "an event happened to this object",
+    "shows": "the screen shows this, so the controller should find or check it",
+    "informs": "this should directly shape what the controller does",
 }
+# The controller's nodes, added by code (System 1): the screen's patches, seen by Qwen as
+# one node, and the action. Reserved: Qwen's own nodes may not take these ids or types.
+VISION, ACTION = "vision", "action"
+CONTROLLER = (VISION, ACTION)
 CUSTOM_TYPE_WORDS = 3  # a custom node or edge type: a word or two (three at most)
 
 _GOALS = ("task", "subgoal")
@@ -82,6 +98,8 @@ EDGE_ENDS: dict[str, tuple[tuple[str, ...] | None, tuple[str, ...] | None]] = {
     "property_of": (("property",), _DESCRIBED),
     "location_of": (("location",), ("object",)),
     "event_of": (("event",), ("object",)),
+    "shows": ((VISION,), BELIEF_TYPES),
+    "informs": (BELIEF_TYPES, (ACTION,)),
     "direction_of": (("direction",), ("command",)),
     "manner_of": (("manner",), ("command",)),
     "calls_for": (_GOALS, ("command",)),
@@ -233,6 +251,9 @@ def parse_nodes(
         if not isinstance(nid, str) or not nid or nid in seen:
             problems.append(f"node id missing or repeated: {nid!r}")
             continue
+        if nid in CONTROLLER or ntype in CONTROLLER:
+            problems.append(f"node {nid}: {VISION!r} and {ACTION!r} are the controller's")
+            continue
         if ntype not in allowed_types:
             if not (custom and _custom_type(ntype)):
                 problems.append(f"node {nid}: type {ntype!r} not allowed")
@@ -306,6 +327,12 @@ def parse_edges(
         if a == b:
             problems.append(f"edge {a} -> {b}: self-loop")
             continue
+        if {a, b} == set(CONTROLLER):
+            problems.append(f"edge {a} -> {b}: every patch already feeds the action")
+            continue
+        if b == VISION or a == ACTION:  # vision has no inputs, the action no outputs
+            problems.append(f"edge {a} -> {b}: reversed: from {VISION!r}, into {ACTION!r}")
+            a, b = b, a
         if t in allowed_types and t in EDGE_ENDS and not _ends_fit(t, node_types[a], node_types[b]):
             if _ends_fit(t, node_types[b], node_types[a]):
                 problems.append(f"edge {a} -> {b} ({t}): reversed to run along the flow")

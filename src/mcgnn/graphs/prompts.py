@@ -34,13 +34,16 @@ from typing import Any
 
 from mcgnn.graphs import commands as cmd
 from mcgnn.graphs.schema import (
+    ACTION,
     BELIEF_EDGES,
     BELIEF_TYPES,
     COMMAND_EDGES,
     COMMAND_TYPES,
+    CONTROLLER,
     EDGE_ENDS,
     LINK_EDGES,
     MAX_TEXT_WORDS,
+    VISION,
     Graph,
     Node,
     first_json_object,
@@ -74,10 +77,8 @@ _TYPES_TEXT = """\
 - "task": a piece of the overall goal (e.g. "obtain", "wool")
 - "subgoal": what you are doing now (e.g. "kill", "find", "craft")
 - "object": a thing in the world or in a menu that matters for the task (e.g. "sheep", \
-"oak planks"). If it is visible in the last screenshot (not the close-up), give \
-"bbox_2d": [x1, y1, x2, y2] (x from 0 at the left edge to 1000 at the right, y from 0 at \
-the top to 1000 at the bottom). If it is on a lettered slot of the close-up, give \
-"slot": its letters (e.g. "C").
+"oak planks"). If it is on a lettered slot of the close-up, give "slot": its letters \
+(e.g. "C").
 - "property": a quality of an object or a subgoal (e.g. "close", "hurt", "done")
 - "location": where an object is (e.g. "left", "behind", "out of view", "in hotbar")
 - "event": something that just happened (e.g. "left the view", "was hit")"""
@@ -92,11 +93,20 @@ EDGE_DIRECTION = (
     "command), and from a node that describes or affects another into that node."
 )
 
-# What the graph is for (user, 2026-10-13). Qwen draws no edges to the controller's nodes:
-# code adds the patch and action nodes and their edges (e5-spec.md, "System 1").
+# What the graph is for (user, 2026-10-13).
 CONTROLLER_NOTE = (
     "Your graph guides a controller that sees the same screen and acts on your commands, so "
     "keep to what matters for acting now."
+)
+# The controller's two nodes, which Qwen routes to and from (user, 2026-10-13): "vision"
+# stands for the controller's view of the screen (in System 1, every image patch), and
+# "action" for what it does. Code links every command to the action (``assemble``).
+ROUTING = (
+    f'Two more nodes are always there for you to link: "{VISION}", the controller\'s view of '
+    f'the screen, and "{ACTION}", what the controller does. Draw an edge from "{VISION}" to '
+    "each of your nodes the controller should find or check on the screen, and an edge from "
+    f'a node to "{ACTION}" when it should directly shape what the controller does. The '
+    f'commands you give later are always linked to "{ACTION}".'
 )
 
 CUSTOM_TYPES = (
@@ -131,6 +141,8 @@ Edge types ("from" → "to"):
 
 {custom}
 
+{routing}
+
 Then rewrite your memory (at most {memory_words} words) for your next look. Keep in it \
 what you will need later and cannot see then: progress on the task (e.g. how many \
 collected), your plan, where important things went when they left the view, and which \
@@ -138,11 +150,12 @@ directions you have already looked in.
 
 Reply with one JSON object and nothing else, for example:
 {{"nodes": [{{"id": "n1", "type": "task", "text": "mine"}}, {{"id": "n2", "type": \
-"subgoal", "text": "reach"}}, {{"id": "n3", "type": "object", "text": "iron ore", \
-"bbox_2d": [610, 420, 700, 560]}}, {{"id": "n4", "type": "location", "text": "ahead"}}], \
-"edges": [{{"from": "n1", "to": "n2", "type": "has_part"}}, {{"from": "n2", "to": "n3", \
-"type": "targets"}}, {{"from": "n4", "to": "n3", "type": "location_of"}}], "memory": \
-"Task: mine iron ore. Iron ore ahead in the cave wall. Already looked left and right."}}"""
+"subgoal", "text": "reach"}}, {{"id": "n3", "type": "object", "text": "iron ore"}}, \
+{{"id": "n4", "type": "location", "text": "ahead"}}], "edges": [{{"from": "n1", "to": \
+"n2", "type": "has_part"}}, {{"from": "n2", "to": "n3", "type": "targets"}}, {{"from": \
+"n4", "to": "n3", "type": "location_of"}}, {{"from": "vision", "to": "n3", "type": \
+"shows"}}, {{"from": "n4", "to": "action", "type": "informs"}}], "memory": "Task: mine \
+iron ore. Iron ore ahead in the cave wall. Already looked left and right."}}"""
 
 COMMAND_PROMPT = """These are first-person screenshots from Minecraft (Java Edition), \
 oldest first, spread over about a second. {frames}{record}
@@ -268,7 +281,13 @@ def _edge_bullets(table: dict[str, str]) -> str:
     """
 
     def ends(types: tuple[str, ...] | None) -> str:
-        return "anything" if types is None else " or ".join(types)
+        if types is None:
+            return "anything"
+        return (
+            "any of your nodes"
+            if types == BELIEF_TYPES
+            else " or ".join(f'"{t}"' if t in CONTROLLER else t for t in types)
+        )
 
     lines = []
     for name, meaning in table.items():
@@ -292,6 +311,7 @@ def belief_text(task: str, memory: str, n_images: int) -> str:
         controller=CONTROLLER_NOTE,
         direction=EDGE_DIRECTION,
         edges=_edge_bullets(BELIEF_EDGES),
+        routing=ROUTING,
         custom=CUSTOM_TYPES,
         memory_words=MEMORY_MAX_WORDS,
     )
@@ -394,7 +414,7 @@ def parse_belief(text: str, width: int, height: int) -> BeliefAnswer:
         return BeliefAnswer(Graph(problems=["not one JSON object"]), None, False, text)
     nodes, problems = parse_nodes(obj.get("nodes"), BELIEF_TYPES, width, height, custom=True)
     graph = Graph(nodes)
-    types = {n.id: n.type for n in nodes}
+    types = {n.id: n.type for n in nodes} | {c: c for c in CONTROLLER}  # routing ends
     edges, edge_problems = parse_edges(obj.get("edges"), tuple(BELIEF_EDGES), types, custom=True)
     graph.edges, graph.problems = edges, problems + edge_problems
     memory = obj.get("memory")

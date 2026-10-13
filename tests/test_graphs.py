@@ -313,7 +313,10 @@ def test_every_prompt_example_parses_cleanly():
     assert answer.valid
     assert answer.graph.problems == []
     assert len(answer.graph.nodes) == 4
-    assert len(answer.graph.edges) == 3
+    assert len(answer.graph.edges) == 5  # three among its nodes, and the two routing edges
+    assert ("vision", "n3", "shows") in answer.graph.edges
+    assert ("n4", "action", "informs") in answer.graph.edges
+    assert "bbox_2d" not in prompts.BELIEF_PROMPT  # no boxes asked for (user, 2026-10-13)
     beliefs = Graph([Node("n2", "object", "sheep")])
     example = prompts.parse_command(prompts.COMMAND_EXAMPLE, beliefs)
     assert example.graph.problems == []
@@ -882,3 +885,77 @@ def test_both_prompts_say_what_the_graph_is_for():
     assert prompts.CONTROLLER_NOTE in prompts.belief_text("Kill a sheep.", "m", 3)
     for mode in ("footage", "choose"):
         assert prompts.CONTROLLER_NOTE in prompts.command_text("Kill a sheep.", _beliefs(), mode, 3)
+
+
+# -- routing to and from the controller's nodes (user, 2026-10-13) -------------------------------
+def test_routing_edges_are_kept_and_turned_to_run_from_vision_into_action():
+    text = json.dumps({
+        "nodes": [{"id": "n1", "type": "subgoal", "text": "kill"},
+                  {"id": "n2", "type": "object", "text": "sheep"},
+                  {"id": "vision", "type": "object", "text": "screen"}],
+        "edges": [{"from": "vision", "to": "n2", "type": "shows"},
+                  {"from": "n2", "to": "vision", "type": "seen in"},
+                  {"from": "action", "to": "n1", "type": "informs"},
+                  {"from": "vision", "to": "action", "type": "shows"}],
+        "memory": "m",
+    })  # fmt: skip
+    graph = prompts.parse_belief(text, 640, 360).graph
+    assert [n.id for n in graph.nodes] == ["n1", "n2"]  # "vision" is reserved
+    assert graph.edges == [
+        ("vision", "n2", "shows"),
+        ("vision", "n2", "seen in"),  # a custom type, turned to run out of vision
+        ("n1", "action", "informs"),
+    ]
+    assert any("every patch already feeds the action" in p for p in graph.problems)
+
+
+def test_the_prompt_tells_qwen_of_the_vision_and_action_nodes():
+    text = prompts.belief_text("Kill a sheep.", "m", 4)
+    assert prompts.ROUTING in text
+    assert '- "shows": "vision" → any of your nodes:' in text
+    assert '- "informs": any of your nodes → "action":' in text
+
+
+def _routed() -> tuple[Graph, Graph]:
+    beliefs = Graph(
+        [Node("n1", "subgoal", "kill"), Node("n2", "object", "sheep"),
+         Node("n3", "object", "sword", slot="A"), Node("n4", "event", "was hit")],
+        [("n1", "n2", "targets"), ("vision", "n2", "shows"), ("n3", "action", "informs")],
+    )  # fmt: skip
+    commands = Graph(
+        [Node("c1", "command", "attack"), Node("d1", "direction", "left"),
+         Node("c2", "command", "turn camera")],
+        [("d1", "c2", "direction_of"), ("n2", "c1", "guides")],
+    )  # fmt: skip
+    return beliefs, commands
+
+
+def test_assembly_routes_vision_slots_commands_and_the_fallback():
+    from mcgnn.graphs.assemble import assemble
+    from mcgnn.graphs.slots import Slot
+
+    beliefs, commands = _routed()
+    g = assemble(beliefs, commands, [Slot("A", 230, 339, 20)], 640, 360)
+    ids = [n.id for n in g.nodes]
+    at = ids.index
+    assert g.vision == [(at("n2"), "shows")]  # every patch → sheep
+    assert g.slots == [(at("n3"), (17 * 32 + 11, 17 * 32 + 12))]  # the bottom row, 2 columns
+    action = dict(g.action)
+    assert action[at("c1")] == action[at("c2")] == "controls"  # always
+    assert action[at("n3")] == "informs"  # Qwen's own
+    assert action[at("n4")] == "readout"  # no path to the action: the fallback
+    assert at("n1") not in action  # kill → sheep → attack → action
+    assert at("n2") not in action
+    assert at("d1") not in action  # an argument feeds its head, not the action
+    assert (at("d1"), at("c2"), "direction_of") in g.edges
+
+
+def test_slot_patches_follow_the_encoders_grid():
+    from mcgnn.features import encoders
+    from mcgnn.graphs.assemble import COLS, ROWS, slot_patches
+    from mcgnn.graphs.slots import Slot
+
+    assert (ROWS, COLS) == (encoders.ROWS, encoders.COLS)
+    assert slot_patches(Slot("A", 0, 0, 18), 640, 360) == (0,)  # inside one 20 px patch
+    assert slot_patches(Slot("B", 10, 10, 20), 640, 360) == (0, 1, 32, 33)  # a quarter each
+    assert slot_patches(Slot("C", 17, 0, 18), 640, 360) == (1,)  # 3 of 18 px on patch 0: too few

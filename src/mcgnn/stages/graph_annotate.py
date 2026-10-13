@@ -109,6 +109,7 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "edge_direction": edge_direction(rows),
         "tracking": {kind: tracking(rows, kind) for kind in _command_kinds(rows)},
         "continuity": command_continuity(rows),
+        "routing": routing(rows),
         "train_against_eval": train_against_eval(rows),
         "by_source": by_source(rows),
         "top_problems": problems.most_common(12),
@@ -251,6 +252,38 @@ def tracking(rows: list[dict[str, Any]], kind: str) -> dict[str, Any]:
         "balanced_accuracy": {c: s["balanced_accuracy"] for c, s in scores.items()},
         "chance": {c: s["chance"] for c, s in scores.items()},
         "channels": scores,
+    }
+
+
+def routing(rows: list[dict[str, Any]], width: int = 640, height: int = 360) -> dict[str, Any]:
+    """How Qwen routes to the controller's nodes, on System 1's graphs (``assemble``).
+
+    Per tick (valid belief answers, with the training commands): edges from
+    ``vision``, Qwen's own edges into ``action``, nodes left to the
+    ``readout`` fallback, and slot links; their means, and the share of
+    ticks with at least one vision edge. Frames are ``width`` × ``height``.
+    """
+    from mcgnn.graphs.assemble import assemble
+    from mcgnn.graphs.schema import Graph
+    from mcgnn.graphs.slots import Slot
+
+    counts: dict[str, list[int]] = {"vision": [], "informs": [], "readout": [], "slots": []}
+    for r in rows:
+        if not r["belief_valid"]:
+            continue
+        slots = [Slot(label, x, y, size) for label, x, y, size in r["slots"]]
+        g = assemble(Graph.from_json(r["belief"]), Graph.from_json(r["written"]), slots,
+                     width, height)  # fmt: skip
+        qwen = [t for _, t in g.action if t not in ("controls", "readout")]
+        counts["vision"].append(len(g.vision))
+        counts["informs"].append(len(qwen))
+        counts["readout"].append(sum(t == "readout" for _, t in g.action))
+        counts["slots"].append(len(g.slots))
+    n = len(counts["vision"])
+    return {
+        "ticks": n,
+        **{f"{k}_mean": round(float(np.mean(v)), 2) if v else 0.0 for k, v in counts.items()},
+        "ticks_with_vision": round(sum(v > 0 for v in counts["vision"]) / n, 3) if n else 0.0,
     }
 
 

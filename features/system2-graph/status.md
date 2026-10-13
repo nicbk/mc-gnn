@@ -1565,3 +1565,13 @@
     vision, informs, readout and slot edges per tick.
   - **Checked:** a dry run on two sample clips with a fake Qwen (the
     review sheet draws VISION and ACTION in blue); 207 tests pass.
+- **2026-10-13 (stage 1 with letters, history and routing; user go-ahead;
+  about $0.45, hard stop 30 min ≈ $2.2):**
+  - **Expected:** belief valid ≥ 0.95; footage and choose valid ≈ 1.0;
+    no boxes written; `slots_named.not_shown` small (slots named only from
+    the close-up) and hotbar slots named on most ticks without a menu;
+    `routing.ticks_with_vision` ≥ 0.8, `readout_mean` small (< 2);
+    `continuity.chosen.camera_x.same` up from 4 with `flipped` still near
+    0; footage camera up/down ≥ 0.8.
+  - **Stop if:** no model load by 12 min, an OOM or traceback, or the
+    first belief batch mostly cut off or invalid.

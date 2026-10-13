@@ -1739,3 +1739,11 @@
   - **Dry run** on the stage-1 sample converted to the new layout, with a
     fake engine: 4 chunks, 115 records, gate, 30 random ticks on 17
     sheets. Tests: 211 pass.
+- **2026-10-13 (stage 2 launched; user go-ahead; about $1.2 expected,
+  hard stops 45 min annotation ≈ $3.3, 40 min sample):**
+  - **Expected:** the gate passes (`GATE` line); sample about 400 recorded
+    clips plus 12 rollouts, about 9,900 frames; `CHUNK` lines every 100
+    clips; belief batches mostly not cut off; format slips near stage 1's
+    rates; `kill_targets_on_slots` around 13% of ticks.
+  - **Stop if:** no model load by 12 min, an OOM or traceback, the first
+    belief batch mostly cut off or invalid, or the sample job past 25 min.

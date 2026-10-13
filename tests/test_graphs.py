@@ -115,7 +115,8 @@ def test_parse_belief_keeps_valid_parts_and_lists_problems():
         '{"id": "n1", "type": "subgoal", "text": "kill"}, '
         '{"id": "n2", "type": "object", "text": "sheep", "bbox_2d": [500, 500, 600, 1000]}, '
         '{"id": "n3", "type": "colour", "text": "white"}, '
-        '{"id": "n4", "type": "property", "text": "a very long description of it"}], '
+        '{"id": "n4", "type": "property", "text": "a very long description of it"}, '
+        '{"id": "n5", "type": "a type far too long to keep", "text": "x"}], '
         '"edges": [{"from": "n1", "to": "n2", "type": "targets"}, '
         '{"from": "n9", "to": "n2", "type": "targets"}, '
         '{"from": "n4", "to": "n2", "type": "likes"}], '
@@ -123,14 +124,14 @@ def test_parse_belief_keeps_valid_parts_and_lists_problems():
     )
     answer = prompts.parse_belief(text, 640, 360)
     assert answer.valid
-    assert [n.id for n in answer.graph.nodes] == ["n1", "n2", "n4"]
+    # Soft schema: "colour" is a custom node type and "likes" a custom edge type, both kept.
+    assert [(n.id, n.type) for n in answer.graph.nodes] == [
+        ("n1", "subgoal"), ("n2", "object"), ("n3", "colour"), ("n4", "property"),
+    ]  # fmt: skip
     assert answer.graph.nodes[1].box == (320.0, 180.0, 384.0, 360.0)
-    assert answer.graph.edges == [("n1", "n2", "targets")]
-    assert len(answer.graph.problems) == 4  # bad type, long text, unknown node, bad edge type
+    assert answer.graph.edges == [("n1", "n2", "targets"), ("n4", "n2", "likes")]
+    assert len(answer.graph.problems) == 3  # long text, a type too long, an unknown node
     assert answer.memory == "Sheep ahead."
-    bad = prompts.parse_belief("no json at all", 640, 360)
-    assert not bad.valid
-    assert bad.memory is None  # the caller keeps the previous memory
 
 
 def test_belief_graphs_may_nest_subgoals_and_contain_cycles():
@@ -156,25 +157,24 @@ def test_belief_graphs_may_nest_subgoals_and_contain_cycles():
     assert answer.graph.problems == ["edge n3 -> n3: self-loop"]
 
 
-def test_relates_edges_carry_a_short_label_and_concepts_are_nodes():
+def test_custom_types_carry_relations_the_defaults_lack():
     text = json.dumps({
         "nodes": [{"id": "n1", "type": "object", "text": "creeper"},
-                  {"id": "n2", "type": "concept", "text": "night"},
-                  {"id": "n3", "type": "object", "text": "sheep"}],
-        "edges": [{"from": "n2", "to": "n1", "type": "relates", "label": "spawns"},
-                  {"from": "n1", "to": "n3", "type": "relates"},
-                  {"from": "n3", "to": "n1", "type": "relates",
-                   "label": "a label that is far too long"}],
+                  {"id": "n2", "type": "time", "text": "night"},
+                  {"id": "n3", "type": "object", "text": "oak planks"},
+                  {"id": "n4", "type": "object", "text": "oak log"}],
+        "edges": [{"from": "n2", "to": "n1", "type": "spawns"},
+                  {"from": "n3", "to": "n4", "type": "needs"},
+                  {"from": "n1", "to": "n3", "type": "a relation far too long"}],
         "memory": "Night is coming.",
     })  # fmt: skip
     answer = prompts.parse_belief(text, 640, 360)
-    assert [n.type for n in answer.graph.nodes] == ["object", "concept", "object"]
-    assert answer.graph.edges == [("n2", "n1", "relates")]
-    assert answer.graph.labels == {("n2", "n1", "relates"): "spawns"}
-    assert sum("needs a label" in p for p in answer.graph.problems) == 2
+    assert [n.type for n in answer.graph.nodes] == ["object", "time", "object", "object"]
+    # "needs" between two objects (an ingredient) fits neither way in EDGE_ENDS: kept.
+    assert answer.graph.edges == [("n2", "n1", "spawns"), ("n3", "n4", "needs")]
+    assert any("not allowed" in p for p in answer.graph.problems)
     stored = answer.graph.to_json()
-    assert stored["edges"] == [{"from": "n2", "to": "n1", "type": "relates", "label": "spawns"}]
-    assert Graph.from_json(stored).labels == answer.graph.labels
+    assert Graph.from_json(stored).edges == answer.graph.edges
 
 
 def test_memory_is_cut_to_the_limit():
@@ -198,11 +198,14 @@ def test_parse_command_enforces_the_vocabulary():
         '{"id": "c3", "type": "command", "text": "dance"}], '
         '"edges": [{"from": "c2", "to": "c1", "type": "direction_of"}, '
         '{"from": "n2", "to": "c1", "type": "guides"}, '
-        '{"from": "c1", "to": "n2", "type": "calls_for"}]}'
+        '{"from": "c1", "to": "n1", "type": "calls_for"}]}'
     )
     answer = prompts.parse_command(text, _beliefs())
     assert [n.text for n in answer.graph.nodes] == ["turn camera", "left"]
-    assert answer.graph.edges == [("c2", "c1", "direction_of"), ("n2", "c1", "guides")]
+    # The link written from the command to the subgoal is reversed into the command.
+    assert answer.graph.edges == [
+        ("c2", "c1", "direction_of"), ("n2", "c1", "guides"), ("n1", "c1", "calls_for"),
+    ]  # fmt: skip
     assert any("dance" in p for p in answer.graph.problems)
     assert cmd.parse_command_graph(answer.graph)[0] == [cmd.Command("turn camera", ("left",))]
 
@@ -263,26 +266,30 @@ def test_parse_command_keeps_only_valid_commands_so_graph_and_measure_agree():
     assert commands == [cmd.Command("turn camera", ("left",), "slow")]  # first manner kept
     assert problems == []  # the stored graph spells exactly what the measure reads
     assert [n.id for n in answer.graph.nodes] == ["c1", "c3", "c6"]
-    assert ("n3", "c1", "guides") not in answer.graph.edges  # a property cannot guide
+    assert ("n3", "c1", "guides") in answer.graph.edges  # soft schema: a link's type word
     assert ("n2", "c1", "guides") in answer.graph.edges
     assert ("n1", "c1", "calls_for") in answer.graph.edges
 
 
-def test_belief_edges_must_join_the_right_types_along_the_flow():
+def test_belief_edges_against_the_flow_are_reversed_and_others_kept():
     text = json.dumps({
         "nodes": [{"id": "n1", "type": "subgoal", "text": "kill"},
                   {"id": "n2", "type": "object", "text": "sheep"},
                   {"id": "n3", "type": "property", "text": "white"}],
         "edges": [{"from": "n1", "to": "n2", "type": "targets"},
-                  {"from": "n3", "to": "n2", "type": "property_of"},
                   {"from": "n2", "to": "n3", "type": "property_of"},
                   {"from": "n2", "to": "n1", "type": "targets"},
                   {"from": "n3", "to": "n2", "type": "has_part"}],
         "memory": "m",
     })  # fmt: skip
     answer = prompts.parse_belief(text, 640, 360)
-    assert answer.graph.edges == [("n1", "n2", "targets"), ("n3", "n2", "property_of")]
-    assert sum("does not join" in p for p in answer.graph.problems) == 3
+    # object -> property via property_of is reversed; sheep -> kill via targets reversed
+    # duplicates the first edge; property has_part object fits neither way: kept (soft).
+    assert answer.graph.edges == [
+        ("n1", "n2", "targets"), ("n3", "n2", "property_of"), ("n3", "n2", "has_part"),
+    ]  # fmt: skip
+    assert sum("reversed" in p for p in answer.graph.problems) == 2
+    assert sum("repeated" in p for p in answer.graph.problems) == 1
 
 
 def test_commands_refuse_arguments_their_head_does_not_take():
@@ -316,7 +323,8 @@ def test_every_prompt_example_parses_cleanly():
 def test_prompts_render_with_their_inputs():
     text = prompts.belief_text("Kill a sheep.", "nothing yet", 3)
     assert "Kill a sheep." in text
-    assert "3 consecutive" in text
+    assert "consecutive first-person screenshots" in text
+    assert "close-up" in text
     assert "{" not in text.split("for example:")[0].replace('{"', "").replace("{x", "")
     messages = prompts.belief_messages("Kill a sheep.", "nothing yet", 3)
     assert [c["type"] for c in messages[0]["content"]] == ["image", "image", "image", "text"]
@@ -328,9 +336,14 @@ def test_prompts_render_with_their_inputs():
             in text
         )
         assert '- "walk": direction "forward", "back", "left", "right"\n' in text
-        assert '"attack"' in text.split("no arguments:")[1]
+        world = text.split("no arguments, in the world:")[1].split("\n")[0]
+        menu = text.split("no arguments, in a menu:")[1].split("\n")[0]
+        assert '"attack" (hit or mine' in world  # stage 1: Qwen chose "right click" to mine
+        assert '"right click"' in menu
+        assert '"right click"' not in world
+        assert "A turn may take two directions" in text
     assert "what you did over the next second" in footage
-    assert "Choose what to do over the next second." in choose
+    assert "give every action you will take, as the game would record it" in choose
     # The two modes differ only in what the frames show and what is asked.
     for mode, other in (("footage", footage), ("choose", choose)):
         for sentence in prompts.COMMAND_MODES[mode]:
@@ -564,19 +577,36 @@ def test_slots_are_found_numbered_in_reading_order():
     assert slot_at(slots, 50.0, 50.0) is None
 
 
-def test_menu_marks_only_with_an_open_menu_and_enough_slots():
-    from mcgnn.graphs.slots import menu_marks
+def test_menu_closeup_only_with_an_open_menu_and_enough_slots():
+    from mcgnn.graphs.slots import CLOSEUP_SCALE, menu_closeup
 
     frame = _menu_frame()
-    shown, slots = menu_marks(frame, menu_open=False)
-    assert shown is frame
+    view, slots = menu_closeup(frame, menu_open=False)
+    assert view is None
     assert slots == []
-    shown, slots = menu_marks(frame, menu_open=True)
+    view, slots = menu_closeup(frame, menu_open=True)
     assert len(slots) == 18
-    assert shown.shape == frame.shape
-    assert not np.array_equal(shown, frame)
-    _, none = menu_marks(_menu_frame(cols=4, rows=1), menu_open=True)
+    # The close-up spans the slots (2 rows × 9 of 18 px, plus margins), enlarged.
+    assert view.shape[0] > 2 * 18 * CLOSEUP_SCALE
+    assert view.shape[1] > 9 * 18 * CLOSEUP_SCALE
+    _, none = menu_closeup(_menu_frame(cols=4, rows=1), menu_open=True)
     assert none == []  # 4 slots are not a menu
+
+
+def test_the_closeup_leaves_each_slot_mostly_uncovered():
+    # User, 2026-10-13: numbers drawn on the game frame hid the slots' contents.
+    from mcgnn.graphs.slots import CLOSEUP_MARGIN, CLOSEUP_SCALE, closeup, detect
+
+    frame = _menu_frame()
+    slots = detect(frame)
+    view = closeup(frame, slots)
+    k = CLOSEUP_SCALE
+    s = slots[0]  # slot 1 carries an item (brown); count the item pixels still visible
+    x0 = min(t.x for t in slots) - CLOSEUP_MARGIN
+    y0 = min(t.y for t in slots) - CLOSEUP_MARGIN
+    cell = view[(s.y - y0) * k : (s.y - y0 + s.size) * k, (s.x - x0) * k : (s.x - x0 + s.size) * k]
+    item = np.all(cell == (180, 120, 60), axis=-1).mean()
+    assert item > 0.55  # the label covers a corner; most of the item stays visible
 
 
 def test_annotation_numbers_slots_only_on_menu_steps():

@@ -30,10 +30,10 @@ from mcgnn.graphs import commands as cmd
 from mcgnn.graphs.annotate import (
     ClipInput,
     annotate_clips,
+    causal_images,
     future_frame_steps,
     watch_frame_steps,
 )
-from mcgnn.graphs.schema import LINK_EDGES
 from mcgnn.graphs.tracking import channel_scores
 
 if TYPE_CHECKING:
@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from mcgnn.graphs.vllm_engine import VllmEngine
 
 BULK = 192  # requests per batch in the throughput check
+ARGUMENT_EDGES = ("direction_of", "manner_of")  # in a command subgraph; every other edge is a link
 
 
 def load_clips(sample_dir: Path) -> list[ClipInput]:
@@ -87,10 +88,10 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         for p in r["belief"]["problems"] + r["written"]["problems"] + r["chosen"]["problems"]:
             problems[p.split(":")[-1].strip()[:60]] += 1
     nodes = [len(r["belief"]["nodes"]) for r in rows]
-    links = [sum(e["type"] in LINK_EDGES for e in r["written"]["edges"]) for r in rows]
+    links = [sum(e["type"] not in ARGUMENT_EDGES for e in r["written"]["edges"]) for r in rows]
     with_commands = [r for r in rows if r["written_phrases"]]
     linked_any = sum(
-        any(e["type"] in LINK_EDGES for e in r["written"]["edges"]) for r in with_commands
+        any(e["type"] not in ARGUMENT_EDGES for e in r["written"]["edges"]) for r in with_commands
     )
     return {
         "ticks": len(rows),
@@ -219,17 +220,16 @@ def throughput(engine: VllmEngine, clips: list[ClipInput], period: int) -> None:
     Updates ``engine.stats`` under ``belief_bulk`` and ``footage_bulk``.
     """
     from mcgnn.graphs import prompts
-    from mcgnn.graphs.slots import menu_marks
 
     step = period
     usable = [c for c in clips if c.n_steps > step]
 
-    def shown(c: ClipInput, steps: list[int]) -> list[np.ndarray]:
-        return [menu_marks(c.frame_at(s), c.menu_open(s))[0] for s in steps]
-
     reps = -(-BULK // len(usable))
-    past = ([shown(c, watch_frame_steps(step, period)) for c in usable] * reps)[:BULK]
-    future = ([shown(c, future_frame_steps(step, period, c.n_steps)) for c in usable] * reps)[:BULK]
+    past = ([causal_images(c, watch_frame_steps(step, period))[0] for c in usable] * reps)[:BULK]
+    future = (
+        [[c.frame_at(s) for s in future_frame_steps(step, period, c.n_steps)] for c in usable]
+        * reps
+    )[:BULK]
     tasks = ([c.task for c in usable] * reps)[:BULK]
     beliefs = engine.beliefs(past, tasks, [prompts.first_memory(t) for t in tasks])
     engine.stats["belief_bulk"] = engine.stats.pop("belief")

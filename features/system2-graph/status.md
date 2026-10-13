@@ -1341,3 +1341,28 @@
       edges dropped for a missing or long label; `guides` written from a
       subgoal;
     - sheet bug: rollouts show "labels: (nothing)" instead of "no labels".
+- **2026-10-13 (user decisions on the sheet review; built, free; not launched):**
+  - **Soft schema (user):** default node and edge types encouraged; Qwen may
+    write its own short type (≤ 3 words) where none fits; System 1 will
+    embed type words with the text embedder. Built in the parsers
+    (`custom=True`); `EDGE_ENDS` now reverses an edge that fits only
+    reversed and keeps one that fits neither way. `concept` and `relates`
+    removed (custom types cover them). Re-parsing stage 1's belief answers:
+    547 edges kept against 409 (+138; 39 reversed); custom types seen there:
+    "concept" and "relates" (from the old prompt), "uses", "causes",
+    "yields", "tool". Remaining problems: 2 bad slots, 1 unknown node.
+  - **Evaluation commands like training (user):** the choose call asks for
+    every action of the next second, as the game would record it.
+  - **Hallucinations (user):** belief prompt: name only what is seen or
+    remembered; the held item is the highlighted hotbar slot; first memory
+    adds "I know nothing of what happened before".
+  - **Slot numbers hid the slots (user: a major problem):** game frames now
+    stay unmarked; a numbered close-up of the menu (3×, small corner
+    labels; `slots.closeup`) follows them in the belief and choose calls.
+    Checked on real menu frames: items and counts stay visible. Boxes are
+    scaled to the game frame, not the close-up (test).
+  - **Prompt fixes from the review:** turns may take two directions; menu
+    heads labelled; "attack" = hit or mine, "use" = use or place.
+  - Review sheets: the close-up drawn in the frame's corner; rollouts say
+    they have no labels.
+  - **Tests:** 180 pass; ruff clean; data keys unchanged.

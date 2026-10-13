@@ -3,8 +3,8 @@
 One PNG per clip, one row per System 2 tick:
 
 - **left:** the frames the belief call saw: the two older ones small, the
-  newest at full size as Qwen saw it (menu slots numbered), with Qwen's
-  object boxes drawn on it;
+  newest at full size with Qwen's object boxes drawn on it, and, in a menu,
+  the numbered close-up Qwen saw shrunk into its top-right corner;
 - **next:** the footage call's frames (now and the next second), small, so
   the commands Qwen wrote from them can be checked against what happened;
 - **middle:** the graph, one band per node type (task at the top, commands at
@@ -90,7 +90,7 @@ def draw_graph(
 
 def sheet(rows: list[dict], frames: dict[tuple[int, int], np.ndarray]) -> Image.Image:
     """The review sheet of one clip's ticks."""
-    from mcgnn.graphs.slots import Slot, mark
+    from mcgnn.graphs.slots import Slot, closeup
 
     width = THUMB[0] + FULL[0] + AHEAD[0] + GRAPH_W + TEXT_W
     image = Image.new("RGB", (width, ROW_H * len(rows)), (15, 15, 15))
@@ -104,7 +104,11 @@ def sheet(rows: list[dict], frames: dict[tuple[int, int], np.ndarray]) -> Image.
         last = shown[-1]
         if last is not None:
             slots = [Slot(n, x, y, size) for n, x, y, size in row.get("slots", [])]
-            image.paste(Image.fromarray(mark(last, slots)), (THUMB[0], y0))
+            image.paste(Image.fromarray(last), (THUMB[0], y0))
+            if slots:  # the numbered close-up Qwen saw, shrunk into the frame's top-right
+                view = Image.fromarray(closeup(last, slots))
+                view.thumbnail((FULL[0] // 2, FULL[1] - 20))
+                image.paste(view, (THUMB[0] + FULL[0] - view.width, y0 + 20))
             for n in row["belief"]["nodes"]:
                 if n.get("box"):
                     x1, y1, x2, y2 = n["box"]
@@ -128,7 +132,10 @@ def sheet(rows: list[dict], frames: dict[tuple[int, int], np.ndarray]) -> Image.
         lines += ["Qwen chose: " + "; ".join(row["chosen_phrases"] or ["(nothing)"])]
         if row["chosen"]["problems"] or not row["chosen_valid"]:
             lines += ["choice problems: " + "; ".join(row["chosen"]["problems"] or ["INVALID"])]
-        lines += ["labels: " + "; ".join(row["label_phrases"] or ["(nothing)"])]
+        if row.get("labelled", True):
+            lines += ["labels: " + "; ".join(row["label_phrases"] or ["(nothing)"])]
+        else:
+            lines += ["labels: none (a simulator rollout has no action labels)"]
         problems = row["belief"]["problems"] + row["written"]["problems"]
         valid = row["belief_valid"] and row["written_valid"]
         lines += [

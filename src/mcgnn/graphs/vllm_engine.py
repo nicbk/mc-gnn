@@ -255,7 +255,7 @@ class VllmEngine:
         prefix = self._prefix(prompts.BELIEF_PREFIX)
         out = []
         for frames, (answer, raw) in zip(images, answers, strict=True):
-            h, w = frames[-1].shape[:2]
+            h, w = frames[0].shape[:2]  # a game frame: a menu close-up may come last
             parsed = prompts.parse_belief(prefix + answer, w, h)
             out.append(dataclasses.replace(parsed, text=prefix + raw))
         return out

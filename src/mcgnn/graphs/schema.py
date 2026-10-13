@@ -23,12 +23,16 @@ memory (causal):
 | ``property`` | a quality of an object, or a subgoal's status | "close", "hurt", "done" |
 | ``location`` | where something is | "left", "behind", "out of view" |
 | ``event`` | something that just happened | "left the view", "was hit" |
-| ``concept`` | anything else that matters and fits no other type | "night", "low hunger" |
 
-Node text is open: Qwen may name any mob, item, block or place, and System 1
-embeds the text with the frozen text embedder (no fixed node vocabulary).
-Only the types are fixed. Relations outside the typed set use ``relates``
-with a short free-text ``label`` (user, 2026-10-13), embedded the same way.
+**The schema is soft** (user, 2026-10-13). Node text is open: Qwen may name
+any mob, item, block or place. The types above and the edge types below are
+the defaults Qwen is asked to use whenever one fits, so graphs stay
+consistent; where none fits, it may write its own short type (at most
+``CUSTOM_TYPE_WORDS`` words) for a node or an edge. System 1 embeds node
+text and type words alike with the frozen text embedder, so a custom type
+("uses", "ingredient of") carries its meaning without a schema change.
+Commands are the exception: they name the agent's controls, so their
+vocabulary stays fixed.
 
 **Command nodes** say what to do over the next second, from a fixed
 vocabulary (``mcgnn.graphs.commands``): a ``command`` head ("turn camera",
@@ -48,7 +52,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-BELIEF_TYPES = ("task", "subgoal", "object", "property", "location", "event", "concept")
+BELIEF_TYPES = ("task", "subgoal", "object", "property", "location", "event")
 COMMAND_TYPES = ("command", "direction", "manner")
 NODE_TYPES = BELIEF_TYPES + COMMAND_TYPES
 
@@ -61,24 +65,23 @@ BELIEF_EDGES = {
     "property_of": "a property describes this object or subgoal (e.g. a subgoal is done)",
     "location_of": "a location says where this object is",
     "event_of": "an event happened to this object",
-    "relates": 'any other relation, named by the edge\'s "label" (a word or short phrase)',
 }
-LABELLED_EDGES = ("relates",)  # edge types that carry a free-text "label"
+CUSTOM_TYPE_WORDS = 3  # a custom node or edge type: a word or two (three at most)
 
 _GOALS = ("task", "subgoal")
-_DESCRIBED = ("object", "subgoal", "task", "concept")
-# Which node types each edge type may join, "from" → "to" (None: any type). This is
-# where the flow task → subgoal → object → command is enforced, not only asked for
-# (agent's table implementing the user's decision of 2026-10-13; awaiting review).
+_DESCRIBED = ("object", "subgoal", "task")
+# The node types each default edge type is meant to join, "from" → "to" (None: any). An
+# edge that fits only reversed is reversed (Qwen wrote it against the flow); one that fits
+# neither way is kept as written, since its type word still carries its meaning (soft
+# schema). Agent's table, after stage 1 (2026-10-13); awaiting review.
 EDGE_ENDS: dict[str, tuple[tuple[str, ...] | None, tuple[str, ...] | None]] = {
     "has_part": (_GOALS, _GOALS),
     "then": (_GOALS, _GOALS),
     "needs": (_GOALS, ("object",)),
     "targets": (_GOALS, ("object",)),
     "property_of": (("property",), _DESCRIBED),
-    "location_of": (("location",), ("object", "concept")),
-    "event_of": (("event",), ("object", "concept")),
-    "relates": (None, None),
+    "location_of": (("location",), ("object",)),
+    "event_of": (("event",), ("object",)),
     "direction_of": (("direction",), ("command",)),
     "manner_of": (("manner",), ("command",)),
     "calls_for": (_GOALS, ("command",)),
@@ -118,16 +121,14 @@ class Node:
 class Graph:
     """A task graph: nodes in order, edges as ``(source id, target id, type)``.
 
-    ``labels`` holds the free-text label of each ``LABELLED_EDGES`` edge,
-    keyed by the edge. ``problems`` lists what was wrong in the answer it was
-    parsed from (and dropped or cut); an empty list means it was taken
-    exactly as written.
+    ``problems`` lists what was wrong in the answer it was parsed from (and
+    dropped, cut or reversed); an empty list means it was taken exactly as
+    written.
     """
 
     nodes: list[Node] = field(default_factory=list)
     edges: list[tuple[str, str, str]] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
-    labels: dict[tuple[str, str, str], str] = field(default_factory=dict)
 
     def ids(self) -> set[str]:
         """The node ids."""
@@ -149,11 +150,7 @@ class Graph:
             nodes.append(row)
         return {
             "nodes": nodes,
-            "edges": [
-                {"from": a, "to": b, "type": t}
-                | ({"label": self.labels[(a, b, t)]} if (a, b, t) in self.labels else {})
-                for a, b, t in self.edges
-            ],
+            "edges": [{"from": a, "to": b, "type": t} for a, b, t in self.edges],
             "problems": list(self.problems),
         }
 
@@ -171,12 +168,7 @@ class Graph:
             for n in obj["nodes"]
         ]
         edges = [(str(e["from"]), str(e["to"]), str(e["type"])) for e in obj["edges"]]
-        labels = {
-            (str(e["from"]), str(e["to"]), str(e["type"])): str(e["label"])
-            for e in obj["edges"]
-            if "label" in e
-        }
-        return cls(nodes, edges, list(obj.get("problems", [])), labels)
+        return cls(nodes, edges, list(obj.get("problems", [])))
 
     def merged(self, other: Graph) -> Graph:
         """This graph plus ``other``'s nodes and edges (ids must not clash)."""
@@ -187,7 +179,6 @@ class Graph:
             self.nodes + other.nodes,
             self.edges + other.edges,
             self.problems + other.problems,
-            self.labels | other.labels,
         )
 
 
@@ -218,11 +209,13 @@ def parse_nodes(
     width: int,
     height: int,
     known_ids: set[str] | None = None,
+    custom: bool = False,
 ) -> tuple[list[Node], list[str]]:
     """Validate a list of node dicts; return the nodes kept and the problems found.
 
     A node is dropped (with a problem noted) if its id is missing or repeated,
-    its type is not in ``allowed_types``, or its text is empty. Text longer
+    its type is not in ``allowed_types`` (with ``custom``, a short type of
+    Qwen's own is kept instead), or its text is empty. Text longer
     than ``MAX_TEXT_WORDS`` words is kept but flagged. A bad box or slot is
     dropped from the node, which is kept.
     """
@@ -240,8 +233,10 @@ def parse_nodes(
             problems.append(f"node id missing or repeated: {nid!r}")
             continue
         if ntype not in allowed_types:
-            problems.append(f"node {nid}: type {ntype!r} not allowed")
-            continue
+            if not (custom and _custom_type(ntype)):
+                problems.append(f"node {nid}: type {ntype!r} not allowed")
+                continue
+            ntype = " ".join(str(ntype).split())
         if not isinstance(text, str) or not text.strip():
             problems.append(f"node {nid}: empty text")
             continue
@@ -268,49 +263,54 @@ def parse_nodes(
 
 
 def parse_edges(
-    raw: Any, allowed_types: tuple[str, ...], node_types: dict[str, str]
-) -> tuple[list[tuple[str, str, str]], list[str], dict[tuple[str, str, str], str]]:
-    """Validate a list of edge dicts against the nodes; return edges kept, problems, labels.
+    raw: Any, allowed_types: tuple[str, ...], node_types: dict[str, str], custom: bool = False
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Validate a list of edge dicts against the nodes; return the edges kept and problems.
 
     ``node_types`` maps every node id an edge may use to its type. An edge is
-    dropped if an end is not a node, its type is not allowed, its ends'
-    types do not fit ``EDGE_ENDS``, it is a self-loop, or it repeats an
-    earlier edge. A ``LABELLED_EDGES`` edge also needs a "label" of at most
-    ``MAX_TEXT_WORDS`` words; ``labels`` maps each kept one to it.
+    dropped if an end is not a node, it is a self-loop, it repeats an
+    earlier edge, or its type is not in ``allowed_types`` (with ``custom``, a
+    short type of Qwen's own is kept instead). An edge of a default type
+    whose ends fit ``EDGE_ENDS`` only the other way round is reversed (and
+    noted); one that fits neither way is kept with ``custom`` (its type word
+    carries its meaning) and dropped without.
     """
     ids = set(node_types)
     problems: list[str] = []
     edges: list[tuple[str, str, str]] = []
-    labels: dict[tuple[str, str, str], str] = {}
     if not isinstance(raw, list):
-        return [], ["edges is not a list"], {}
+        return [], ["edges is not a list"]
     for item in raw:
         if not isinstance(item, dict):
             problems.append("an edge is not an object")
             continue
-        edge = (item.get("from"), item.get("to"), item.get("type"))
-        a, b, t = edge
+        a, b, t = item.get("from"), item.get("to"), item.get("type")
         if a not in ids or b not in ids:
             problems.append(f"edge {a!r} -> {b!r}: unknown node")
-        elif t not in allowed_types:
-            problems.append(f"edge {a} -> {b}: type {t!r} not allowed")
-        elif not _ends_fit(t, node_types[a], node_types[b]):
-            problems.append(
-                f"edge {a} -> {b} ({t}): does not join a {node_types[a]} to a {node_types[b]}"
-            )
-        elif a == b:
+            continue
+        if a == b:
             problems.append(f"edge {a} -> {b}: self-loop")
-        elif edge in edges:
+            continue
+        if t in allowed_types and t in EDGE_ENDS and not _ends_fit(t, node_types[a], node_types[b]):
+            if _ends_fit(t, node_types[b], node_types[a]):
+                problems.append(f"edge {a} -> {b} ({t}): reversed to run along the flow")
+                a, b = b, a
+            elif not custom:
+                problems.append(
+                    f"edge {a} -> {b} ({t}): does not join a {node_types[a]} to a {node_types[b]}"
+                )
+                continue
+        elif t not in allowed_types:
+            if not (custom and _custom_type(t)):
+                problems.append(f"edge {a} -> {b}: type {t!r} not allowed")
+                continue
+            t = " ".join(str(t).split())
+        edge = (str(a), str(b), str(t))
+        if edge in edges:
             problems.append(f"edge {a} -> {b} ({t}) repeated")
-        elif t in LABELLED_EDGES and not _short_text(item.get("label")):
-            problems.append(
-                f"edge {a} -> {b} ({t}): needs a label of at most {MAX_TEXT_WORDS} words"
-            )
         else:
-            edges.append((str(a), str(b), str(t)))
-            if t in LABELLED_EDGES:
-                labels[edges[-1]] = str(item["label"]).strip()
-    return edges, problems, labels
+            edges.append(edge)
+    return edges, problems
 
 
 def _ends_fit(edge_type: str, source: str, target: str) -> bool:
@@ -319,6 +319,6 @@ def _ends_fit(edge_type: str, source: str, target: str) -> bool:
     return (sources is None or source in sources) and (targets is None or target in targets)
 
 
-def _short_text(value: Any) -> bool:
-    """Whether ``value`` is a non-empty string of at most ``MAX_TEXT_WORDS`` words."""
-    return isinstance(value, str) and 0 < len(value.split()) <= MAX_TEXT_WORDS
+def _custom_type(value: Any) -> bool:
+    """Whether ``value`` can be a custom type: a string of 1 to ``CUSTOM_TYPE_WORDS`` words."""
+    return isinstance(value, str) and 0 < len(value.split()) <= CUSTOM_TYPE_WORDS

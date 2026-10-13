@@ -178,3 +178,16 @@ def test_the_game_record_reaches_the_footage_prompt():
     assert "the keys and mouse you used over this second: attack." in with_record
     assert "record" not in without
     assert engine.llm.params["max_tokens"] == ve.COMMAND_MAX_TOKENS == 1000
+
+
+def test_boxes_are_scaled_to_the_game_frame_not_the_menu_closeup():
+    text = json.dumps({
+        "nodes": [{"id": "n1", "type": "object", "text": "planks", "bbox_2d": [0, 0, 500, 500]}],
+        "edges": [], "memory": "m",
+    })  # fmt: skip
+    body = text.removeprefix(prompts.BELIEF_PREFIX)
+    engine = _engine("instruct", [_Done(body, [6])])
+    game = np.zeros((360, 640, 3), dtype=np.uint8)
+    closeup = np.zeros((492, 528, 3), dtype=np.uint8)  # a menu close-up comes last
+    answer = engine.beliefs([[game, game, game, closeup]], ["Make planks."], ["m"])[0]
+    assert answer.graph.nodes[0].box == (0.0, 0.0, 320.0, 180.0)

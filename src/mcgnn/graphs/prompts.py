@@ -62,7 +62,7 @@ def first_memory(task: str) -> str:
     """
     return (
         f"Task: {task} I have just started, so there are no earlier screenshots yet: "
-        "the images all show this first moment."
+        "the images all show this first moment, and I know nothing of what happened before."
     )
 
 
@@ -73,36 +73,46 @@ _TYPES_TEXT = """\
 - "task": a piece of the overall goal (e.g. "obtain", "wool")
 - "subgoal": what you are doing now (e.g. "kill", "find", "craft")
 - "object": a thing in the world or in a menu that matters for the task (e.g. "sheep", \
-"oak planks"). If it is visible in the LAST image, give "bbox_2d": [x1, y1, x2, y2] \
-(x from 0 at the left edge to 1000 at the right, y from 0 at the top to 1000 at the \
-bottom). If it is on a numbered menu slot in the LAST image, give "slot": the number.
-- "property": a quality of an object (e.g. "close", "far", "hurt", "running")
+"oak planks"). If it is visible in the last screenshot (not the close-up), give \
+"bbox_2d": [x1, y1, x2, y2] (x from 0 at the left edge to 1000 at the right, y from 0 at \
+the top to 1000 at the bottom). If it is on a numbered slot of the close-up, give \
+"slot": the number.
+- "property": a quality of an object or a subgoal (e.g. "close", "hurt", "done")
 - "location": where an object is (e.g. "left", "behind", "out of view", "in hotbar")
-- "event": something that just happened (e.g. "left the view", "was hit")
-- "concept": anything else that matters for the task and fits no other type (e.g. \
-"night", "low hunger")"""
+- "event": something that just happened (e.g. "left the view", "was hit")"""
 
-BELIEF_PROMPT = """These are {n} consecutive first-person screenshots from Minecraft \
+# The schema is soft (user, 2026-10-13): the listed types keep graphs consistent, and Qwen
+# may name its own type where none fits; System 1 embeds type words like node text.
+CUSTOM_TYPES = (
+    "Use these types whenever one fits, so your graphs stay consistent. If none fits, write "
+    "your own type: a word or two."
+)
+
+BELIEF_PROMPT = """These are consecutive first-person screenshots from Minecraft \
 (Java Edition), oldest first, spread over the last second (at the start, the same \
-screenshot may repeat). The crosshair is at the centre \
-of each. Menu slots, when a menu is open, may be marked with numbers.
+screenshot may repeat). The crosshair is at the centre of each. When a menu is open, a \
+close-up of it comes after the screenshots, with every slot numbered in its top-left corner.
 
 Your task: {task}
 Your memory from your previous look: "{memory}"
 
 Write what you believe now, as a graph of short nodes (a word or a phrase of at most \
 {max_words} words each) joined by typed edges, so that the graph shows how the task \
-breaks down and what matters for it right now. Use only what the images and your \
-memory show: never guess what will happen next. Edges point from the task toward what to \
-do: from a task piece to its subgoals, from a subgoal to the objects it acts on, and from \
-a describing node into what it describes. A subgoal may have subgoals of its own; when one \
-is achieved, mark it "done" (a property) or leave it out, and add the next.
+breaks down and what matters for it right now. Name only what you can see in these \
+images or know from your memory; if unsure, leave it out. The item you hold is the one in \
+the highlighted slot of the hotbar at the bottom of the screen. Never guess what will \
+happen next. Edges point from the task toward what to do: from a task piece to its \
+subgoals, from a subgoal to the objects it acts on, and from a describing node into what \
+it describes. A subgoal may have subgoals of its own; when one is achieved, mark it \
+"done" (a property) or leave it out, and add the next.
 
 Node types:
 {types}
 
 Edge types ("from" → "to"):
 {edges}
+
+{custom}
 
 Then rewrite your memory (at most {memory_words} words) for your next look. Keep in it \
 what you will need later and cannot see then: progress on the task (e.g. how many \
@@ -117,7 +127,7 @@ Reply with one JSON object and nothing else, for example:
 "type": "targets"}}, {{"from": "n4", "to": "n3", "type": "location_of"}}], "memory": \
 "Task: mine iron ore. Iron ore ahead in the cave wall. Already looked left and right."}}"""
 
-COMMAND_PROMPT = """These are {n} first-person screenshots from Minecraft (Java Edition), \
+COMMAND_PROMPT = """These are first-person screenshots from Minecraft (Java Edition), \
 oldest first, spread over about a second. {frames}{record}
 
 Your task: {task}
@@ -134,6 +144,7 @@ Each command is a "command" node with its "direction" and "manner" nodes, joined
 commands listed with directions or manners take them. Link your beliefs into each command \
 node with edges from a belief node to the command:
 {links}
+If neither fits, write your own edge type: a word or two.
 
 Reply with one JSON object and nothing else, for example:
 {example}"""
@@ -146,8 +157,9 @@ COMMAND_MODES = {
         "screenshots show it.",
     ),
     "choose": (
-        "The last is now.",
-        "Choose what to do over the next second.",
+        "The last screenshot is now; when a menu is open, a numbered close-up of it follows.",
+        "Choose what to do over the next second: give every action you will take, as the game "
+        "would record it (turning, walking, jumping, sprinting, attacking, clicking and so on).",
     ),
 }
 
@@ -167,16 +179,27 @@ COMMAND_EXAMPLE = (
 
 
 def _vocabulary_text() -> str:
-    """The command vocabulary as the prompt lists it: heads with the arguments they take."""
+    """The command vocabulary as the prompt lists it: heads, their arguments and meanings."""
     lines = []
     for head, (directions, takes_manner) in cmd.HEAD_ARGUMENTS.items():
         args = [f"direction {', '.join(f'{d!r}' for d in directions)}".replace("'", '"')]
         if takes_manner:
             args.append(f"manner {', '.join(f'{m!r}' for m in cmd.MANNERS)}".replace("'", '"'))
-        where = " (in a menu)" if head == "move cursor" else ""
+        where = " (in a menu)" if head in cmd.MENU_HEADS else ""
         lines.append(f'- "{head}"{where}: {"; ".join(args)}')
-    bare = [h for h in cmd.HEADS if h not in cmd.HEAD_ARGUMENTS]
-    lines.append("- no arguments: " + ", ".join(f'"{h}"' for h in bare))
+    lines.append(
+        '  A turn may take two directions, one of "left"/"right" and one of "up"/"down" '
+        '(e.g. "turn camera" with "right" and "down").'
+    )
+    for group, in_menu in (("in the world", False), ("in a menu", True)):
+        heads = [
+            h for h in cmd.HEADS if h not in cmd.HEAD_ARGUMENTS and (h in cmd.MENU_HEADS) == in_menu
+        ]
+        named = [
+            f'"{h}"' + (f" ({cmd.HEAD_MEANINGS[h]})" if h in cmd.HEAD_MEANINGS else "")
+            for h in heads
+        ]
+        lines.append(f"- no arguments, {group}: " + ", ".join(named))
     return "\n".join(lines)
 
 
@@ -193,6 +216,7 @@ def belief_text(task: str, memory: str, n_images: int) -> str:
         max_words=MAX_TEXT_WORDS,
         types=_TYPES_TEXT,
         edges=_bullets(BELIEF_EDGES),
+        custom=CUSTOM_TYPES,
         memory_words=MEMORY_MAX_WORDS,
     )
 
@@ -284,11 +308,11 @@ def parse_belief(text: str, width: int, height: int) -> BeliefAnswer:
         obj = first_json_object(text)
     except (ValueError, TypeError):
         return BeliefAnswer(Graph(problems=["not one JSON object"]), None, False, text)
-    nodes, problems = parse_nodes(obj.get("nodes"), BELIEF_TYPES, width, height)
+    nodes, problems = parse_nodes(obj.get("nodes"), BELIEF_TYPES, width, height, custom=True)
     graph = Graph(nodes)
     types = {n.id: n.type for n in nodes}
-    edges, edge_problems, labels = parse_edges(obj.get("edges"), tuple(BELIEF_EDGES), types)
-    graph.edges, graph.problems, graph.labels = edges, problems + edge_problems, labels
+    edges, edge_problems = parse_edges(obj.get("edges"), tuple(BELIEF_EDGES), types, custom=True)
+    graph.edges, graph.problems = edges, problems + edge_problems
     memory = obj.get("memory")
     if isinstance(memory, str) and memory.strip():
         words = memory.split()
@@ -321,9 +345,9 @@ def parse_command(text: str, beliefs: Graph) -> CommandAnswer:
     - an argument edge must give a head an argument it takes
       (``commands.HEAD_ARGUMENTS``), and a head keeps at most one manner:
       "attack" ← "forward" keeps "attack" and drops the argument;
-    - links run from a belief node of the right type into a command head
-      (``schema.EDGE_ENDS``: ``calls_for`` from a task or subgoal, ``guides``
-      from an object).
+    - links run from a belief node into a command head, with a default type
+      (``calls_for``, ``guides``) or a short one of Qwen's own (soft schema);
+      a link written from the command to the belief is reversed.
 
     Everything else, including argument nodes attached to no command, is
     dropped and listed in ``problems``.
@@ -339,11 +363,14 @@ def parse_command(text: str, beliefs: Graph) -> CommandAnswer:
     by_id = {n.id: n for n in nodes}
     heads = {n.id for n in nodes if n.type == "command"}
     types = {n.id: n.type for n in nodes} | {n.id: n.type for n in beliefs.nodes}
-    edges, edge_problems, _ = parse_edges(obj.get("edges"), tuple(COMMAND_EDGES), types)
+    raw_edges = obj.get("edges")
+    if isinstance(raw_edges, list):  # a link written from the command to a belief: reverse it
+        raw_edges = [_link_into_command(e, heads, beliefs.ids()) for e in raw_edges]
+    edges, edge_problems = parse_edges(raw_edges, tuple(COMMAND_EDGES), types, custom=True)
     kept: list[tuple[str, str, str]] = []
     has_manner: set[str] = set()
     for a, b, t in edges:
-        if t in LINK_EDGES:  # from a belief node into a command head (types checked)
+        if t not in ("direction_of", "manner_of"):  # a link: a belief node into a command head
             fits = a in beliefs.ids() and b in heads
         else:  # direction_of / manner_of: an argument into a head that takes it
             fits = a in by_id and b in heads and _takes(by_id[b].text, by_id[a], t)
@@ -359,6 +386,13 @@ def parse_command(text: str, beliefs: Graph) -> CommandAnswer:
     problems += [f"node {n.id}: {n.text!r} is not an argument of a command" for n in loose]
     graph = Graph([n for n in nodes if n not in loose], kept, problems + edge_problems)
     return CommandAnswer(graph, True, text)
+
+
+def _link_into_command(edge: Any, heads: set[str], beliefs: set[str]) -> Any:
+    """``edge`` reversed if it runs from a command head to a belief node (else unchanged)."""
+    if isinstance(edge, dict) and edge.get("from") in heads and edge.get("to") in beliefs:
+        return {**edge, "from": edge["to"], "to": edge["from"]}
+    return edge
 
 
 def _takes(head: str, argument: Node, edge_type: str) -> bool:

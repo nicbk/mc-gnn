@@ -43,7 +43,7 @@ import numpy as np
 
 from mcgnn.graphs import commands as cmd
 from mcgnn.graphs.prompts import BeliefAnswer, CommandAnswer, first_memory
-from mcgnn.graphs.slots import Slot, menu_marks
+from mcgnn.graphs.slots import Slot, menu_closeup
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -75,6 +75,20 @@ def future_frame_steps(step: int, period: int, n_steps: int, n: int = FOOTAGE_FR
     return [ahead[i] for i in idx]
 
 
+def causal_images(
+    clip: ClipInput, steps: list[int]
+) -> tuple[list[npt.NDArray[np.uint8]], list[Slot]]:
+    """The images the belief and choose calls see, and the slots numbered for them.
+
+    The game frames at ``steps``, unmarked; when a menu is open at the last
+    step, a numbered close-up of it follows them (``slots.menu_closeup``).
+    The slots are in the last frame's pixels; empty without a menu.
+    """
+    frames = [clip.frame_at(s) for s in steps]
+    view, slots = menu_closeup(frames[-1], clip.menu_open(steps[-1]))
+    return ([*frames, view] if view is not None else frames), slots
+
+
 def watch_frame_steps(step: int, period: int, n: int = WATCH_FRAMES) -> list[int]:
     """The steps whose frames a System 2 call at ``step`` sees, oldest first.
 
@@ -95,8 +109,9 @@ class ClipInput:
     ``frame_at(step)`` returns the ``(H, W, 3)`` uint8 frame at the start of
     decision step ``step``; ``menu_open(step)`` whether a menu is open then
     (the recordings' ``gui_open``). ``labels`` holds the player's commands at
-    each tick (``clip_commands`` on the clip's labels), for measuring only;
-    None for a simulator clip, which has no action labels. ``source``:
+    each tick (``clip_commands`` on the clip's labels): the footage call's
+    game record, and the measure's reference; None for a simulator clip,
+    which has no action labels. ``source``:
     "recorded" (a training clip) or "simulator" (an evaluation rollout).
     """
 
@@ -227,11 +242,10 @@ def annotate_clips(
         for clip, steps, ahead in zip(active, past_steps, future_steps, strict=True):
             if max(steps) > step:  # the causal calls never see a frame after the tick
                 raise AssertionError(f"{clip.clip_id}: frame after step {step} requested")
-            # Menu slots numbered on every frame shown (Set-of-Mark, mcgnn.graphs.slots).
-            marked = [menu_marks(clip.frame_at(s), clip.menu_open(s)) for s in steps]
-            past.append([frame for frame, _ in marked])
-            slots.append(marked[-1][1])
-            future.append([menu_marks(clip.frame_at(s), clip.menu_open(s))[0] for s in ahead])
+            images, numbered = causal_images(clip, steps)  # frames, then a menu close-up
+            past.append(images)
+            slots.append(numbered)
+            future.append([clip.frame_at(s) for s in ahead])  # footage: frames only
         tasks = [c.task for c in active]
         memory_in = [memories[c.clip_id] for c in active]
         beliefs = engine.beliefs(past, tasks, memory_in)
@@ -243,10 +257,7 @@ def annotate_clips(
         compared: dict[int, list[CommandAnswer]] = {}
         for n in compare_frames:
             fewer = [
-                [
-                    menu_marks(c.frame_at(s), c.menu_open(s))[0]
-                    for s in future_frame_steps(step, period, c.n_steps, n)
-                ]
+                [c.frame_at(s) for s in future_frame_steps(step, period, c.n_steps, n)]
                 for c in active
             ]
             compared[n] = engine.commands(

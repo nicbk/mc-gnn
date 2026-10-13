@@ -71,6 +71,15 @@ DIRECTIONS = ("left", "right", "up", "down", "forward", "back")
 MANNERS = ("slow", "fast")
 VOCABULARY = HEADS + DIRECTIONS + MANNERS  # every text a command subgraph may contain
 TYPE_VOCABULARY = {"command": HEADS, "direction": DIRECTIONS, "manner": MANNERS}
+# Heads that act on a menu; the labels use them only while a menu is open (``period_commands``).
+MENU_HEADS = ("move cursor", "click", "right click", "close inventory")
+# What a head means where the word alone misleads (stage 1: Qwen chose "right click" to mine).
+HEAD_MEANINGS = {
+    "attack": "hit or mine: the left mouse button",
+    "use": "use or place the held item: the right mouse button",
+    "click": "left click a slot",
+    "right click": "right click a slot",
+}
 
 _TURN = ("left", "right", "up", "down")
 # The arguments each head takes: (directions, whether it takes a manner). Heads not

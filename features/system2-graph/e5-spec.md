@@ -49,8 +49,10 @@ decision).
 | Memory size: "up to 512 tokens", which the user later called arbitrary and allowed to grow if useful. Now 300 words (≤ 512 tokens as measured); stage 1's memories reach 113 words | user; the word count is the agent's | built (`prompts.MEMORY_MAX_WORDS`) |
 | Qwen is prompted to keep where it has looked and where things went (user), plus progress and its plan (agent) | user + agent | built (belief prompt) |
 | First tick: memory is the task plus "I have just started, so there are no earlier screenshots yet" — "for now, as long as it is sufficient" | user | built (`prompts.first_memory`); see "Open" |
+| Hallucinated beliefs must be addressed (stage 1: a bow the player did not hold, a plank "just placed" at the first tick) | user, 2026-10-13 | built as prompt guidance (agent's wording): name only what is seen or remembered, the held item is the highlighted hotbar slot; the first memory adds "I know nothing of what happened before". Checked by the review |
 | A missing or invalid memory keeps the previous one (never wiped) | agent fix, reported to the user | built, tested |
-| Menu slots numbered on the images (Set-of-Mark), allowed for initial performance | user | built (`graphs/slots.py`) |
+| Menu slots numbered for Qwen (Set-of-Mark), allowed for initial performance | user | built (`graphs/slots.py`) |
+| The numbers must not hide the slots' contents (numbers drawn on the 640×360 frame covered them: a major problem) | user, 2026-10-13 | built: the game frames stay unmarked, and a numbered close-up of the menu (3× larger, small corner labels) follows them in the belief and choose calls (`slots.closeup`; agent's design) |
 | Slot numbering only when a menu is open | agent | built |
 | Decoding: greedy looped; try the model card's instruct settings and thinking mode, each against greedy | user | built (`vllm_engine.DECODINGS`) |
 | Instruct is used: belief answers 97% valid, none looping. Thinking was stopped by the stop rule (half its answers never finished reasoning within 3,000 tokens) and would cost several times more | agent recommendation after stage 1; the user approved running instruct only | built |
@@ -62,14 +64,14 @@ decision).
 | Two kinds of node: belief nodes (causal: task levels, objects, where they are, what just happened) and command nodes (reflexive actions, above all camera moves) | user | built |
 | Fine-grained nodes: words or very short phrases, connected so structure carries how information flows between levels | user | built; the 4-word limit is the agent's, and longer text is kept and flagged (`schema.MAX_TEXT_WORDS`) |
 | Each node is embedded by the frozen text embedder | user | not built (System 1 data) |
-| Open vocabulary: node text is free (any mob, item, block, place), embedded on the fly; only node and edge types are fixed | agent, answering the user's question; awaiting confirmation | parsing built; embedding not built |
-| Belief node types: task, subgoal, object, property, location, event (the schema as built, kept by the user if flexible enough for other and harder tasks) | user | built (`schema.BELIEF_TYPES`) |
-| `concept`: a catch-all node type for things that fit no other type | agent (added with `relates`) | built |
+| Open vocabulary: node text is free (any mob, item, block, place), embedded on the fly | user, 2026-10-13 | parsing built; embedding not built |
+| **Soft schema:** the default node and edge types are encouraged for consistency, but where none fits Qwen may write its own short type (a word or two) for a node or an edge; System 1 embeds the type words with the text embedder, so a custom type keeps its meaning | user, 2026-10-13 | parsing built (`schema.CUSTOM_TYPE_WORDS`, `custom=True`); embedding not built |
+| Default belief node types: task, subgoal, object, property, location, event (the schema as built, kept by the user if flexible enough for other and harder tasks) | user | built (`schema.BELIEF_TYPES`) |
+| *(Superseded by the soft schema: the `concept` node type and `relates` edges with labels.)* | — | removed |
 | Subgoal hierarchies: subgoals may have subgoals (`has_part`) and an order (`then`), and a status as a property ("done", "next"); Qwen marks a finished subgoal done or drops it and adds the next | user (the flexibility); agent (these edges and the prompt) | built |
 | Edges run along the flow task → subgoal → object → command (→ action) | user ("reverse them") | built (`schema.py`) |
 | Describing nodes point into what they describe (property, location, event, direction, manner) | agent's reading of "reverse them" (reversing these would cut them off from the action) | built |
-| Which node types each edge may join | agent's table implementing the flow | built (`schema.EDGE_ENDS`), awaiting review |
-| `relates`: any other relation, with a short free-text label | user | built (`schema.LABELLED_EDGES`) |
+| Which node types each default edge type is meant to join: an edge that fits only reversed is reversed (stage 1: 40 of 104 dropped edges were simply backwards); one that fits neither way is kept, its type word carrying the meaning (e.g. "needs" between two objects: an ingredient) | agent's table; the keep-rule follows the user's soft schema | built (`schema.EDGE_ENDS`), awaiting review |
 | Not necessarily a DAG: cycles allowed where Qwen judges feedback useful; self-loops dropped | user | built, tested |
 | Modifiers are nodes pointing to commands ("fast" → "turn camera") | user | built |
 | Commands are linked into the belief graph (intricate graph), not only to the action node | user | built (`LINK_EDGES`) |
@@ -84,6 +86,9 @@ decision).
 | The causal choice compared with what the player did measures imitation of that player, not the quality of evaluation commands (a good command can differ from the player's); that quality is shown online | user, 2026-10-13 | reported, not gated |
 | A fixed command vocabulary, so evaluation commands are phrases System 1 has seen | agent | built (`commands.HEADS`), awaiting review |
 | Only some heads take arguments (camera and cursor: direction and manner; walk: direction); at most one manner per head; a node's text must be in its type's vocabulary | agent | built (`commands.HEAD_ARGUMENTS`, `prompts.parse_command`), awaiting review |
+| The vocabulary as listed for Qwen says a turn may take two directions, which heads act in a menu, and what "attack" (hit or mine) and "use" mean (stage 1: up/down dropped from two-direction turns; "right click" chosen to mine) | agent fix after stage 1 | built (`commands.MENU_HEADS`, `HEAD_MEANINGS`) |
+| Evaluation commands should look like training commands: the choose call asks for every action of the next second, as the game would record it (training commands follow the record: 2 per tick; the causal choice gave 1) | user, 2026-10-13 | built (`prompts.COMMAND_MODES`) |
+| Links into a command may also use a custom type; a link written from the command to the belief is reversed | agent, following the soft schema | built |
 | Measure: Qwen's commands should generally track what the player did, not reproduce the labels' exact combinations | user | built (`graphs/tracking.py`) |
 | How: 7 per-action channels scored by balanced accuracy against chance (1/k). With the record given, the footage score shows whether Qwen follows the record | agent | built, awaiting review |
 | Training commands are compared with evaluation commands (commands per tick, empty share, head shares), so a mismatch shows before System 1 trains on it | agent (the risk the user's record design raises) | built (`graph_annotate.train_against_eval`) |
@@ -127,8 +132,8 @@ or the measure.
   and the 3 rollouts (`STAGE1_SIM`, 24 steps each).
 - **Task sentences:** "Kill a sheep.", "Make …" for crafting and smelting.
 - **Prompt wording,** including the examples Qwen copies the format from.
-- **Parsing:** at most 40 nodes per graph (more are cut); a `relates` edge
-  without a label of at most 4 words is dropped; boxes clipped to the image;
+- **Parsing:** at most 40 nodes per graph (more are cut); custom types of at
+  most 3 words; boxes clipped to the image;
   the command call is shown the belief graph without boxes.
 - **The labels' command thresholds,** used only to measure: camera turn
   ≥ 15°, slow < 30°, fast ≥ 60°; keys held ≥ half the second; attack ≥ 25%;

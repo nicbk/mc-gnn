@@ -34,6 +34,7 @@ from mcgnn.graphs.annotate import (
     future_frame_steps,
     watch_frame_steps,
 )
+from mcgnn.graphs.schema import BELIEF_EDGES
 from mcgnn.graphs.tracking import channel_scores
 
 if TYPE_CHECKING:
@@ -103,10 +104,36 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "links_per_tick_mean": round(float(np.mean(links)), 2) if links else 0.0,
         "ticks_with_written_commands_linked": f"{linked_any}/{len(with_commands)}",
         "menu_ticks_with_slots": sum(bool(r["slots"]) for r in rows),
+        "edge_direction": edge_direction(rows),
         "tracking": {kind: tracking(rows, kind) for kind in _command_kinds(rows)},
         "train_against_eval": train_against_eval(rows),
         "by_source": by_source(rows),
         "top_problems": problems.most_common(12),
+    }
+
+
+def edge_direction(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """How often Qwen wrote edges against the flow, before the parser reversed them.
+
+    The parser reverses a default-type edge that fits only the other way
+    round and a link written from a command into a belief. Their share shows
+    whether Qwen follows the direction rule itself (user, 2026-10-13); custom
+    edges cannot be checked this way, so this share stands in for them.
+    """
+    beliefs = [r for r in rows if r["belief_valid"]]
+    reversed_belief = sum("reversed" in p for r in beliefs for p in r["belief"]["problems"])
+    default = sum(e["type"] in BELIEF_EDGES for r in beliefs for e in r["belief"]["edges"])
+    written = [r for r in rows if r["written_valid"]]
+    reversed_links = sum("link reversed" in p for r in written for p in r["written"]["problems"])
+    links = sum(e["type"] not in ARGUMENT_EDGES for r in written for e in r["written"]["edges"])
+    custom = sum(e["type"] not in BELIEF_EDGES for r in beliefs for e in r["belief"]["edges"])
+    return {
+        "belief_default_edges": default,
+        "belief_reversed": reversed_belief,
+        "belief_reversed_share": round(reversed_belief / max(default, 1), 3),
+        "belief_custom_edges": custom,
+        "footage_links": links,
+        "footage_links_reversed": reversed_links,
     }
 
 

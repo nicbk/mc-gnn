@@ -38,6 +38,7 @@ from mcgnn.graphs.schema import (
     BELIEF_TYPES,
     COMMAND_EDGES,
     COMMAND_TYPES,
+    EDGE_ENDS,
     LINK_EDGES,
     MAX_TEXT_WORDS,
     Graph,
@@ -83,6 +84,14 @@ the top to 1000 at the bottom). If it is on a numbered slot of the close-up, giv
 
 # The schema is soft (user, 2026-10-13): the listed types keep graphs consistent, and Qwen
 # may name its own type where none fits; System 1 embeds type words like node text.
+# One rule for every edge, default or custom (user, 2026-10-13: Qwen should get directions
+# right itself, not rely on the parser reversing default types).
+EDGE_DIRECTION = (
+    "Every edge, including any of your own type, points the way information flows toward "
+    "what to do: from the more general to the more specific (task to subgoal to object to "
+    "command), and from a node that describes or affects another into that node."
+)
+
 CUSTOM_TYPES = (
     "Use these types whenever one fits, so your graphs stay consistent. If none fits, write "
     "your own type: a word or two."
@@ -101,10 +110,8 @@ Write what you believe now, as a graph of short nodes (a word or a phrase of at 
 breaks down and what matters for it right now. Name only what you can see in these \
 images or know from your memory; if unsure, leave it out. The item you hold is the one in \
 the highlighted slot of the hotbar at the bottom of the screen. Never guess what will \
-happen next. Edges point from the task toward what to do: from a task piece to its \
-subgoals, from a subgoal to the objects it acts on, and from a describing node into what \
-it describes. A subgoal may have subgoals of its own; when one is achieved, mark it \
-"done" (a property) or leave it out, and add the next.
+happen next. {direction} A subgoal may have subgoals of its own; when one is achieved, \
+mark it "done" (a property) or leave it out, and add the next.
 
 Node types:
 {types}
@@ -168,7 +175,8 @@ COMMAND_MODES = {
 RECORD_SENTENCE = " The game's record of the keys and mouse you used over this second: {did}."
 RECORD_ASK = (
     "Write the commands that describe what you did over this second, from the screenshots "
-    "and the game's record."
+    "and the game's record. Keep every action in the record, with all of its directions "
+    '(a turn "right down" is one "turn camera" with both "right" and "down").'
 )
 
 COMMAND_EXAMPLE = (
@@ -203,6 +211,23 @@ def _vocabulary_text() -> str:
     return "\n".join(lines)
 
 
+def _edge_bullets(table: dict[str, str]) -> str:
+    """Edge types with their direction spelled out: ``- "name": from types → to types: meaning``.
+
+    The ends come from ``schema.EDGE_ENDS``, the table the parser checks, so
+    the prompt and the check cannot disagree.
+    """
+
+    def ends(types: tuple[str, ...] | None) -> str:
+        return "anything" if types is None else " or ".join(types)
+
+    lines = []
+    for name, meaning in table.items():
+        sources, targets = EDGE_ENDS[name]
+        lines.append(f'- "{name}": {ends(sources)} → {ends(targets)}: {meaning}')
+    return "\n".join(lines)
+
+
 def _bullets(table: dict[str, str]) -> str:
     return "\n".join(f'- "{name}": {meaning}' for name, meaning in table.items())
 
@@ -215,7 +240,8 @@ def belief_text(task: str, memory: str, n_images: int) -> str:
         memory=memory,
         max_words=MAX_TEXT_WORDS,
         types=_TYPES_TEXT,
-        edges=_bullets(BELIEF_EDGES),
+        direction=EDGE_DIRECTION,
+        edges=_edge_bullets(BELIEF_EDGES),
         custom=CUSTOM_TYPES,
         memory_words=MEMORY_MAX_WORDS,
     )
@@ -259,7 +285,7 @@ def command_text(
             raise ValueError("only the footage call is given the game's record")
         did = "; ".join(c.phrase() for c in record) or "nothing"
         record_text, ask = RECORD_SENTENCE.format(did=did), RECORD_ASK
-    links = _bullets({k: v for k, v in COMMAND_EDGES.items() if k in LINK_EDGES})
+    links = _edge_bullets({k: v for k, v in COMMAND_EDGES.items() if k in LINK_EDGES})
     return COMMAND_PROMPT.format(
         n=n_images,
         frames=frames,
@@ -365,7 +391,13 @@ def parse_command(text: str, beliefs: Graph) -> CommandAnswer:
     types = {n.id: n.type for n in nodes} | {n.id: n.type for n in beliefs.nodes}
     raw_edges = obj.get("edges")
     if isinstance(raw_edges, list):  # a link written from the command to a belief: reverse it
-        raw_edges = [_link_into_command(e, heads, beliefs.ids()) for e in raw_edges]
+        flipped = [_link_into_command(e, heads, beliefs.ids()) for e in raw_edges]
+        problems += [
+            f"edge {e['to']} -> {e['from']}: link reversed into the command"
+            for e, f in zip(raw_edges, flipped, strict=True)
+            if f is not e
+        ]
+        raw_edges = flipped
     edges, edge_problems = parse_edges(raw_edges, tuple(COMMAND_EDGES), types, custom=True)
     kept: list[tuple[str, str, str]] = []
     has_manner: set[str] = set()

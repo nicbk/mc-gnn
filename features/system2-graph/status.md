@@ -1366,3 +1366,15 @@
   - Review sheets: the close-up drawn in the frame's corner; rollouts say
     they have no labels.
   - **Tests:** 180 pass; ruff clean; data keys unchanged.
+- **2026-10-13 (edge directions and up/down; built, free; not launched):**
+  - **User:** Qwen should get edge directions right itself, custom edges
+    included, rather than the parser reversing default types; and the
+    up/down misses must be addressed.
+  - **Built:** one direction rule for every edge in the belief prompt
+    (`EDGE_DIRECTION`); each default edge listed with its ends, generated
+    from `EDGE_ENDS` so prompt and check agree; reversed links noted;
+    `edge_direction` in the summary. Footage prompt: "Keep every action in
+    the record, with all of its directions".
+  - **Baseline** (stage 1's answers re-parsed): 39 of 508 default-type
+    belief edges reversed (7.7%); 20 of 255 footage links reversed (7.8%).
+  - **Tests:** 183 pass; ruff clean.

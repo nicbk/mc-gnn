@@ -658,3 +658,41 @@ def test_channel_scores_have_known_answers():
     assert half["recall"] == {"yes": 0.5, "no": round(5 / 6, 3)}
     assert half["balanced_accuracy"] == round((0.5 + 5 / 6) / 2, 3)
     assert channel_scores([])["attack"]["balanced_accuracy"] is None
+
+
+def test_the_prompt_spells_out_every_edge_direction_and_one_rule_for_all():
+    text = prompts.belief_text("Kill a sheep.", "m", 3)
+    assert prompts.EDGE_DIRECTION in text  # the rule covers custom edges too
+    assert '- "property_of": property → object or subgoal or task:' in text
+    assert '- "targets": task or subgoal → object:' in text
+    links = prompts.command_text("Kill a sheep.", _beliefs(), "choose", 3)
+    assert '- "guides": object → command:' in links
+
+
+def test_the_record_request_keeps_every_direction():
+    record = [cmd.Command("turn camera", ("right", "down"), "fast")]
+    text = prompts.command_text("Kill a sheep.", _beliefs(), "footage", 6, record)
+    assert "turn camera right down fast" in text
+    assert "Keep every action in the record, with all of its directions" in text
+
+
+def test_reversed_edges_are_counted_for_the_direction_measure():
+    from mcgnn.stages.graph_annotate import edge_direction
+
+    belief = prompts.parse_belief(json.dumps({
+        "nodes": [{"id": "n1", "type": "subgoal", "text": "kill"},
+                  {"id": "n2", "type": "object", "text": "sheep"}],
+        "edges": [{"from": "n2", "to": "n1", "type": "targets"}], "memory": "m",
+    }), 640, 360)  # fmt: skip
+    written = prompts.parse_command(json.dumps({
+        "nodes": [{"id": "c1", "type": "command", "text": "attack"}],
+        "edges": [{"from": "c1", "to": "n2", "type": "guides"}],
+    }), belief.graph)  # fmt: skip
+    assert written.graph.edges == [("n2", "c1", "guides")]
+    row = {
+        "belief_valid": True, "belief": belief.graph.to_json(),
+        "written_valid": True, "written": written.graph.to_json(),
+    }  # fmt: skip
+    d = edge_direction([row])
+    assert (d["belief_default_edges"], d["belief_reversed"]) == (1, 1)
+    assert (d["footage_links"], d["footage_links_reversed"]) == (1, 1)

@@ -138,7 +138,8 @@ class _Engine:
 
     def commands(self, tasks, beliefs, images, mode, kind=None, records=None):
         assert (records is not None) == (mode == "footage")  # only footage gets the record
-        most = 3 if mode == "choose" or kind == "footage_3" else 6
+        # choose: 3 frames and the lettered close-up; footage: up to 6 frames, no close-up
+        most = {"choose": 4, "footage_3": 3}.get(kind or mode, 6)
         assert all(1 <= len(frames) <= most for frames in images)
         self._count(kind or mode, len(beliefs))
         return [prompts.parse_command(COMMAND_ANSWER, b) for b in beliefs]

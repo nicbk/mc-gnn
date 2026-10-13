@@ -566,31 +566,74 @@ def _menu_frame(cols: int = 9, rows: int = 2, x0: int = 100, y0: int = 80) -> np
     return frame
 
 
-def test_slots_are_found_numbered_in_reading_order():
+def test_slot_labels_are_letters_hotbar_first():
+    from mcgnn.graphs.slots import HOTBAR_SLOTS, slot_label
+
+    assert [slot_label(i) for i in range(HOTBAR_SLOTS)] == list(cmd.HOTBAR_LETTERS)
+    assert [slot_label(i) for i in (9, 25, 26, 27, 52)] == ["J", "Z", "AA", "AB", "BA"]
+
+
+def test_menu_slots_are_lettered_with_the_bottom_row_as_the_hotbar():
     from mcgnn.graphs.slots import detect, slot_at
 
     slots = detect(_menu_frame())
     assert len(slots) == 18
-    assert [(s.number, s.x, s.y) for s in slots[:2]] == [(1, 100, 80), (2, 118, 80)]
-    assert (slots[9].x, slots[9].y) == (100, 98)  # second row starts at 10
-    assert slot_at(slots, 109.0, 89.0).number == 1  # the covered slot is still found
+    # Reading order; the top row from J, the bottom row (the hotbar) A to I.
+    assert [(s.label, s.x, s.y) for s in slots[:2]] == [("J", 100, 80), ("K", 118, 80)]
+    assert [s.label for s in slots[9:]] == list("ABCDEFGHI")
+    assert (slots[9].x, slots[9].y) == (100, 98)
+    assert slot_at(slots, 109.0, 89.0).label == "J"  # the covered slot is still found
     assert slot_at(slots, 50.0, 50.0) is None
 
 
-def test_menu_closeup_only_with_an_open_menu_and_enough_slots():
-    from mcgnn.graphs.slots import CLOSEUP_SCALE, menu_closeup
+def test_a_hidden_hotbar_slot_does_not_shift_the_letters_and_a_stray_one_is_not_lettered():
+    from mcgnn.graphs.slots import _letter_menu
+
+    top = [(100 + 18 * c, 80, 18) for c in range(9)]
+    bottom = [(100 + 18 * c, 98, 18) for c in range(9) if c != 2]  # C hidden by the cursor
+    stray = (20, 98, 18)  # a recipe-book tab on the hotbar's row, far to the left
+    slots = _letter_menu([top, [stray, *bottom]])
+    by_x = {(s.x, s.y): s.label for s in slots}
+    assert [by_x[(x, 98)] for x, _, _ in bottom] == list("ABDEFGHI")
+    assert by_x[(20, 98)] not in cmd.HOTBAR_LETTERS
+    # One row alone (no columns to check against): no hotbar letters.
+    assert [s.label for s in _letter_menu([top])][:2] == ["J", "K"]
+
+
+def _hud_frame(scale: int = 1) -> np.ndarray:
+    """A frame with Minecraft's HUD hotbar outline at the bottom, centred, at GUI ``scale``."""
+    frame = np.full((360, 640, 3), 120, dtype=np.uint8)
+    w = 182 * scale
+    frame[-1, 320 - w // 2 : 320 + w // 2] = 1
+    return frame
+
+
+def test_the_hud_hotbar_scale_is_measured_and_kept_when_not_found():
+    from mcgnn.graphs.slots import hud_hotbar, hud_scale
+
+    assert hud_scale([_hud_frame()]) == 1.0
+    assert hud_scale([_hud_frame(2)]) == 2.0
+    dark = np.zeros((360, 640, 3), dtype=np.uint8)  # the outline merges with a dark scene
+    assert hud_scale([dark], previous=0.67) == 0.67
+    slots = hud_hotbar(_hud_frame(), 1.0)
+    assert [s.label for s in slots] == list("ABCDEFGHI")
+    assert [(s.x, s.y, s.size) for s in slots[:2]] == [(230, 339, 20), (250, 339, 20)]
+
+
+def test_the_closeup_is_the_menu_with_one_open_else_the_hotbar():
+    from mcgnn.graphs.slots import CLOSEUP_SCALE, slot_closeup
 
     frame = _menu_frame()
-    view, slots = menu_closeup(frame, menu_open=False)
-    assert view is None
-    assert slots == []
-    view, slots = menu_closeup(frame, menu_open=True)
+    view, slots = slot_closeup(frame, menu_open=False)
+    assert [s.label for s in slots] == list("ABCDEFGHI")  # the HUD hotbar
+    assert view.shape[1] > 9 * 20 * CLOSEUP_SCALE
+    view, slots = slot_closeup(frame, menu_open=True)
     assert len(slots) == 18
     # The close-up spans the slots (2 rows × 9 of 18 px, plus margins), enlarged.
     assert view.shape[0] > 2 * 18 * CLOSEUP_SCALE
     assert view.shape[1] > 9 * 18 * CLOSEUP_SCALE
-    _, none = menu_closeup(_menu_frame(cols=4, rows=1), menu_open=True)
-    assert none == []  # 4 slots are not a menu
+    _, few = slot_closeup(_menu_frame(cols=4, rows=1), menu_open=True)
+    assert [s.label for s in few] == list("ABCDEFGHI")  # 4 slots are not a menu: the hotbar
 
 
 def test_the_closeup_leaves_each_slot_mostly_uncovered():
@@ -601,7 +644,7 @@ def test_the_closeup_leaves_each_slot_mostly_uncovered():
     slots = detect(frame)
     view = closeup(frame, slots)
     k = CLOSEUP_SCALE
-    s = slots[0]  # slot 1 carries an item (brown); count the item pixels still visible
+    s = slots[0]  # this slot carries an item (brown); count the item pixels still visible
     x0 = min(t.x for t in slots) - CLOSEUP_MARGIN
     y0 = min(t.y for t in slots) - CLOSEUP_MARGIN
     cell = view[(s.y - y0) * k : (s.y - y0 + s.size) * k, (s.x - x0) * k : (s.x - x0 + s.size) * k]
@@ -609,7 +652,15 @@ def test_the_closeup_leaves_each_slot_mostly_uncovered():
     assert item > 0.55  # the label covers a corner; most of the item stays visible
 
 
-def test_annotation_numbers_slots_only_on_menu_steps():
+def test_small_slots_are_enlarged_more():
+    from mcgnn.graphs.slots import CLOSEUP_SLOT_PX, Slot, closeup
+
+    frame = np.zeros((360, 640, 3), dtype=np.uint8)
+    view = closeup(frame, [Slot("A", 100, 100, 13)])  # GUI scale 2/3
+    assert view.shape[0] >= CLOSEUP_SLOT_PX
+
+
+def test_annotation_letters_the_hotbar_and_the_menu():
     def frame_at(step):
         return _menu_frame() if step >= 5 else np.zeros((360, 640, 3), dtype=np.uint8)
 
@@ -619,9 +670,39 @@ def test_annotation_numbers_slots_only_on_menu_steps():
                           np.zeros(10, dtype=np.uint8), 5),
     )  # fmt: skip
     records = annotate_clips([clip], _FakeEngine(), 5)
-    assert records[0].slots == []
+    assert [s.label for s in records[0].slots] == list("ABCDEFGHI")  # no menu: the hotbar
+    assert not records[0].menu
     assert len(records[1].slots) == 18
-    assert records[1].to_json()["slots"][0] == [1, 100, 80, 18]
+    assert records[1].menu
+    assert records[1].to_json()["slots"][0] == ["J", 100, 80, 18]
+
+
+def test_slots_are_letters_and_unshown_ones_are_dropped():
+    from mcgnn.graphs.schema import keep_shown_slots
+
+    text = json.dumps({
+        "nodes": [
+            {"id": "n1", "type": "object", "text": "sword", "slot": "b"},
+            {"id": "n2", "type": "object", "text": "log", "slot": 16},
+            {"id": "n3", "type": "object", "text": "sheep", "slot": "Q"},
+        ],
+        "edges": [], "memory": "m",
+    })  # fmt: skip
+    graph = prompts.parse_belief(text, 640, 360).graph
+    assert [n.slot for n in graph.nodes] == ["B", None, "Q"]
+    assert "node n2: bad slot" in graph.problems  # a number is no slot any more
+    keep_shown_slots(graph, set("ABCDEFGHI"))
+    assert [n.slot for n in graph.nodes] == ["B", None, None]
+    assert "node n3: slot Q not shown" in graph.problems
+
+
+def test_hotbar_commands_use_the_slot_letters():
+    from mcgnn.graphs.slots import slot_label
+
+    assert "select hotbar C" in cmd.HEADS
+    assert tuple(slot_label(i) for i in range(9)) == cmd.HOTBAR_LETTERS
+    vocabulary = prompts.command_text("Kill a sheep.", _beliefs(), "choose", 3)
+    assert '"select hotbar A" to "select hotbar I" hold the item' in vocabulary
 
 
 # -- tracking against the labels -------------------------------------------------------------------

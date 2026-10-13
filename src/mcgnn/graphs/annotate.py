@@ -43,7 +43,8 @@ import numpy as np
 
 from mcgnn.graphs import commands as cmd
 from mcgnn.graphs.prompts import BeliefAnswer, CommandAnswer, first_memory
-from mcgnn.graphs.slots import Slot, menu_closeup
+from mcgnn.graphs.schema import keep_shown_slots
+from mcgnn.graphs.slots import Slot, hud_scale, slot_closeup
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -76,17 +77,23 @@ def future_frame_steps(step: int, period: int, n_steps: int, n: int = FOOTAGE_FR
 
 
 def causal_images(
-    clip: ClipInput, steps: list[int]
-) -> tuple[list[npt.NDArray[np.uint8]], list[Slot]]:
-    """The images the belief and choose calls see, and the slots numbered for them.
+    clip: ClipInput, steps: list[int], scale: float = 1.0
+) -> tuple[list[npt.NDArray[np.uint8]], list[Slot], float]:
+    """The images the belief and choose calls see, the slots lettered for them, the GUI scale.
 
-    The game frames at ``steps``, unmarked; when a menu is open at the last
-    step, a numbered close-up of it follows them (``slots.menu_closeup``).
-    The slots are in the last frame's pixels; empty without a menu.
+    The game frames at ``steps``, unmarked, then a lettered close-up
+    (``slots.slot_closeup``): of the menu when one is open at the last step,
+    else of the hotbar. The slots are in the last frame's pixels. ``scale``
+    is the hotbar's GUI scale measured so far in this clip; it is measured
+    again on these frames (``slots.hud_scale``, kept if not found there) and
+    returned for the next tick. Only frames at ``steps`` are looked at.
     """
     frames = [clip.frame_at(s) for s in steps]
-    view, slots = menu_closeup(frames[-1], clip.menu_open(steps[-1]))
-    return ([*frames, view] if view is not None else frames), slots
+    menu = clip.menu_open(steps[-1])
+    hud = [f for f, s in zip(frames, steps, strict=True) if not clip.menu_open(s)]
+    scale = hud_scale(hud, previous=scale)
+    view, slots = slot_closeup(frames[-1], menu, scale)
+    return [*frames, view], slots, scale
 
 
 def watch_frame_steps(step: int, period: int, n: int = WATCH_FRAMES) -> list[int]:
@@ -165,7 +172,8 @@ class TickRecord:
     written: CommandAnswer  # from footage: the training commands
     chosen: CommandAnswer  # by choice, causally: what evaluation would get
     labels: list[cmd.Command] | None  # what the player did, from the labels (measuring only)
-    slots: list[Slot]  # numbered on the tick's own (last causal) frame; empty outside menus
+    slots: list[Slot]  # lettered on the tick's own (last causal) frame: the hotbar's or a menu's
+    menu: bool  # whether a menu was open at the tick (else the slots are the HUD hotbar's)
     # Footage calls with other frame counts, for comparison only: {frames: answer}.
     compared: dict[int, CommandAnswer] = field(default_factory=dict)
 
@@ -202,7 +210,8 @@ class TickRecord:
                 "chosen": [c.to_json() for c in chosen],
                 "labels": [c.to_json() for c in self.labels or []],
             },
-            "slots": [[s.number, s.x, s.y, s.size] for s in self.slots],
+            "slots": [[s.label, s.x, s.y, s.size] for s in self.slots],
+            "menu": self.menu,
             "raw": {
                 "belief": self.belief.text,
                 "written": self.written.text,
@@ -231,6 +240,7 @@ def annotate_clips(
     on each record for comparison only (never the training commands).
     """
     memories = {c.clip_id: first_memory(c.task) for c in clips}
+    scales = {c.clip_id: 1.0 for c in clips}  # the hotbar's GUI scale, measured as frames come
     records: list[TickRecord] = []
     n_ticks = max((c.n_steps + period - 1) // period for c in clips) if clips else 0
     for k in range(n_ticks):
@@ -238,17 +248,23 @@ def annotate_clips(
         active = [c for c in clips if step < c.n_steps]
         past_steps = [watch_frame_steps(step, period) for _ in active]
         future_steps = [future_frame_steps(step, period, c.n_steps) for c in active]
-        past, future, slots = [], [], []
+        past, future, slots, menus = [], [], [], []
         for clip, steps, ahead in zip(active, past_steps, future_steps, strict=True):
             if max(steps) > step:  # the causal calls never see a frame after the tick
                 raise AssertionError(f"{clip.clip_id}: frame after step {step} requested")
-            images, numbered = causal_images(clip, steps)  # frames, then a menu close-up
+            # frames, then the lettered close-up (menu or hotbar)
+            images, lettered, scales[clip.clip_id] = causal_images(
+                clip, steps, scales[clip.clip_id]
+            )
             past.append(images)
-            slots.append(numbered)
+            slots.append(lettered)
+            menus.append(clip.menu_open(steps[-1]))
             future.append([clip.frame_at(s) for s in ahead])  # footage: frames only
         tasks = [c.task for c in active]
         memory_in = [memories[c.clip_id] for c in active]
         beliefs = engine.beliefs(past, tasks, memory_in)
+        for belief, lettered in zip(beliefs, slots, strict=True):
+            keep_shown_slots(belief.graph, {s.label for s in lettered})
         graphs = [b.graph for b in beliefs]
         # The footage call gets the labels as the game's record (user, 2026-10-13).
         game_records = [c.labels.ticks[k] if c.labels is not None else None for c in active]
@@ -283,6 +299,7 @@ def annotate_clips(
                     chosen[i],
                     clip.labels.ticks[k] if clip.labels is not None else None,
                     slots[i],
+                    menus[i],
                     {n: answers[i] for n, answers in compared.items()},
                 )
             )

@@ -103,13 +103,26 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "belief_nodes_max": max(nodes, default=0),
         "links_per_tick_mean": round(float(np.mean(links)), 2) if links else 0.0,
         "ticks_with_written_commands_linked": f"{linked_any}/{len(with_commands)}",
-        "menu_ticks_with_slots": sum(bool(r["slots"]) for r in rows),
+        "menu_ticks": sum(bool(r.get("menu")) for r in rows),
+        # Slots Qwen named, in a menu or on the hotbar, and those dropped as not shown.
+        "slots_named": slots_named(rows),
         "edge_direction": edge_direction(rows),
         "tracking": {kind: tracking(rows, kind) for kind in _command_kinds(rows)},
         "train_against_eval": train_against_eval(rows),
         "by_source": by_source(rows),
         "top_problems": problems.most_common(12),
     }
+
+
+def slots_named(rows: list[dict[str, Any]]) -> dict[str, int]:
+    """Belief nodes on a lettered slot, in menus and outside, and slots dropped as not shown."""
+    named = {"menu": 0, "hotbar": 0, "not_shown": 0}
+    for r in rows:
+        for node in r["belief"]["nodes"]:
+            if node.get("slot") is not None:
+                named["menu" if r.get("menu") else "hotbar"] += 1
+        named["not_shown"] += sum("not shown" in p for p in r["belief"]["problems"])
+    return named
 
 
 def edge_direction(rows: list[dict[str, Any]]) -> dict[str, Any]:

@@ -1,12 +1,24 @@
-"""Numbered menu slots (Set-of-Mark) for System 2 in menus (E5; user decision 2026-10-13).
+"""Lettered slots (Set-of-Mark) for System 2: the hotbar always, and an open menu (E5).
 
 Qwen cannot locate menu slots by coordinates: in E2b its answers for the
 crafting result slot did not move with the slot at all (slope about 0,
 status.md). Set-of-Mark prompting (Yang et al., arXiv 2310.11441) instead
-marks regions on the image with numbers and lets the model answer a number.
-Here the regions are Minecraft's menu slots, found by their drawn border, and
-Qwen's object nodes name the slot an item is on (``Node.slot``). System 1 then
-gets the slot's exact patches.
+marks regions on the image and lets the model answer a mark. Here the
+regions are Minecraft's slots, and Qwen's object nodes name the slot an item
+is on (``Node.slot``). System 1 then gets the slot's exact patches.
+
+**Letters, not numbers** (user, 2026-10-13). Numbered slots were confused
+with the stack counts Minecraft draws on them (stage 1: "oak log [16]", 16
+being a count), and Qwen named "slot 1" for things outside any menu. A slot
+is marked with letters (``slot_label``), which no count can look like.
+
+**The hotbar is lettered A to I at all times** (user, 2026-10-13), so Qwen
+can name the held item's slot and the slot the player switches to, and the
+command for switching names the same letter (``commands.HOTBAR_LETTERS``).
+Without a menu, a close-up of the HUD hotbar (``hud_hotbar``) follows the
+frames; in a menu, the menu's own hotbar row (its bottom row) carries the
+same letters A to I (``_letter_menu``), and every other slot gets a letter
+from J on, in reading order.
 
 **What a slot looks like** (measured on recorded 640×360 crafting frames,
 2026-10-13): an 18-pixel square at GUI scale 1 with a bevelled border: a
@@ -15,18 +27,18 @@ column (about 250), each a 17-pixel run, around a grey interior (about 135)
 that an item icon may cover completely. The border is therefore detected,
 not the interior. Other GUI scales repeat the pattern ``scale`` times larger.
 
-``detect`` returns the slots in reading order (top to bottom, then left to
-right), numbered from 1. **Qwen is shown the numbers on a close-up, never on
-the game frame** (user, 2026-10-13: numbers drawn on the 640×360 frame
-covered the slots' contents). A slot is about 18 pixels there, smaller than
-one of Qwen's image tokens (about 32×32 pixels), so digits small enough to
-leave the item visible would be unreadable. ``closeup`` crops the menu,
-enlarges it ``CLOSEUP_SCALE``× and numbers each slot in a small corner
-label, so both the item and its number are legible; the game frames stay
-unmarked. Both System 2 at evaluation and the annotation of training clips
-call ``menu_marks``, so the marks are the same in both.
+``detect`` returns a menu's slots in reading order (top to bottom, then left
+to right), lettered. **Qwen is shown the letters on a close-up, never on the
+game frame** (user, 2026-10-13: marks drawn on the 640×360 frame covered the
+slots' contents). A slot is about 18 pixels there, smaller than one of
+Qwen's image tokens (about 32×32 pixels), so a mark small enough to leave
+the item visible would be unreadable. ``closeup`` crops the slots, enlarges
+them ``CLOSEUP_SCALE``× and letters each slot in a small corner label, so
+both the item and its letter are legible; the game frames stay unmarked.
+Both System 2 at evaluation and the annotation of training clips call
+``slot_closeup``, so the marks are the same in both.
 
-**Only when a menu is open.** Border-like edges occur in the world (white
+**Menu slots only when a menu is open.** Border-like edges occur in the world (white
 wool or birch bark against a dark background), so slots are looked for only
 when the game reports an open menu: the recordings' ``gui_open`` state, the
 simulator's ``isGuiOpen``.
@@ -43,6 +55,7 @@ clip, whose true result-slot click is known:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -59,11 +72,28 @@ SCALES = (1, 2)  # GUI scales searched; the one with the most slots wins
 ROW_TOLERANCE = 6  # px: slots whose tops differ by less are on the same row
 
 
+HOTBAR_SLOTS = 9
+
+
+def slot_label(index: int) -> str:
+    """The letters of the ``index``-th slot label (0-based): A … Z, then AA, AB, ….
+
+    The first ``HOTBAR_SLOTS`` (A to I) are the hotbar's; a menu's other slots
+    start at J.
+    """
+    label = ""
+    index += 1
+    while index:
+        index, rest = divmod(index - 1, 26)
+        label = chr(ord("A") + rest) + label
+    return label
+
+
 @dataclass(frozen=True)
 class Slot:
-    """A detected slot: its number (1-based, reading order) and its square in pixels."""
+    """A slot: its letters (``slot_label``) and its square in game-frame pixels."""
 
-    number: int
+    label: str
     x: int  # top-left corner (the dark border's corner)
     y: int
     size: int  # 18 × the GUI scale
@@ -114,9 +144,10 @@ def _candidates(
 
 
 def detect(frame: npt.NDArray[np.uint8]) -> list[Slot]:
-    """The menu slots in ``frame`` ``(H, W, 3)`` uint8 RGB, numbered in reading order.
+    """The menu slots in ``frame`` ``(H, W, 3)`` uint8 RGB, in reading order, lettered.
 
-    Empty when no menu is open (no slot borders are found).
+    Empty when no menu is open (no slot borders are found). Letters as
+    ``_letter_menu`` gives them.
     """
     f = frame.astype(np.int16)
     grey = f.mean(-1)
@@ -138,8 +169,66 @@ def detect(frame: npt.NDArray[np.uint8]) -> list[Slot]:
             rows[-1].append((x, y, size))
         else:
             rows.append([(x, y, size)])
-    ordered = [s for row in rows for s in sorted(row)]
-    return [Slot(i + 1, x, y, size) for i, (x, y, size) in enumerate(ordered)]
+    rows = [sorted(row) for row in rows]
+    return _letter_menu(rows)
+
+
+def _letter_menu(rows: list[list[tuple[int, int, int]]]) -> list[Slot]:
+    """Slots ``(x, y, size)`` in rows (top to bottom, each left to right), lettered.
+
+    Every menu that shows the player's inventory has the hotbar as its bottom
+    row, under the 3 rows of the main inventory and in the same 9 columns. The
+    columns are found as 9 positions one slot apart among the four bottom
+    rows' slots (``_hotbar_columns``), so a slot hidden by the cursor or a
+    tooltip does not shift the others, and a stray square beside them (a
+    recipe-book tab, stage 1) is not counted. The bottom row's slots in those columns get the
+    hotbar letters A to I; every other slot a letter from J on, in reading
+    order. Without such columns no slot is called a hotbar slot.
+    """
+    hotbar: dict[tuple[int, int, int], str] = {}
+    if len(rows) >= 2:
+        columns = _hotbar_columns([slot for row in rows[-4:] for slot in row])
+        for x, y, size in rows[-1]:
+            k = next((k for k, cx in enumerate(columns) if abs(x - cx) <= ALIGN_PX), None)
+            if k is not None:
+                hotbar[(x, y, size)] = slot_label(k)
+    out: list[Slot] = []
+    others = HOTBAR_SLOTS  # J is the first label after the hotbar's
+    for row in rows:
+        for x, y, size in row:
+            if (x, y, size) in hotbar:
+                out.append(Slot(hotbar[(x, y, size)], x, y, size))
+            else:
+                out.append(Slot(slot_label(others), x, y, size))
+                others += 1
+    return out
+
+
+ALIGN_PX = 2  # slots in one column have left edges within this many pixels
+
+
+def _hotbar_columns(slots: list[tuple[int, int, int]]) -> list[int]:
+    """The left edges of 9 columns one slot apart among ``slots``, or [] if there are none.
+
+    The distinct left edges are chained wherever the next is one slot width
+    further (within ``ALIGN_PX``); the hotbar's columns are a chain of exactly
+    ``HOTBAR_SLOTS``.
+    """
+    if not slots:
+        return []
+    size = slots[0][2]
+    edges: list[int] = []
+    for x in sorted(x for x, _, _ in slots):
+        if not edges or x - edges[-1] > ALIGN_PX:
+            edges.append(x)
+    chains: list[list[int]] = [[edges[0]]]
+    for x in edges[1:]:
+        if abs(x - chains[-1][-1] - size) <= ALIGN_PX:
+            chains[-1].append(x)
+        else:
+            chains.append([x])
+    nine = [c for c in chains if len(c) == HOTBAR_SLOTS]
+    return nine[0] if len(nine) == 1 else []
 
 
 def slot_at(slots: list[Slot], x: float, y: float) -> Slot | None:
@@ -148,17 +237,19 @@ def slot_at(slots: list[Slot], x: float, y: float) -> Slot | None:
 
 
 CLOSEUP_SCALE = 3  # an 18 px slot becomes 54 px: larger than one image token
+CLOSEUP_SLOT_PX = 54  # smaller slots (a GUI scale below 1) are enlarged more, to this
 CLOSEUP_MARGIN = 6  # game pixels of menu kept around the outermost slots
 LABEL_PX = 13  # label font size on the close-up: about a quarter of a slot's width per digit
 
 
 def closeup(frame: npt.NDArray[np.uint8], slots: list[Slot]) -> npt.NDArray[np.uint8]:
-    """``(h, w, 3)`` uint8: the menu around ``slots``, enlarged, each slot numbered.
+    """``(h, w, 3)`` uint8: the frame around ``slots``, enlarged, each slot lettered.
 
-    The crop spans every detected slot plus ``CLOSEUP_MARGIN`` game pixels,
-    enlarged ``CLOSEUP_SCALE``× with nearest-neighbour sampling (pixel art
-    stays sharp). Each number sits in its slot's top-left corner on a small
-    black backing, covering a corner of the slot rather than the item.
+    The crop spans every slot plus ``CLOSEUP_MARGIN`` game pixels, enlarged
+    ``CLOSEUP_SCALE``× with nearest-neighbour sampling (pixel art stays
+    sharp). Each label sits in its slot's top-left corner on a small black
+    backing, covering a corner of the slot rather than the item; stack
+    counts are drawn at the bottom right, away from it.
     """
     from PIL import Image, ImageDraw, ImageFont
 
@@ -167,7 +258,7 @@ def closeup(frame: npt.NDArray[np.uint8], slots: list[Slot]) -> npt.NDArray[np.u
     y0 = max(min(s.y for s in slots) - CLOSEUP_MARGIN, 0)
     x1 = min(max(s.x + s.size for s in slots) + CLOSEUP_MARGIN, w)
     y1 = min(max(s.y + s.size for s in slots) + CLOSEUP_MARGIN, h)
-    k = CLOSEUP_SCALE
+    k = max(CLOSEUP_SCALE, math.ceil(CLOSEUP_SLOT_PX / min(s.size for s in slots)))
     image = Image.fromarray(frame[y0:y1, x0:x1]).resize(
         ((x1 - x0) * k, (y1 - y0) * k), Image.Resampling.NEAREST
     )
@@ -175,26 +266,82 @@ def closeup(frame: npt.NDArray[np.uint8], slots: list[Slot]) -> npt.NDArray[np.u
     font = ImageFont.load_default(size=LABEL_PX)
     for s in slots:
         x, y = (s.x - x0) * k + 2, (s.y - y0) * k + 1
-        left, top, right, bottom = d.textbbox((x, y), str(s.number), font=font)
+        left, top, right, bottom = d.textbbox((x, y), s.label, font=font)
         d.rectangle((left - 1, top - 1, right + 1, bottom + 1), fill=(0, 0, 0))
-        d.text((x, y), str(s.number), fill=(255, 230, 0), font=font)
+        d.text((x, y), s.label, fill=(255, 230, 0), font=font)
     return np.asarray(image)
 
 
 MIN_SLOTS = 9  # an open menu shows at least the hotbar's 9; fewer found means none usable
 
+# The HUD hotbar (no menu open): Minecraft draws it 182 × 22 GUI pixels, centred at the
+# bottom of the screen, with a 1-pixel dark outline and 9 slots of 20 pixels from x = 1.
+# On the 640×360 recordings and rollouts, one GUI pixel is usually one frame pixel (the
+# outline's bottom row is 182 px long in 20 of 23 stage-1 clips); one clip shows it 122 px
+# long (GUI scale 2/3), so the scale is measured, not assumed.
+HUD_WIDTH, HUD_HEIGHT, HUD_PITCH = 182, 22, 20
+OUTLINE_MAX = 25  # the outline's grey level is at most this (measured about 1)
+CENTRE_TOLERANCE = 6  # px: the outline is centred on the screen within this
 
-def menu_closeup(
-    frame: npt.NDArray[np.uint8], menu_open: bool
-) -> tuple[npt.NDArray[np.uint8] | None, list[Slot]]:
-    """The numbered close-up of ``frame``'s menu, and its slots (in game-frame pixels).
 
-    No menu open, or fewer than ``MIN_SLOTS`` slots found: no close-up and no
-    slots. The game frame itself is never marked.
+def hud_scale(frames: list[npt.NDArray[np.uint8]], previous: float = 1.0) -> float:
+    """Frame pixels per GUI pixel of the HUD hotbar, measured on ``frames`` ``(H, W, 3)``.
+
+    The hotbar's dark outline runs along the frame's bottom row, centred,
+    ``HUD_WIDTH`` GUI pixels long. Frames where no such run is found (a menu
+    over it, a dark scene merging with it) are skipped; with none found,
+    ``previous`` is kept (the GUI scale does not change within an episode;
+    callers pass the last measured value, and 1.0 at the start).
     """
-    if not menu_open:
-        return None, []
-    slots = detect(frame)
-    if len(slots) < MIN_SLOTS:
-        return None, []
+    found = []
+    for frame in frames:
+        f = frame[-1].astype(np.int16)  # the bottom row, (W, 3)
+        w = f.shape[0]
+        dark = ((f.max(-1) - f.min(-1)) <= GREY_SPREAD) & (f.mean(-1) <= OUTLINE_MAX)
+        x = 0
+        while x < w:  # each run of dark pixels
+            if not dark[x]:
+                x += 1
+                continue
+            start = x
+            while x < w and dark[x]:
+                x += 1
+            length = x - start
+            centred = abs(start + length / 2 - w / 2) <= CENTRE_TOLERANCE
+            if centred and 0.1 * w <= length <= 0.6 * w:
+                found.append(length / HUD_WIDTH)
+    return float(np.median(found)) if found else previous
+
+
+def hud_hotbar(frame: npt.NDArray[np.uint8], scale: float) -> list[Slot]:
+    """The 9 HUD hotbar slots A to I of ``frame`` ``(H, W, 3)``, at GUI ``scale``.
+
+    Each slot is the 20 GUI pixels square of the hotbar texture around one
+    item, in frame pixels.
+    """
+    h, w = frame.shape[:2]
+    x0 = w / 2 - HUD_WIDTH * scale / 2
+    y0 = h - HUD_HEIGHT * scale
+    size = round(HUD_PITCH * scale)
+    return [
+        Slot(slot_label(k), round(x0 + (1 + HUD_PITCH * k) * scale), round(y0 + scale), size)
+        for k in range(HOTBAR_SLOTS)
+    ]
+
+
+def slot_closeup(
+    frame: npt.NDArray[np.uint8], menu_open: bool, scale: float = 1.0
+) -> tuple[npt.NDArray[np.uint8], list[Slot]]:
+    """The lettered close-up for ``frame`` and its slots (in game-frame pixels).
+
+    With a menu open and at least ``MIN_SLOTS`` of its slots found: the
+    menu's close-up, its hotbar row lettered A to I. Otherwise the HUD
+    hotbar's close-up (``hud_hotbar`` at GUI ``scale``), lettered A to I.
+    The game frame itself is never marked.
+    """
+    if menu_open:
+        slots = detect(frame)
+        if len(slots) >= MIN_SLOTS:
+            return closeup(frame, slots), slots
+    slots = hud_hotbar(frame, scale)
     return closeup(frame, slots), slots

@@ -76,8 +76,8 @@ _TYPES_TEXT = """\
 - "object": a thing in the world or in a menu that matters for the task (e.g. "sheep", \
 "oak planks"). If it is visible in the last screenshot (not the close-up), give \
 "bbox_2d": [x1, y1, x2, y2] (x from 0 at the left edge to 1000 at the right, y from 0 at \
-the top to 1000 at the bottom). If it is on a numbered slot of the close-up, give \
-"slot": the number.
+the top to 1000 at the bottom). If it is on a lettered slot of the close-up, give \
+"slot": its letters (e.g. "C").
 - "property": a quality of an object or a subgoal (e.g. "close", "hurt", "done")
 - "location": where an object is (e.g. "left", "behind", "out of view", "in hotbar")
 - "event": something that just happened (e.g. "left the view", "was hit")"""
@@ -106,8 +106,10 @@ CUSTOM_TYPES = (
 
 BELIEF_PROMPT = """These are consecutive first-person screenshots from Minecraft \
 (Java Edition), oldest first, spread over the last second (at the start, the same \
-screenshot may repeat). The crosshair is at the centre of each. When a menu is open, a \
-close-up of it comes after the screenshots, with every slot numbered in its top-left corner.
+screenshot may repeat). The crosshair is at the centre of each. After the screenshots \
+comes a close-up of the last one with every slot lettered in its top-left corner: of the \
+hotbar (slots A to I), or, when a menu is open, of the menu (its bottom row is the hotbar, \
+A to I). A number at a slot's bottom right is how many items it holds.
 
 Your task: {task}
 Your memory from your previous look: "{memory}"
@@ -173,7 +175,8 @@ COMMAND_MODES = {
         "screenshots show it.",
     ),
     "choose": (
-        "The last screenshot is now; when a menu is open, a numbered close-up of it follows.",
+        "The last screenshot is now; a lettered close-up of its hotbar, or of the open menu, "
+        "follows.",
         "Choose what to do over the next second: give every action you will take, as the game "
         "would record it (turning, walking, jumping, sprinting, attacking, clicking and so on).",
     ),
@@ -217,6 +220,12 @@ def _vocabulary_text() -> str:
             for h in heads
         ]
         lines.append(f"- no arguments, {group}: " + ", ".join(named))
+        if not in_menu:
+            first, last = cmd.HOTBAR_LETTERS[0], cmd.HOTBAR_LETTERS[-1]
+            lines.append(
+                f'  "select hotbar {first}" to "select hotbar {last}" hold the item in that '
+                "lettered slot of the hotbar."
+            )
     return "\n".join(lines)
 
 

@@ -52,9 +52,13 @@ decision).
 | First tick: memory is the task plus "I have just started, so there are no earlier screenshots yet" — "for now, as long as it is sufficient" | user | built (`prompts.first_memory`); see "Open" |
 | Hallucinated beliefs must be addressed (stage 1: a bow the player did not hold, a plank "just placed" at the first tick) | user, 2026-10-13 | built as prompt guidance (agent's wording): name only what is seen or remembered, the held item is the highlighted hotbar slot; the first memory adds "I know nothing of what happened before". Checked by the review |
 | A missing or invalid memory keeps the previous one (never wiped) | agent fix, reported to the user | built, tested |
-| Menu slots numbered for Qwen (Set-of-Mark), allowed for initial performance | user | built (`graphs/slots.py`) |
-| The numbers must not hide the slots' contents (numbers drawn on the 640×360 frame covered them: a major problem) | user, 2026-10-13 | built: the game frames stay unmarked, and a numbered close-up of the menu (3× larger, small corner labels) follows them in the belief and choose calls (`slots.closeup`; agent's design) |
-| Slot numbering only when a menu is open | agent | built |
+| Menu slots marked for Qwen (Set-of-Mark), allowed for initial performance | user | built (`graphs/slots.py`) |
+| Slots are marked with **letters, not numbers**, so no mark can be read as a stack count (stage 1 rerun: "oak log [16]", 16 a count) and the hotbar's counts are not taken for slot marks | user, 2026-10-13 | built (`slots.slot_label`) |
+| **The hotbar is lettered A to I at all times**, so Qwen can name the held item's slot and the slot the player switches to; the marks small enough not to hide the items | user, 2026-10-13 | built: without a menu, a lettered close-up of the HUD hotbar follows the frames (`slots.hud_hotbar`, `slot_closeup`); in a menu, the menu's bottom row (the hotbar) is A to I and the other slots J, K, … (agent's design) |
+| The hotbar commands name the same letters: "select hotbar A" … "select hotbar I" (the record's hotbar.1 … hotbar.9) | agent, following the user's reason for lettering the hotbar | built (`commands.HOTBAR_LETTERS`), awaiting review |
+| A slot Qwen names that was not on the close-up is dropped from the node (the node is kept), so no object points at patches that were not lettered | agent fix after the stage 1 rerun (65 of 82 ticks without a menu named a slot) | built (`schema.keep_shown_slots`) |
+| The marks must not hide the slots' contents (numbers drawn on the 640×360 frame covered them: a major problem) | user, 2026-10-13 | built: the game frames stay unmarked, and a lettered close-up (3× larger, or more for small GUI scales; small corner labels) follows them in the belief and choose calls (`slots.closeup`; agent's design) |
+| Menu slots are looked for only when a menu is open (else the hotbar's close-up) | agent | built |
 | Decoding: greedy looped; try the model card's instruct settings and thinking mode, each against greedy | user | built (`vllm_engine.DECODINGS`) |
 | Instruct is used: belief answers 97% valid, none looping. Thinking was stopped by the stop rule (half its answers never finished reasoning within 3,000 tokens) and would cost several times more | agent recommendation after stage 1; the user approved running instruct only | built |
 
@@ -126,6 +130,14 @@ decision).
   accepted the wording for now; warming up from earlier frames or dropping
   tick 0 from training remain options. Longer windows would make it rare.
 - **Acceptance criteria for E5** (proposed in `acceptance.md`).
+- **Object boxes** (stage 1 rerun: often off the object). The user asks
+  whether to drop Qwen's boxes and let System 1 ground objects from the
+  patches and Qwen's camera commands (e5-design.md, "Boxes and held
+  commands").
+- **Commands held over several seconds** at evaluation (turning around,
+  mining): Qwen's causal choice may alternate; the user proposes keeping
+  the last few commands and asking for smooth continuation (e5-design.md,
+  "Boxes and held commands").
 
 ## Agent choices awaiting review
 
@@ -154,6 +166,14 @@ or the measure.
 - **Rollouts' menu state** from the slot detector (≥ 30 slots), and the
   detector's own settings (`graphs/slots.py`: minimum 9 slots, GUI scales,
   border thresholds).
+- **Slot letters** (`graphs/slots.py`): the menu's hotbar row found as 9
+  columns one slot apart among the 4 bottom rows (else no slot is lettered
+  as the hotbar); other menu slots J, K, … in reading order; the HUD
+  hotbar's GUI scale measured from its outline on the frame's bottom row
+  (kept from earlier ticks where not found, 1 at a clip's start); close-ups
+  at least 54 px per slot. Known gap: menus at a GUI scale below 1 (1 of
+  20 stage-1 clips) are not detected, so those ticks get the hotbar's
+  close-up.
 - **Engine:** per-call token limits (belief 1200, commands 1000, thinking
   +3000); one sampling seed (0) for every request; model length 6144;
   bfloat16.

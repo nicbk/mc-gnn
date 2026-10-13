@@ -1446,3 +1446,23 @@
     - Command answers restate belief nodes (the parser drops them; 90
       footage and 280 choose "repeated id" problems), harmless but noisy.
   - Review sheets rendered locally (`scripts/review_graphs.py`; 23 sheets).
+- **2026-10-13 (lettered slots; built, free; not launched):**
+  - **User:** replace slot numbers with letters (no confusion with stack
+    counts or the hotbar's numbers); letter the hotbar at all times, small
+    enough not to hide the items.
+  - **Built:** `slots.slot_label` (A … Z, AA, …); the hotbar A to I: a
+    lettered close-up of the HUD hotbar follows the frames when no menu is
+    open (its GUI scale measured from the outline on the frame's bottom
+    row; 0.67 on 6xx-014361, 1 elsewhere), and in a menu the bottom row is
+    A to I (173 of 177 stage-1 menu frames; 4 partly hidden), others J on.
+    Hotbar commands are "select hotbar A" … "I". Slots not on the close-up
+    are dropped from the node (`keep_shown_slots`). Checked on the stage-1
+    frames: letters in the corner, items and counts visible.
+  - **Known gap:** menus at a GUI scale below 1 are not detected (1 of 20
+    clips; those ticks get the hotbar's close-up).
+  - **Discussed, not built:** boxes and held commands (e5-design.md,
+    "Boxes and held commands"), with the camera flip counts from the
+    rerun's records.
+  - **Tests:** 190 pass; ruff clean. The train stage's key changes (it
+    imports `graphs.commands`), as with every earlier command edit; no E5
+    training result exists yet.

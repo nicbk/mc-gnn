@@ -107,14 +107,15 @@ class Node:
     """One node: its type, its text, and for objects an optional box or menu slot.
 
     ``box``: ``(x1, y1, x2, y2)`` pixels of the frame Qwen saw last; ``slot``:
-    the number of a menu slot marked on that frame (Set-of-Mark).
+    the letters of a slot lettered on the close-up (Set-of-Mark: the hotbar's
+    A to I, or a menu's; ``mcgnn.graphs.slots``).
     """
 
     id: str
     type: str
     text: str
     box: tuple[float, float, float, float] | None = None
-    slot: int | None = None
+    slot: str | None = None
 
 
 @dataclass
@@ -163,7 +164,7 @@ class Graph:
                 str(n["type"]),
                 str(n["text"]),
                 tuple(n["box"]) if n.get("box") is not None else None,  # type: ignore[arg-type]
-                n.get("slot"),
+                str(n["slot"]) if n.get("slot") is not None else None,
             )
             for n in obj["nodes"]
         ]
@@ -250,8 +251,9 @@ def parse_nodes(
             except (TypeError, ValueError):
                 problems.append(f"node {nid}: bad bbox_2d")
         if item.get("slot") is not None:
-            if isinstance(item["slot"], int) and not isinstance(item["slot"], bool):
-                node.slot = item["slot"]
+            slot = item["slot"]
+            if isinstance(slot, str) and slot.strip().isalpha() and len(slot.strip()) <= 2:
+                node.slot = slot.strip().upper()
             else:
                 problems.append(f"node {nid}: bad slot")
         seen.add(nid)
@@ -260,6 +262,19 @@ def parse_nodes(
         problems.append(f"{len(nodes)} nodes, cut to {MAX_NODES}")
         nodes = nodes[:MAX_NODES]
     return nodes, problems
+
+
+def keep_shown_slots(graph: Graph, shown: set[str]) -> None:
+    """Drop, from ``graph``'s nodes, any slot whose letters were not on the close-up.
+
+    Qwen sees letters only on the close-up that follows its frames (the
+    hotbar's, or an open menu's). A slot it names that was not shown points
+    at no patches; the node is kept, without the slot, and a problem noted.
+    """
+    for node in graph.nodes:
+        if node.slot is not None and node.slot not in shown:
+            graph.problems.append(f"node {node.id}: slot {node.slot} not shown")
+            node.slot = None
 
 
 def parse_edges(

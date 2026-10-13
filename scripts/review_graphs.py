@@ -3,8 +3,9 @@
 One PNG per clip, one row per System 2 tick:
 
 - **left:** the frames the belief call saw: the two older ones small, the
-  newest at full size with Qwen's object boxes drawn on it, and, in a menu,
-  the numbered close-up Qwen saw shrunk into its top-right corner;
+  newest at full size with Qwen's object boxes drawn on it, and the
+  lettered close-up Qwen saw (the hotbar's, or an open menu's) shrunk into
+  its top-right corner;
 - **next:** the footage call's frames (now and the next second), small, so
   the commands Qwen wrote from them can be checked against what happened;
 - **middle:** the graph, one band per node type (task at the top, commands at
@@ -103,9 +104,9 @@ def sheet(rows: list[dict], frames: dict[tuple[int, int], np.ndarray]) -> Image.
                 image.paste(Image.fromarray(frame).resize(THUMB), (0, y0 + i * THUMB[1]))
         last = shown[-1]
         if last is not None:
-            slots = [Slot(n, x, y, size) for n, x, y, size in row.get("slots", [])]
+            slots = [Slot(label, x, y, size) for label, x, y, size in row.get("slots", [])]
             image.paste(Image.fromarray(last), (THUMB[0], y0))
-            if slots:  # the numbered close-up Qwen saw, shrunk into the frame's top-right
+            if slots:  # the lettered close-up Qwen saw (hotbar or menu), in the top-right
                 view = Image.fromarray(closeup(last, slots))
                 view.thumbnail((FULL[0] // 2, FULL[1] - 20))
                 image.paste(view, (THUMB[0] + FULL[0] - view.width, y0 + 20))

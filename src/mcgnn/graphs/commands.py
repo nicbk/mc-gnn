@@ -62,10 +62,14 @@ SLOW_DEG = 30.0
 FAST_DEG = 60.0
 HOLD_SHARE = 0.5
 
+# The hotbar's slots, left to right, by the letters Qwen sees on them (user, 2026-10-13:
+# letters, which no stack count looks like; ``mcgnn.graphs.slots`` letters them the same).
+HOTBAR_LETTERS = tuple("ABCDEFGHI")
+
 HEADS = (
     "turn camera", "move cursor", "walk", "jump", "sneak", "sprint", "attack", "use",
     "drop", "click", "right click", "open inventory", "close inventory",
-    *(f"select hotbar {k}" for k in range(1, 10)),
+    *(f"select hotbar {letter}" for letter in HOTBAR_LETTERS),
 )  # fmt: skip
 DIRECTIONS = ("left", "right", "up", "down", "forward", "back")
 MANNERS = ("slow", "fast")
@@ -221,7 +225,11 @@ def period_commands(
             out.append(Command("right click"))
     if pressed["inventory"]:
         out.append(Command("close inventory" if menu_open else "open inventory"))
-    out += [Command(f"select hotbar {k}") for k in range(1, 10) if pressed[f"hotbar.{k}"]]
+    out += [
+        Command(f"select hotbar {letter}")
+        for k, letter in enumerate(HOTBAR_LETTERS, start=1)
+        if pressed[f"hotbar.{k}"]
+    ]
     return out
 
 

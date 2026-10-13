@@ -1477,4 +1477,4 @@
     counts turn holds and flips and attack holds for the player, the
     footage and the choice (rerun baseline: choice 4 same / 0 flipped / 23
     start-stop / 53 neither; player 9 / 11 / 34 / 26).
-  - **Tests:** 195 pass; ruff clean.
+  - **Tests:** 194 pass; ruff clean.

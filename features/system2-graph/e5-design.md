@@ -356,7 +356,7 @@ Proposal:
     hardest for System 1 to learn from limited data.
   - Proposed: (b), with stage 1 measuring how often Qwen uses it.
 
-## Window length (open, 2026-10-13)
+## Window length (decided: option 3, user, 2026-10-13)
 
 The user asked whether there is a principled reason for 4.8 s windows, and
 whether longer recordings could be used.
@@ -384,6 +384,37 @@ whether longer recordings could be used.
   3. keep the 4.8 s clips and add a few hundred 30 s windows for multi-step
      tasks (crafting chains, obsidian) where memory and subgoals matter
      (a few dollars).
+
+## Full annotation: cost estimate (2026-10-13)
+
+From stage 1's greedy run (H100, batches of 192; status.md):
+
+- **Measured:** belief calls 0.099 s each (3 images, 685 output tokens
+  on average, inflated by the loops); text calls 0.021 s (94 output tokens).
+  Decoding runs at about 7,000 output tokens/s; text prompts prefill at
+  roughly 75,000 tokens/s (inferred from the link call); an image is about
+  233 prompt tokens.
+- **Per tick now:** a belief call (about 0.09 s once loops stop, about 500
+  output tokens) and a 6-frame footage call (about 2,200 prompt tokens, about
+  250 output: about 0.08 s), so about 0.17 s on an H100 ($4.39/h with its CPU
+  and memory).
+- **Ticks:** 50,815 for the 4.8 s training clips, plus about 9,000 for 300
+  windows of 30 s: about 60,000.
+- **Estimate:** about 2.8 H100-hours, **about $12–15** with the instruct
+  decoding (range $10–18 until stage 1 measures it). Thinking mode would be
+  about 3× ($35–50) and is affordable only if stage 1 shows it is clearly
+  better.
+- **The GPU:** the H100 is the cheapest per tick. Generation speed follows
+  memory bandwidth: an L4 is 3.5× cheaper per hour but about 11× slower;
+  an A100-80GB is about level per dollar.
+- **Ways to cut it, cheapest first:**
+  1. larger batches in the full run (vLLM's cache holds about 170 sequences
+     of 6,144 tokens; the bulk check used 192): no quality cost;
+  2. 3 footage frames instead of 6, if stage 1's comparison shows no loss:
+     about −15%;
+  3. shorter answers (fewer nodes, a shorter memory): output tokens are most
+     of the time;
+  4. annotate fewer clips: less training data, so a last resort.
 
 ## Audit against the user's decisions (2026-10-13)
 

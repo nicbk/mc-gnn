@@ -155,7 +155,7 @@ class VllmEngine:
             model=self.model_dir,
             dtype="bfloat16",
             max_model_len=self.max_model_len + self.settings.think_tokens,
-            limit_mm_per_prompt={"image": 3},
+            limit_mm_per_prompt={"image": 6},  # the footage call's frames (annotate.py)
             gpu_memory_utilization=self.gpu_memory_utilization,
             seed=0,
         )
@@ -263,8 +263,12 @@ class VllmEngine:
         beliefs: list[Graph],
         images: list[list[npt.NDArray[np.uint8]]],
         mode: str,
+        kind: str | None = None,
     ) -> list[prompts.CommandAnswer]:
-        """Command calls in ``mode`` (``prompts.COMMAND_MODES``), one per clip; stats per mode."""
+        """Command calls in ``mode`` (``prompts.COMMAND_MODES``), one per clip.
+
+        Statistics are kept under ``kind`` (default: ``mode``).
+        """
         from PIL import Image
 
         requests = []
@@ -273,7 +277,7 @@ class VllmEngine:
             text = self.render(messages, prompts.COMMAND_PREFIX)
             pil = [Image.fromarray(f) for f in frames]
             requests.append({"prompt": text, "multi_modal_data": {"image": pil}})
-        answers = self._generate(mode, requests, COMMAND_MAX_TOKENS)
+        answers = self._generate(kind or mode, requests, COMMAND_MAX_TOKENS)
         prefix = self._prefix(prompts.COMMAND_PREFIX)
         return [
             dataclasses.replace(prompts.parse_command(prefix + a, b), text=prefix + raw)

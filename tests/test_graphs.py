@@ -345,8 +345,9 @@ def test_prompts_render_with_their_inputs():
 
 # -- causal annotation -------------------------------------------------------------------------
 def test_future_frame_steps_cover_now_and_the_next_second():
-    assert future_frame_steps(0, 5, 24) == [0, 2, 5]
-    assert future_frame_steps(20, 5, 24) == [20, 22, 23]  # cut at the clip's last step
+    assert future_frame_steps(0, 5, 24) == [0, 1, 2, 3, 4, 5]  # every step's frame (default 6)
+    assert future_frame_steps(0, 5, 24, 3) == [0, 2, 5]
+    assert future_frame_steps(20, 5, 24) == [20, 21, 22, 23]  # cut at the clip's end, no repeats
     for step in range(0, 24, 5):
         steps = future_frame_steps(step, 5, 24)
         assert steps[0] == step
@@ -382,7 +383,7 @@ class _FakeEngine:
             out.append(prompts.parse_belief(text, 4, 4))
         return out
 
-    def commands(self, tasks, beliefs, images, mode):
+    def commands(self, tasks, beliefs, images, mode, kind=None):
         self.command_calls.append((mode, [[int(f[0, 0, 0]) for f in fs] for fs in images]))
         answer = (
             '{"nodes": [{"id": "c1", "type": "command", "text": "attack"}], '
@@ -440,10 +441,10 @@ def test_annotation_is_causal_in_lockstep_and_chains_memory():
     modes = [mode for mode, _ in engine.command_calls]
     assert modes == ["footage", "choose"] * 5
     footage_frames, choose_frames = engine.command_calls[2][1], engine.command_calls[3][1]
-    assert footage_frames[0] == future_frame_steps(5, 5, 24) == [5, 7, 10]  # tick 5, clip a
+    assert footage_frames[0] == future_frame_steps(5, 5, 24) == [5, 6, 7, 8, 9, 10]  # tick 5
     assert max(choose_frames[0]) == 5  # chosen causally
     row = records[0].to_json()
-    assert row["future_steps"] == [0, 2, 5]
+    assert row["future_steps"] == [0, 1, 2, 3, 4, 5]
     assert row["written_phrases"] == ["attack"]
     assert row["chosen_phrases"] == ["attack"]
     assert row["label_phrases"] == ["turn camera left fast"]  # measuring only

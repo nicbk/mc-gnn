@@ -102,10 +102,16 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "links_per_tick_mean": round(float(np.mean(links)), 2) if links else 0.0,
         "ticks_with_written_commands_linked": f"{linked_any}/{len(with_commands)}",
         "menu_ticks_with_slots": sum(bool(r["slots"]) for r in rows),
-        "tracking": {kind: tracking(rows, kind) for kind in ("written", "chosen")},
+        "tracking": {kind: tracking(rows, kind) for kind in _command_kinds(rows)},
         "by_source": by_source(rows),
         "top_problems": problems.most_common(12),
     }
+
+
+def _command_kinds(rows: list[dict[str, Any]]) -> list[str]:
+    """The command sets on the rows: written, chosen, and any frame-count comparisons."""
+    extra = sorted({k for r in rows for k in r["commands"] if k.startswith("written_")})
+    return ["written", "chosen", *extra]
 
 
 def by_source(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -205,11 +211,21 @@ def throughput(engine: VllmEngine, clips: list[ClipInput], period: int) -> None:
     engine.stats["footage_bulk"] = engine.stats.pop("footage")
 
 
-def run(sample_dir: Path, out_dir: Path, engine: VllmEngine, period: int) -> dict[str, Any]:
-    """Annotate the sample, then measure bulk throughput; return the summary."""
+def run(
+    sample_dir: Path,
+    out_dir: Path,
+    engine: VllmEngine,
+    period: int,
+    compare_frames: tuple[int, ...] = (),
+) -> dict[str, Any]:
+    """Annotate the sample, then measure bulk throughput; return the summary.
+
+    ``compare_frames``: footage calls with these other frame counts too, for
+    comparison (``annotate_clips``).
+    """
     started = time.time()
     clips = load_clips(sample_dir)
-    records = annotate_clips(clips, engine, period)
+    records = annotate_clips(clips, engine, period, compare_frames)
     rows = [r.to_json() for r in records]
     out_dir.mkdir(parents=True, exist_ok=True)
     with (out_dir / "records.jsonl").open("w") as f:

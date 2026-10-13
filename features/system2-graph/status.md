@@ -1219,3 +1219,21 @@
     the agent-choice list now covers the edge table, tracking details,
     parsing caps, slot-detector and engine settings.
   - **Tests:** 174 pass; ruff clean; data keys unchanged.
+- **2026-10-13 (footage frames, long windows decided, data accounting; built,
+  free; not launched):**
+  - **Footage frames (user's concern: fast moves under half a second):** the
+    footage call now sees all 6 stored frames of the next second (one per
+    0.2 s step; near a clip's end each available frame once). Stage 1 also
+    runs the 3-frame version on the same ticks (`compare_frames=(3,)`,
+    tracked as `written_3`) to show whether the extra frames help. Images
+    are about 233 prompt tokens each (from stage 1's prompts).
+  - **Long windows (user: option 3):** keep the 4.8 s clips and add a few
+    hundred 30 s windows from the raw VPT segments. Not built yet.
+  - **Data accounting (user):** every training run's metrics now carry a
+    data card (`mcgnn/data_card.py`): clips, steps and hours by event family
+    and event, for training and validation, next to training seconds, GPU
+    and cost. The train stage's code hash changes (E4 runs are dropped).
+  - **Full-annotation estimate:** about $12–15 with instruct (range $10–18);
+    thinking about 3×; the H100 is the cheapest GPU per tick
+    (`e5-design.md`, "Full annotation: cost estimate").
+  - **Tests:** 175 pass; ruff clean; data keys unchanged.

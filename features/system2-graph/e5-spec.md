@@ -43,7 +43,8 @@ decision).
 | In the annotation, also the causal choice, to measure what evaluation would get (never trained on) | agent | built |
 | Belief and choose calls see only frames at or before the tick | user (causal beliefs) | built, asserted (`watch_frame_steps`) |
 | 3 frames per call, spread over the last second | agent (carried over from E4's `WATCH_FRAMES`) | built |
-| The footage call sees now, about +0.4 s and +1 s | agent | built (`future_frame_steps`) |
+| The footage call sees every stored frame of the next second: 6 (now and each 0.2 s step), so fast moves are less likely to fall between frames; near a clip's end each available frame once | agent, answering the user's concern that 3 frames miss fast moves | built (`annotate.FOOTAGE_FRAMES`) |
+| Stage 1 also runs the footage call with 3 frames on the same ticks and scores both against the labels, to show whether the extra frames help | agent | built (`compare_frames`) |
 | Memory: Qwen's own buffer, rewritten each call, chained per clip; long-horizon state lives there, not in a node System 1 sees | user | built (`annotate.py`, `prompts.py`) |
 | Memory size: "up to 512 tokens", which the user later called arbitrary and allowed to grow if useful. Now 300 words (≤ 512 tokens as measured); stage 1's memories reach 113 words | user; the word count is the agent's | built (`prompts.MEMORY_MAX_WORDS`) |
 | Qwen is prompted to keep where it has looked and where things went (user), plus progress and its plan (agent) | user + agent | built (belief prompt) |
@@ -93,7 +94,8 @@ decision).
 | Training graphs must match evaluation graphs: rollouts annotated like the clips and compared | user | built, compared task by task (`graph_annotate.by_source`) |
 | Stage 2: 300–500 clips; statistics against thresholds, 30 random graphs reviewed, recorded clips against simulator frames | user (the plan) | not built |
 | Stage 3: full annotation, cached per clip, resumable, starting only if stage 2's record passes | user (the plan) | not built |
-| Clip length: GameWAM's 4.8 s event clips (the gate's data); longer windows from raw VPT segments were already planned | — | **open** (e5-design.md, "Window length") |
+| Clip length: keep GameWAM's 4.8 s event clips and add a few hundred 30 s windows from the raw VPT segments, for multi-step tasks where memory and subgoals matter | user (option 3 of e5-design.md, "Window length") | not built |
+| Every training run records the quantity of data and what it covers (clips, decision steps and hours, by event family and event, training and validation), next to its training time, GPU and cost, so architectures and prior approaches are compared at a known amount of data and compute | user | built (`mcgnn/data_card.py`, in the train stage's metrics) |
 
 ## System 1 (not built)
 
@@ -104,7 +106,6 @@ decision).
 
 ## Open
 
-- **Window length** (e5-design.md, "Window length").
 - **System 1's code-added nodes and edges** (proposal in e5-design.md).
 - **The first tick of a recorded clip** starts a 4.8 s window, not the
   player's episode, yet its memory says "I have just started". The user

@@ -135,10 +135,17 @@ def _full_ticks(extract_keys: list[str], period: int) -> int:
     timeout=30 * 60,  # thinking answers run several times longer than greedy ones
     retries=0,
 )
-def e5_annotate(sample_key: str, period: int = 5, decoding: str = "greedy") -> dict[str, Any]:
+def e5_annotate(
+    sample_key: str,
+    period: int = 5,
+    decoding: str = "greedy",
+    compare_frames: tuple[int, ...] = (),
+) -> dict[str, Any]:
     """Annotate a sample with Qwen's graphs on vLLM (``mcgnn.stages.graph_annotate``).
 
-    ``decoding``: a key of ``mcgnn.graphs.vllm_engine.DECODINGS``; part of the key.
+    ``decoding``: a key of ``mcgnn.graphs.vllm_engine.DECODINGS``.
+    ``compare_frames``: extra footage calls with these frame counts, for
+    comparison. Both are part of the key.
     """
     from mcgnn.graphs.vllm_engine import DECODINGS, VllmEngine
     from mcgnn.stages import graph_annotate
@@ -149,6 +156,7 @@ def e5_annotate(sample_key: str, period: int = 5, decoding: str = "greedy") -> d
         "model": SYSTEM2_MODEL, "revision": revision, "vllm": VLLM_VERSION, "period": period,
         "engine_code": runs.stage_code_hash("mcgnn.graphs.vllm_engine"),
         "decoding": decoding, "decoding_settings": asdict(DECODINGS[decoding]),
+        "compare_frames": list(compare_frames),
     }  # fmt: skip
     key = runs.cache_key(
         "e5_annotate", config, runs.stage_code_hash("mcgnn.stages.graph_annotate"), sample_key
@@ -163,7 +171,9 @@ def e5_annotate(sample_key: str, period: int = 5, decoding: str = "greedy") -> d
     engine = VllmEngine(weights, decoding=decoding)
     loaded = time.time() - started
     print("LOADED", round(loaded, 1), "s", flush=True)
-    summary = graph_annotate.run(OUT_ROOT / "samples" / sample_key, out, engine, period)
+    summary = graph_annotate.run(
+        OUT_ROOT / "samples" / sample_key, out, engine, period, tuple(compare_frames)
+    )
     seconds = time.time() - started
     summary["load_seconds"] = round(loaded, 1)
     summary["cost_usd_est"] = costs.estimate_cost(
@@ -215,7 +225,8 @@ def e5_stage1(seed: int = 0, decodings: str = "greedy") -> dict[str, Any]:
     names = [d.strip() for d in decodings.split(",") if d.strip()]
     sample = e5_sample.remote(seed)
     print("SAMPLE", json.dumps(sample), flush=True)
-    calls = {name: e5_annotate.spawn(sample["key"], 5, name) for name in names}
+    # Stage 1 also scores 3-frame footage calls against the default (6 frames).
+    calls = {name: e5_annotate.spawn(sample["key"], 5, name, (3,)) for name in names}
     out: dict[str, Any] = {"sample": sample}
     for name, call in calls.items():
         try:  # one decoding failing must not lose the others' results

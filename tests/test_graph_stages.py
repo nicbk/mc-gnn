@@ -136,9 +136,10 @@ class _Engine:
         })  # fmt: skip
         return [prompts.parse_belief(text, 64, 36) for _ in images]
 
-    def commands(self, tasks, beliefs, images, mode):
-        assert all(len(frames) == 3 for frames in images)
-        self._count(mode, len(beliefs))
+    def commands(self, tasks, beliefs, images, mode, kind=None):
+        most = 3 if mode == "choose" or kind == "footage_3" else 6
+        assert all(1 <= len(frames) <= most for frames in images)
+        self._count(kind or mode, len(beliefs))
         return [prompts.parse_command(COMMAND_ANSWER, b) for b in beliefs]
 
     def stats_dict(self):
@@ -198,7 +199,7 @@ def test_sample_then_annotate_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
     assert ["walk", ["forward"], None] in sheep["hindsight"][0]
 
     monkeypatch.setattr(graph_annotate, "BULK", 7)
-    result = graph_annotate.run(out, tmp_path / "annotation", _Engine(), 5)
+    result = graph_annotate.run(out, tmp_path / "annotation", _Engine(), 5, compare_frames=(3,))
     lines = (tmp_path / "annotation" / "records.jsonl").read_text().splitlines()
     rows = [json.loads(x) for x in lines]
     assert len(rows) == 9  # 3 clips × 3 ticks
@@ -207,6 +208,10 @@ def test_sample_then_annotate_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
     assert quality["ticks_with_written_commands_linked"] == "9/9"
     assert result["calls"]["belief"]["calls"] == 9
     assert result["calls"]["footage"]["calls"] == result["calls"]["choose"]["calls"] == 9
+    assert result["calls"]["footage_3"]["calls"] == 9  # the 3-frame comparison, kept apart
+    assert set(quality["tracking"]) == {"written", "chosen", "written_3"}
+    assert rows[0]["written_3_phrases"] == rows[0]["written_phrases"]
+    assert rows[0]["commands"]["written_3"] == rows[0]["commands"]["written"]
     assert result["bulk"]["belief_bulk"]["calls"] == result["bulk"]["footage_bulk"]["calls"] == 7
     table_rows = [r for r in rows if r["clip_id"] == "c-table"]
     assert table_rows[2]["label_phrases"][0].startswith("move cursor")  # menu open at step 10

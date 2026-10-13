@@ -974,3 +974,20 @@
     `266b0e46…`) and `system2_e4` would refuse to run. The cached targets
     `8c620827…`/`8df11dc3…` are untouched. E4 runs are dropped (user,
     2026-10-13), so this is left as is.
+- **2026-10-13 (resumed in a cloud session; free, nothing launched):**
+  - **Missing module:** `src/mcgnn/data/` (`gamewam.py`) is not in the
+    repository. The unanchored `data/` rule in `.gitignore` matched it. The
+    rule is now anchored (`/data/`, `/outputs/`); the module itself must be
+    committed from the machine that has it.
+  - **Affected:** `stages/prepare.py`, `stages/supplement.py`,
+    `stages/train.py`, the probe scripts, and tests `test_evaluation.py`,
+    `test_supplement.py`, `test_runs.py::test_split_is_by_player` and
+    `test_train.py::test_load_and_gather_windows_from_shards`. The E5
+    stage-1 path (`graph_sample`, `graph_annotate`, `modal_e5`) does not
+    import it.
+  - **Tests here** (`uv sync --extra train`, then MineStudio 1.1.6 with the
+    opencv override and `--prerelease=allow`): 145 pass; only the four
+    above fail. `ruff check src tests` is clean apart from two import-order
+    findings caused by the missing module.
+  - Modal credentials are set in this environment, so stage 1 can be
+    launched from here once approved.

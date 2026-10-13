@@ -10,11 +10,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# Data, features, checkpoints and results live on the Modal Volume, never in git.
-# Anchored to the repository root: an unanchored `data/` also matched the source
-# package src/mcgnn/data/, which was then silently left out of the repository.
-/data/
-/outputs/
+# Data, features, checkpoints and results live on the Modal Volume, never in git
+outputs/
 *.mp4
 *.npz
 *.npy

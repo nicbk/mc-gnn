@@ -11,7 +11,6 @@ __pycache__/
 .ruff_cache/
 
 # Data, features, checkpoints and results live on the Modal Volume, never in git
-data/
 outputs/
 *.mp4
 *.npz

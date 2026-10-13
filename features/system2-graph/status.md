@@ -1019,3 +1019,12 @@
     instead of computing wrong ones.
   - **Blocked until `src/mcgnn/data/` is committed** from the machine that
     has it. Then relaunch stage 1 (same estimate, about $0.5–0.7).
+- **2026-10-13 (`src/mcgnn/data/` committed by the user on `main`; merged; free):**
+  - `data_keys()` gives extracts `b9ddf4c6…`/`812311e6…` and packs
+    `ec62f86f…`/`3cc29781…` again; these and both labels results are on
+    the Volume. Targets keys are `ed80903f…`/`266b0e46…`, as noted above;
+    stage 1 does not read them.
+  - 158 tests pass; ruff clean except `data/gamewam.py` (TC003, E501, one
+    format). **Do not reformat it:** it is in the prepare, supplement and
+    train code hashes, so any edit re-keys every cached extraction.
+  - Stage 1 can be relaunched (awaiting go-ahead).

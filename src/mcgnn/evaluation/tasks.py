@@ -100,4 +100,21 @@ TASKS: dict[str, TaskSpec] = {
         preferred_spawn_biome="plains",
         source=f"{CONFIG_ROOT}/kill/kill_zombie.yaml (pattern)",
     ),
+    # Released: config/kill/kill_zombie.yaml over config/kill/base.yaml (read from the
+    # repository at commit 0aafd2ed0ba9270f40d710440ca70cdc3fa48a11, 2025-08-27), step cap
+    # 300 from scripts/evaluate/rollout-kill.sh. Its "teleport" field is unused: the
+    # TeleportCallback line of jarvisvla/evaluate/evaluate.py is commented out. E5's held-out
+    # mob (user, 2026-10-14): System 1 never trains or validates on zombie clips.
+    "kill_entity:zombie": TaskSpec(
+        event_key="kill_entity:zombie",
+        reward_event="kill_entity",
+        reward_object="zombie",
+        max_steps=300,
+        world_seed=3001859308298079279,
+        init_inventory=(InventoryItem(slot=0, type="diamond_sword", quantity=1),),
+        mobs=(Mob(name="zombie", number=1, range_x=(-2, 2), range_z=(3, 10)),),
+        commands=("/time set night",),
+        preferred_spawn_biome="plains",
+        source=f"{CONFIG_ROOT}/kill/kill_zombie.yaml",
+    ),
 }

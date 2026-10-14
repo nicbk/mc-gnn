@@ -36,7 +36,20 @@ def test_task_specs_follow_released_configs():
     assert sheep.max_steps == 300  # rollout-kill.sh
     assert sheep.init_inventory[0].type == "diamond_sword"
     assert sheep.commands == ()  # no "/time set night": that is zombie-specific
-    assert all(spec.event_key in TARGET_EVENTS for spec in TASKS.values())
+    zombie = TASKS["kill_entity:zombie"]  # E5's held-out mob: config/kill/kill_zombie.yaml
+    assert zombie.max_steps == 300
+    assert zombie.world_seed == 3001859308298079279
+    assert zombie.commands == ("/time set night",)
+    assert [(m.name, m.number, m.range_x, m.range_z) for m in zombie.mobs] == [
+        ("zombie", 1, (-2, 2), (3, 10))
+    ]
+    # Every task is a training target, except the held-out mob, which nothing trains on.
+    assert all(
+        spec.event_key in TARGET_EVENTS
+        for key, spec in TASKS.items()
+        if key != "kill_entity:zombie"
+    )
+    assert "kill_entity:zombie" not in TARGET_EVENTS
     assert all(key == spec.event_key for key, spec in TASKS.items())
 
 

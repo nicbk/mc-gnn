@@ -87,7 +87,13 @@ class TextVectors:
         self.embedded = 0  # strings not seen in training
 
     def __call__(self, texts: Sequence[str]) -> npt.NDArray[np.float32]:
-        """``(len(texts), DIM)`` float32: each text's vector (new ones embedded first)."""
+        """``(len(texts), DIM)`` float32: each text's vector (new ones embedded first).
+
+        No texts gives ``(0, DIM)``: an episode whose ticks so far hold no graph
+        at all (an invalid first belief and an empty choice) has an empty table.
+        """
+        if len(texts) == 0:
+            return np.zeros((0, DIM), dtype=np.float32)
         new = sorted({t for t in texts if t not in self.index})
         if new:
             if self.embedder is None:

@@ -338,3 +338,52 @@ def test_the_history_ablation_shows_the_choose_call_no_history():
     assert history_text([]) == ""
     assert EvalConfig().system2_history_ticks == HISTORY_TICKS
     assert LiveEpisode("e", "t", 5).history_ticks == HISTORY_TICKS
+
+
+def test_an_episode_with_no_graph_yet_still_gives_the_policy_an_input():
+    """The arm B evaluation crash (2026-10-14): an invalid first belief and an empty choice
+    leave the episode's table with no texts; the step must still get a (graph-less) input."""
+    import torch
+
+    from mcgnn.evaluation.live_graphs import LiveGraphs
+    from mcgnn.text_embedding import DIM, TextVectors
+
+    class _Empty(_Engine):
+        def commands(self, tasks, beliefs, images, mode, kind=None, records=None, histories=None):
+            return [parse_command("not json", b) for b in beliefs]
+
+    vectors = TextVectors([], np.zeros((0, DIM), dtype=np.float16), embedder=lambda t: None)
+    live = LiveGraphs(lambda i: answer_tick(_Empty(invalid_ticks=(0,)), i), vectors, 5,
+                      torch.device("cpu"))  # fmt: skip
+    live.start(0, "kill_entity:sheep", "e")
+    assert live.observe({0: _frame()}, {0: False}) == [0]
+    episode = live.episodes[0]
+    assert episode.table is not None
+    assert episode.table.texts == []
+    graph = live.graph(0, 16)
+    assert graph.text.shape == (0, DIM)
+    assert episode.graph_ticks(16).tolist() == [-1]
+
+
+def test_a_tick_that_cannot_be_stored_is_kept_as_invalid_not_raised(monkeypatch):
+    """A defect while storing one tick marks that tick invalid (error kept in its row and
+    counted) and the episode goes on, instead of ending every slot's episode."""
+    import mcgnn.graphs.live as live_module
+
+    calls = {"n": 0}
+    real_build = live_module.build
+
+    def flaky(rows):
+        calls["n"] += 1
+        if calls["n"] == 2:  # the second tick's first packing
+            raise ValueError("planted")
+        return real_build(rows)
+
+    monkeypatch.setattr(live_module, "build", flaky)
+    episode = LiveEpisode("e", "Kill a sheep.", period=5)
+    _run(episode, _Engine(), 12)  # ticks at 0, 5, 10
+    assert [r["step"] for r in episode.rows] == [0, 5, 10]
+    assert episode.errors == 1
+    assert "planted" in episode.rows[1]["error"]
+    assert [r["belief_valid"] for r in episode.rows] == [True, False, True]
+    assert episode.graph_ticks(16).tolist() == [0] * 10 + [2] * 2  # the bad tick holds tick 0

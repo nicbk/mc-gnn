@@ -2712,3 +2712,30 @@
   - Not stopped at the usage limit.
   - The evaluation launched automatically at 21:59 UTC (app
     `ap-gfb1ZnFbhNDrjo4zRHrjFs`).
+- **2026-10-14 (arm B's evaluation crashed after 20 min; my defect; fixed,
+  not yet relaunched):** app `ap-gfb1ZnFbhNDrjo4zRHrjFs`, 21:59–22:19 UTC.
+  About $2.1 spent (Qwen's container and the L4 for about 20 min); no
+  record written, so nothing cached.
+  - **Cause:** one episode's first tick had an invalid belief and an empty
+    choice, so its graph table held no texts. `TextVectors` then stacked an
+    empty list (`ValueError: need at least one array to stack`) inside the
+    shared agent. The coordinator's retry covers a worker's crash, not the
+    agent's, so the whole evaluation stopped. Training handles a step with
+    no graph; only this lookup did not. The smoke runs (about 200 ticks)
+    never produced an empty first tick.
+  - **Fix:** no texts gives an empty `(0, 1024)` array, and the step gets
+    the graph-less input training gives such steps. A test reproduces the
+    crash without the fix and passes with it.
+  - **Safeguard:** a defect while storing one episode's tick now keeps that
+    tick as invalid answers, with the error in its row (`"error"`), printed
+    as `TICK ERROR` and counted in the summary (`system2_tick_errors`),
+    instead of ending every slot's episode. Tested.
+  - Checks: 321 tests pass; the graph equivalence on 29 stage-2 clips still
+    shows 0 differences.
+  - **Before the crash:** 13 of 90 trials finished (zombie 3 of 5, sheep 2
+    of 4, crafting 0 of 4). Kept in `results.jsonl` at key `d73b33fc…` but
+    not reusable as part of a complete run (the code that produced them
+    differs).
+  - **Tick time measured at batch 6–8:** about 12–14 s (belief 7–8.6 s,
+    choose 5–6.4 s). A full rerun is re-estimated at about 85–105 min,
+    about $9–11.

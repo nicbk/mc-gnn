@@ -137,6 +137,7 @@ class LiveEpisode:
     history: list[list[cmd.Command]] = field(default_factory=list)
     rows: list[dict[str, Any]] = field(default_factory=list)
     table: GraphTable | None = None
+    errors: int = 0  # ticks kept as invalid after a defect (``record``)
 
     def __post_init__(self) -> None:
         """Start from the annotation's first memory."""
@@ -184,20 +185,55 @@ class LiveEpisode:
         belief: BeliefAnswer,
         chosen: CommandAnswer,
     ) -> dict[str, Any]:
-        """Keep the tick's answers: memory, history, the row and the packed table."""
+        """Keep the tick's answers: memory, history, the row and the packed table.
+
+        If the answers cannot be stored or assembled (a defect, not an answer
+        Qwen got wrong: those are already parsed as invalid), the tick is kept
+        as invalid answers, with the error in its row (``"error"``), instead of
+        ending every simulator's episode: the evaluation's other slots share
+        this process (the arm B evaluation crash, 2026-10-14). ``errors``
+        counts them for the run's summary.
+        """
         tick, steps, slots, menu, scale = prepared
+        try:
+            row, commands = self._stored(tick, steps, slots, menu, belief, chosen)
+        except Exception as error:  # kept in the row and counted, not hidden
+            self.rows = self.rows[: len(self.table.clip_ids) if self.table else 0]
+            empty = Graph([], [], [])
+            row, commands = self._stored(
+                tick, steps, slots, menu,
+                BeliefAnswer(empty, None, False, belief.text),
+                CommandAnswer(empty, False, chosen.text),
+            )  # fmt: skip
+            row["error"] = repr(error)
+            self.errors += 1
+            print("TICK ERROR", self.episode_id, steps[-1], repr(error), flush=True)
+            belief = BeliefAnswer(empty, None, False, belief.text)
+        self.scale = scale
+        if belief.memory is not None:  # an invalid answer keeps the previous memory
+            self.memory = belief.memory
+        self.history.append(commands)
+        return row
+
+    def _stored(
+        self,
+        tick: TickInput,
+        steps: list[int],
+        slots: list[Slot],
+        menu: bool,
+        belief: BeliefAnswer,
+        chosen: CommandAnswer,
+    ) -> tuple[dict[str, Any], list[cmd.Command]]:
+        """Append the tick's row and repack the table; the row and the chosen commands."""
         record = TickRecord(
             self.episode_id, "simulator", self.task, steps[-1], steps, [], tick.memory,
             belief, chosen, None, slots, menu,
         )  # fmt: skip
         row = record.to_json()
+        commands = cmd.parse_command_graph(chosen.graph)[0]
         self.rows.append(row)
-        self.scale = scale
-        if belief.memory is not None:  # an invalid answer keeps the previous memory
-            self.memory = belief.memory
-        self.history.append(cmd.parse_command_graph(chosen.graph)[0])
         self.table = build(self.rows)
-        return row
+        return row, commands
 
     def graph_ticks(self, window: int) -> npt.NDArray[np.int64]:
         """``(min(window, steps_seen),)`` int64: the table row each of the last steps reads.

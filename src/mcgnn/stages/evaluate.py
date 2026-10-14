@@ -400,6 +400,7 @@ def run(
     if live_graphs is not None:  # E5: Qwen's container time (its cost), new texts embedded
         summary["system2_container_seconds"] = getattr(system2_service, "container_seconds", None)
         summary["texts_embedded"] = live_graphs.vectors.embedded
+        summary["system2_tick_errors"] = live_graphs.tick_errors
     (result_dir / "results.json").write_text(json.dumps(summary, indent=2))
     errored = {k: v["trials_errored"] for k, v in per_task.items() if v["trials_errored"]}
     if errored:
@@ -415,7 +416,11 @@ def run(
         "eval_seconds": summary["eval_seconds"],
         "system2_calls": summary["system2_calls"],
         "system2_seconds": summary["system2_seconds"],
-        **{k: summary[k] for k in ("system2_container_seconds", "texts_embedded") if k in summary},
+        **{
+            k: summary[k]
+            for k in ("system2_container_seconds", "texts_embedded", "system2_tick_errors")
+            if k in summary
+        },
     }
 
 

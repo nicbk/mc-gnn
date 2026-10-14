@@ -64,6 +64,7 @@ class LiveGraphs:
         self._texts: dict[int, torch.Tensor] = {}  # per slot: its table's text vectors
         self.calls = 0  # ticks answered (one per due slot)
         self.seconds = 0.0  # wall time inside ``answer``
+        self.tick_errors = 0  # ticks kept as invalid after a defect (``LiveEpisode.record``)
 
     def start(self, slot: int, event_key: str, episode_id: str) -> None:
         """A new episode in ``slot``: Qwen starts from the first memory."""
@@ -84,7 +85,9 @@ class LiveGraphs:
                 due.append(slot)
         if due:
             started = time.time()
+            before = sum(self.episodes[s].errors for s in due)
             tick(self.answer, [self.episodes[s] for s in due])
+            self.tick_errors += sum(self.episodes[s].errors for s in due) - before
             self.seconds += time.time() - started
             self.calls += len(due)
             for slot in due:

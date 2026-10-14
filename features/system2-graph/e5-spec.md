@@ -234,6 +234,7 @@ or the measure.
   for, at least one validation window, at most 2% of attempts not
   reproducing GameWAM's clip, median length at least 540 frames); the
   windows' pack and extraction settings (16 packs, DINOv3 on 2 A100 shards).
+- **System 1's arms** (`qwen_fusion.py`, 2026-10-14): a Qwen node starts as projected text vector + projected type vector + a belief/command embedding; edge-type words embedded as edge features, plus the screen offset on edges leaving a patch; patches are sources only; one action node from the router's summary; arm A attends over action, Qwen's nodes and all 576 patches with no edges; arm B is `TransformerConv` per relation; arm C averages `W (h_source + edge)` per relation; 2 graph layers, width and heads as E4's; an invalid tick holds the clip's previous graph (none before the first valid one); the task token is index 0 ("no task") for every E5 run.
 - **Engine:** per-call token limits (belief 1200, commands 1000, thinking
   +3000); one sampling seed (0) for every request; model length 6144;
   bfloat16.

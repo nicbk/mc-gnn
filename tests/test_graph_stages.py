@@ -305,3 +305,9 @@ def test_the_projection_plans_on_the_measured_rate_plus_model_loads():
     assert out["usd_at_measured_rate"] == round(9000 * rate, 2)
     assert out["usd_total"] == round((9000 + 180 * modal_e5.FULL_GPUS) * rate, 2)
     assert out["usd"] < out["usd_at_measured_rate"]  # the bulk rate leaves out preparation
+    # Another GPU type and count, and a run without the bulk measurement.
+    b200 = modal_e5.projection({"full_ticks": 36_000}, {**annotated, "bulk": {}}, "B200", 3)
+    b200_rate = costs.estimate_cost(1.0, "B200", res.cpu, res.memory_mb / 1024)
+    assert b200["usd"] is None
+    assert b200["usd_total"] == round((9000 + 180 * 3) * b200_rate, 2)
+    assert b200["wall_minutes"] == round((9000 + 540) / 3 / 60, 1)

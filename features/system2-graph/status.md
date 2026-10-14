@@ -2040,3 +2040,45 @@
     longest answers, so shorter average answers save less.
   - The out-of-memory warning at 03:38 was recovered from by PyTorch's
     allocator; the batch completed.
+- **2026-10-14 (cost cuts for stage 3: built as opt-in settings; user go-ahead
+  for a B200 test run):**
+  - **Where the time goes** (from the line-format run): about 45% writing
+    answers, about 55% reading prompts (about 2,050 prompt tokens per call).
+    vLLM 0.30 admits up to 1,024 requests at once on an H100 or B200
+    (`arg_utils.py`, offline defaults), but each batch held 412, and each
+    tick's belief batch waited for its slowest answer before the footage
+    batch started.
+  - **Built, all off by default** (the stage-2 configuration unchanged):
+    - *paired calls* (`annotate_clips(paired=True)`,
+      `VllmEngine.footage_and_beliefs`): tick t's footage calls and tick
+      t+1's belief calls in one batch. The next belief call needs only the
+      memory this tick's belief call already gave. Class: same in
+      distribution (only batch composition changes, like the frame-based
+      batches);
+    - *no bulk measurement* (`measure_bulk=False`): records unaffected;
+      saves about 40 s per GPU;
+    - *GPU type* (`gpu`, requested with `with_options`; checked against
+      `nvidia-smi` before loading, so a run cannot be priced as one GPU and
+      run on another). B200 rate $0.001736/s (modal.com/pricing, checked
+      2026-10-14).
+  - **Checks (free):** the default path's vLLM requests, settings, parsed
+    answers and stats are identical before and after (fingerprint on a fake
+    vLLM); JSON prompts byte-identical; the annotation's records identical
+    to the earlier HEAD run on 29 real stage-2 clips with the deterministic
+    fake engine; paired mode gives **identical records** there (every call
+    gets the same inputs). Tests: 246 pass.
+  - **Test run** (user go-ahead): `e5_speed_check --sample-key
+    def228664e801284 --paired --no-measure-bulk --gpu B200`, JSON answers.
+    - **Cost:** about $1 (B200 about $6.4/h with the container's CPU and
+      memory; about 3 min load plus about 5–7 min annotating); hard stop 45
+      min (about $4.8).
+    - **Expected:** `LOADED … on NVIDIA B200`; one `BATCH belief 412`, then
+      `BATCH paired` lines holding `footage 412` and `belief 412`, with
+      `out_mean` near the JSON run's (belief about 410–425, footage about
+      215–250) and few truncated; the gate passes.
+    - **Stop if:** a different device, no model load by 12 min, a
+      traceback, `out_mean` far from JSON's, or many truncated answers.
+    - **Afterwards (free):** `scripts/compare_answer_formats.py` with
+      `--candidate-format json` against the speed check (stage 2 for the
+      noise); the projection on 3, 4 and 6 B200s.
+

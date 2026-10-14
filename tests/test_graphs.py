@@ -408,6 +408,36 @@ class _FakeEngine:
         )
         return [prompts.parse_command(answer, b) for b in beliefs]
 
+    def footage_and_beliefs(self, tasks, beliefs, images, records, next_tasks, next_images,
+                            next_memories):  # fmt: skip
+        self.paired_calls = getattr(self, "paired_calls", 0) + 1
+        written = self.commands(tasks, beliefs, images, "footage", records=records)
+        return written, self.beliefs(next_images, next_tasks, next_memories)
+
+
+def test_paired_calls_give_the_same_records_as_separate_ones():
+    """Each tick's footage calls batched with the next tick's beliefs change no input."""
+
+    def clips():
+        def frame_at(step):
+            return np.full((4, 4, 3), step, dtype=np.uint8)
+
+        return [
+            ClipInput("a", "Kill a sheep.", 24, frame_at, lambda s: False, None),
+            ClipInput("b", "Mine iron ore.", 12, frame_at, lambda s: False, None),
+        ]
+
+    separate, paired = _FakeEngine(), _FakeEngine()
+    one = [r.to_json() for r in annotate_clips(clips(), separate, 5)]
+    two = [r.to_json() for r in annotate_clips(clips(), paired, 5, paired=True)]
+    assert one == two
+    assert paired.memories == separate.memories  # every belief call read the same memory
+    assert paired.command_calls == separate.command_calls
+    assert paired.paired_calls == 4  # 5 ticks: the last footage call has no next tick
+    assert not hasattr(separate, "paired_calls")  # off by default
+    with pytest.raises(ValueError, match="comparison"):
+        annotate_clips(clips(), paired, 5, compare_frames=(3,), paired=True)
+
 
 def test_annotation_is_causal_in_lockstep_and_chains_memory():
     requested: dict[str, list[int]] = {"a": [], "b": []}

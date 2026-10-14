@@ -235,3 +235,31 @@ def test_the_lines_format_prefills_asks_and_reads_lines():
     out = engine.commands(["Kill a sheep."], [answer.graph], [frames], "footage")[0]
     assert [n.text for n in out.graph.nodes] == ["attack"]
     assert "n1 | subgoal | kill" in engine.llm.requests[0]["prompt"]  # beliefs shown as lines
+
+
+def test_paired_calls_send_the_same_requests_and_settings_as_separate_calls():
+    from mcgnn.graphs import commands as cmd
+
+    beliefs = prompts.parse_belief(BELIEF, 64, 36).graph
+    body = BELIEF.removeprefix(prompts.BELIEF_PREFIX)
+    command = '"nodes": [{"id": "c1", "type": "command", "text": "attack"}], "edges": []}'
+    frames = [np.zeros((36, 64, 3), dtype=np.uint8)] * 3
+    record = [[cmd.Command("attack", ())]]
+    separate = _engine("instruct", [_Done(command, [6]), _Done(body, [6])])
+    written = separate.commands(["Kill a sheep."], [beliefs], [frames], "footage", records=record)
+    footage_request, footage_params = separate.llm.requests, separate.llm.params
+    separate.llm.generations = [_Done(body, [6])]
+    believed = separate.beliefs([frames], ["Kill a sheep."], ["m"])
+    belief_request, belief_params = separate.llm.requests, separate.llm.params
+
+    paired = _engine("instruct", [_Done(command, [6]), _Done(body, [6])])
+    written2, believed2 = paired.footage_and_beliefs(
+        ["Kill a sheep."], [beliefs], [frames], record, ["Kill a sheep."], [frames], ["m"]
+    )
+    assert paired.llm.requests == footage_request + belief_request  # one batch, same prompts
+    assert paired.llm.params == [footage_params, belief_params]  # each its own settings
+    assert written2[0].graph.to_json() == written[0].graph.to_json()
+    assert believed2[0].graph.to_json() == believed[0].graph.to_json()
+    assert believed2[0].memory == believed[0].memory
+    assert paired.stats["footage"].calls == paired.stats["belief"].calls == 1
+    assert ve.PAIRED in paired.stats  # the shared batch's wall time

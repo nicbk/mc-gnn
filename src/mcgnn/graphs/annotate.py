@@ -162,6 +162,24 @@ class Engine(Protocol):
         """
         ...
 
+    def footage_and_beliefs(
+        self,
+        tasks: list[str],
+        beliefs: list[Graph],
+        images: list[list[npt.NDArray[np.uint8]]],
+        records: list[list[cmd.Command] | None],
+        next_tasks: list[str],
+        next_images: list[list[npt.NDArray[np.uint8]]],
+        next_memories: list[str],
+    ) -> tuple[list[CommandAnswer], list[BeliefAnswer]]:
+        """This tick's footage calls and the next tick's belief calls in one batch.
+
+        The same calls as ``commands(tasks, beliefs, images, "footage",
+        records=records)`` and ``beliefs(next_images, next_tasks,
+        next_memories)``; used only in paired mode.
+        """
+        ...
+
 
 @dataclass
 class TickRecord:
@@ -332,6 +350,7 @@ def annotate_clips(
     engine: Engine,
     period: int,
     compare_frames: tuple[int, ...] = (),
+    paired: bool = False,
 ) -> list[TickRecord]:
     """Annotate every tick of every clip, in lockstep; records in tick order.
 
@@ -339,7 +358,17 @@ def annotate_clips(
     (``_prefetched``) while the engine answers the current tick.
     ``compare_frames``: extra footage calls with these frame counts, stored
     on each record for comparison only (never the training commands).
+
+    ``paired`` (off by default; under test, 2026-10-14): each tick's footage
+    calls go to the engine in one batch with the next tick's belief calls
+    (``Engine.footage_and_beliefs``). The next belief call needs only this
+    tick's memory, which the belief call has already given, so every call
+    gets exactly the inputs it gets unpaired; only the batches differ.
     """
+    if paired:
+        if compare_frames:
+            raise ValueError("paired calls do not run the comparison footage calls")
+        return _annotate_paired(clips, engine, period)
     memories = {c.clip_id: first_memory(c.task) for c in clips}
     records: list[TickRecord] = []
     n_ticks = max((c.n_steps + period - 1) // period for c in clips) if clips else 0
@@ -349,11 +378,9 @@ def annotate_clips(
         tasks = [c.task for c in active]
         memory_in = [memories[c.clip_id] for c in active]
         beliefs = engine.beliefs(tick.past, tasks, memory_in)
-        for belief, lettered in zip(beliefs, tick.slots, strict=True):
-            keep_shown_slots(belief.graph, {s.label for s in lettered})
+        _keep_shown_slots(beliefs, tick)
         graphs = [b.graph for b in beliefs]
-        # The footage call gets the labels as the game's record (user, 2026-10-13).
-        game_records = [c.labels.ticks[k] if c.labels is not None else None for c in active]
+        game_records = _game_records(active, k)
         written = engine.commands(tasks, graphs, tick.future, "footage", records=game_records)
         compared: dict[int, list[CommandAnswer]] = {}
         for n in compare_frames:
@@ -364,29 +391,99 @@ def annotate_clips(
             compared[n] = engine.commands(
                 tasks, graphs, fewer, "footage", f"footage_{n}", records=game_records
             )
-        for i, clip in enumerate(active):
-            if clip.labels is not None and clip.labels.steps[k] != step:
-                raise AssertionError(f"{clip.clip_id}: label tick {k} is not step {step}")
-            new_memory = beliefs[i].memory
-            if new_memory is not None:  # no new memory (invalid answer): keep the previous
-                memories[clip.clip_id] = new_memory
-            records.append(
-                TickRecord(
-                    clip.clip_id,
-                    clip.source,
-                    clip.task,
-                    step,
-                    tick.past_steps[i],
-                    tick.future_steps[i],
-                    memory_in[i],
-                    beliefs[i],
-                    written[i],
-                    clip.labels.ticks[k] if clip.labels is not None else None,
-                    tick.slots[i],
-                    tick.menus[i],
-                    {n: answers[i] for n, answers in compared.items()},
-                )
+        _update_memories(memories, active, beliefs)
+        records += _tick_records(k, step, tick, memory_in, beliefs, written, compared)
+    return records
+
+
+def _annotate_paired(clips: list[ClipInput], engine: Engine, period: int) -> list[TickRecord]:
+    """``annotate_clips`` with each tick's footage calls batched with the next tick's beliefs."""
+    memories = {c.clip_id: first_memory(c.task) for c in clips}
+    records: list[TickRecord] = []
+    n_ticks = max((c.n_steps + period - 1) // period for c in clips) if clips else 0
+    ticks = _prefetched(clips, period, n_ticks)
+    current = next(ticks, None)
+    if current is None:
+        return records
+    k, tick = current
+    memory_in = [memories[c.clip_id] for c in tick.active]
+    beliefs = engine.beliefs(tick.past, [c.task for c in tick.active], memory_in)
+    _keep_shown_slots(beliefs, tick)
+    while True:
+        active = tick.active
+        tasks = [c.task for c in active]
+        graphs = [b.graph for b in beliefs]
+        game_records = _game_records(active, k)
+        _update_memories(memories, active, beliefs)  # the next tick's beliefs read them
+        following = next(ticks, None)
+        if following is None:
+            written = engine.commands(tasks, graphs, tick.future, "footage", records=game_records)
+        else:
+            next_tick = following[1]
+            next_memory_in = [memories[c.clip_id] for c in next_tick.active]
+            written, next_beliefs = engine.footage_and_beliefs(
+                tasks, graphs, tick.future, game_records,
+                [c.task for c in next_tick.active], next_tick.past, next_memory_in,
+            )  # fmt: skip
+            _keep_shown_slots(next_beliefs, next_tick)
+        records += _tick_records(k, k * period, tick, memory_in, beliefs, written, {})
+        if following is None:
+            return records
+        k, tick = following
+        memory_in, beliefs = next_memory_in, next_beliefs
+
+
+def _keep_shown_slots(beliefs: list[BeliefAnswer], tick: _TickInputs) -> None:
+    """Drop slots a belief names that were not lettered on its clip's close-up."""
+    for belief, lettered in zip(beliefs, tick.slots, strict=True):
+        keep_shown_slots(belief.graph, {s.label for s in lettered})
+
+
+def _game_records(active: list[ClipInput], k: int) -> list[list[cmd.Command] | None]:
+    """Per clip, the game's record at tick ``k`` for the footage call (None: no labels)."""
+    return [c.labels.ticks[k] if c.labels is not None else None for c in active]
+
+
+def _update_memories(
+    memories: dict[str, str], active: list[ClipInput], beliefs: list[BeliefAnswer]
+) -> None:
+    """Each clip's memory becomes its new one; an invalid answer (no memory) keeps the old."""
+    for clip, belief in zip(active, beliefs, strict=True):
+        if belief.memory is not None:
+            memories[clip.clip_id] = belief.memory
+
+
+def _tick_records(
+    k: int,
+    step: int,
+    tick: _TickInputs,
+    memory_in: list[str],
+    beliefs: list[BeliefAnswer],
+    written: list[CommandAnswer],
+    compared: dict[int, list[CommandAnswer]],
+) -> list[TickRecord]:
+    """The records of one tick, in clip order."""
+    records = []
+    for i, clip in enumerate(tick.active):
+        if clip.labels is not None and clip.labels.steps[k] != step:
+            raise AssertionError(f"{clip.clip_id}: label tick {k} is not step {step}")
+        records.append(
+            TickRecord(
+                clip.clip_id,
+                clip.source,
+                clip.task,
+                step,
+                tick.past_steps[i],
+                tick.future_steps[i],
+                memory_in[i],
+                beliefs[i],
+                written[i],
+                clip.labels.ticks[k] if clip.labels is not None else None,
+                tick.slots[i],
+                tick.menus[i],
+                {n: answers[i] for n, answers in compared.items()},
             )
+        )
     return records
 
 

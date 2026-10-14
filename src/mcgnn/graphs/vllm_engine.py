@@ -68,6 +68,7 @@ BELIEF_MAX_TOKENS = 1200  # a word-level graph plus up to 300 words (about 500 t
 COMMAND_MAX_TOKENS = 1000
 THINK_TOKENS = 3000  # added to every call's answer limit when thinking (reasoning budget)
 SAMPLING_SEED = 0
+PAIRED = "paired"  # stats key for the wall time of batches holding two kinds of call
 
 
 @dataclass(frozen=True)
@@ -194,61 +195,94 @@ class VllmEngine:
         off; the text after ``</think>`` when it is on ("" if the reasoning
         never closed). ``raw`` is everything generated.
         """
+        return self._generate_parts([(kind, requests, max_tokens)])[0]
+
+    def _generate_parts(
+        self, parts: list[tuple[str, list[dict[str, Any]], int]]
+    ) -> list[list[tuple[str, str]]]:
+        """Several kinds of call in one vLLM batch: ``(kind, requests, max_tokens)`` each.
+
+        Returns each part's ``(answer, raw)`` list, in order. With one part
+        this is one ``generate`` call with one ``SamplingParams``, as before
+        the paired calls existed. With several, each request gets its part's
+        settings; calls and tokens are counted under each part's kind and the
+        batch's wall time under ``PAIRED`` (one batch cannot be split by kind).
+        """
         from vllm import SamplingParams
 
         d = self.settings
-        params = SamplingParams(
-            temperature=d.temperature,
-            top_p=d.top_p,
-            top_k=d.top_k,
-            presence_penalty=d.presence_penalty,
-            seed=SAMPLING_SEED if d.temperature > 0 else None,
-            max_tokens=max_tokens + d.think_tokens,
-        )
+
+        def params(max_tokens: int) -> Any:
+            return SamplingParams(
+                temperature=d.temperature,
+                top_p=d.top_p,
+                top_k=d.top_k,
+                presence_penalty=d.presence_penalty,
+                seed=SAMPLING_SEED if d.temperature > 0 else None,
+                max_tokens=max_tokens + d.think_tokens,
+            )
+
+        requests = [r for _, part, _ in parts for r in part]
+        if len(parts) == 1:
+            sampling: Any = params(parts[0][2])
+        else:
+            sampling = [params(limit) for _, part, limit in parts for _ in part]
         started = time.time()
-        outputs = self.llm.generate(requests, params, use_tqdm=False)
-        s = self.stats.setdefault(kind, CallStats())
-        s.seconds += time.time() - started
-        texts, n_out, n_cut, n_think_cut = [], 0, 0, 0
-        for out in outputs:
-            done = out.outputs[0]
-            s.calls += 1
-            s.prompt_tokens += len(out.prompt_token_ids or [])
-            s.output_tokens += len(done.token_ids)
-            n_out += len(done.token_ids)
-            n_cut += done.finish_reason == "length"
-            answer = done.text
-            if d.thinking:
-                ids = list(done.token_ids)
-                if self.think_end_id in ids:
-                    s.think_tokens += ids.index(self.think_end_id) + 1
-                    answer = done.text.split(THINK_END, 1)[1]
-                else:
-                    s.think_tokens += len(ids)
-                    n_think_cut += 1
-                    answer = ""
-            texts.append((answer, done.text))
-        s.truncated += n_cut
-        s.think_cut += n_think_cut
+        outputs = self.llm.generate(requests, sampling, use_tqdm=False)
+        elapsed = time.time() - started
+        timed = parts[0][0] if len(parts) == 1 else PAIRED
+        self.stats.setdefault(timed, CallStats()).seconds += elapsed
+        answers: list[list[tuple[str, str]]] = []
+        notes = []
+        position = 0
+        for kind, part, _ in parts:
+            s = self.stats.setdefault(kind, CallStats())
+            texts, n_out, n_cut, n_think_cut = [], 0, 0, 0
+            for out in outputs[position : position + len(part)]:
+                done = out.outputs[0]
+                s.calls += 1
+                s.prompt_tokens += len(out.prompt_token_ids or [])
+                s.output_tokens += len(done.token_ids)
+                n_out += len(done.token_ids)
+                n_cut += done.finish_reason == "length"
+                answer = done.text
+                if d.thinking:
+                    ids = list(done.token_ids)
+                    if self.think_end_id in ids:
+                        s.think_tokens += ids.index(self.think_end_id) + 1
+                        answer = done.text.split(THINK_END, 1)[1]
+                    else:
+                        s.think_tokens += len(ids)
+                        n_think_cut += 1
+                        answer = ""
+                texts.append((answer, done.text))
+            s.truncated += n_cut
+            s.think_cut += n_think_cut
+            position += len(part)
+            answers.append(texts)
+            notes.append(
+                [kind, len(part), f"out_mean={n_out / max(len(part), 1):.0f}",
+                 f"truncated={n_cut}", *([f"think_cut={n_think_cut}"] if d.thinking else [])]
+            )  # fmt: skip
         # One line per batch, for watching a paid run live.
-        print(
-            "BATCH", kind, len(requests), f"{time.time() - started:.1f}s",
-            f"out_mean={n_out / max(len(requests), 1):.0f}", f"truncated={n_cut}",
-            *([f"think_cut={n_think_cut}"] if d.thinking else []), flush=True,
-        )  # fmt: skip
-        return texts
+        if len(parts) == 1:
+            kind, n, *rest = notes[0]
+            print("BATCH", kind, n, f"{elapsed:.1f}s", *rest, flush=True)
+        else:
+            print("BATCH", PAIRED, f"{elapsed:.1f}s", *[" ".join(map(str, n)) for n in notes],
+                  flush=True)  # fmt: skip
+        return answers
 
     def _prefix(self, prefix: str) -> str:
         """What was prefilled before the generated answer ("" when thinking)."""
         return "" if self.settings.thinking else prefix
 
-    def beliefs(
+    def _belief_requests(
         self,
         images: list[list[npt.NDArray[np.uint8]]],
         tasks: list[str],
         memories: list[str],
-    ) -> list[prompts.BeliefAnswer]:
-        """Belief calls, one per clip (``mcgnn.graphs.annotate.Engine``)."""
+    ) -> list[dict[str, Any]]:
         from PIL import Image
 
         requests = []
@@ -257,7 +291,11 @@ class VllmEngine:
             text = self.render(messages, self.belief_prefix)
             pil = [Image.fromarray(f) for f in frames]
             requests.append({"prompt": text, "multi_modal_data": {"image": pil}})
-        answers = self._generate("belief", requests, BELIEF_MAX_TOKENS)
+        return requests
+
+    def _read_beliefs(
+        self, images: list[list[npt.NDArray[np.uint8]]], answers: list[tuple[str, str]]
+    ) -> list[prompts.BeliefAnswer]:
         prefix = self._prefix(self.belief_prefix)
         out = []
         for frames, (answer, raw) in zip(images, answers, strict=True):
@@ -265,6 +303,52 @@ class VllmEngine:
             parsed = prompts.parse_belief(prefix + answer, w, h, self.answer_format)
             out.append(dataclasses.replace(parsed, text=prefix + raw))
         return out
+
+    def beliefs(
+        self,
+        images: list[list[npt.NDArray[np.uint8]]],
+        tasks: list[str],
+        memories: list[str],
+    ) -> list[prompts.BeliefAnswer]:
+        """Belief calls, one per clip (``mcgnn.graphs.annotate.Engine``)."""
+        requests = self._belief_requests(images, tasks, memories)
+        return self._read_beliefs(images, self._generate("belief", requests, BELIEF_MAX_TOKENS))
+
+    def _command_requests(
+        self,
+        tasks: list[str],
+        beliefs: list[Graph],
+        images: list[list[npt.NDArray[np.uint8]]],
+        mode: str,
+        records: list[list[cmd.Command] | None] | None,
+        histories: list[list[list[cmd.Command]]] | None,
+    ) -> list[dict[str, Any]]:
+        from PIL import Image
+
+        requests = []
+        per_clip = records if records is not None else [None] * len(tasks)
+        earlier = histories if histories is not None else [[] for _ in tasks]
+        for task, belief, frames, record, history in zip(
+            tasks, beliefs, images, per_clip, earlier, strict=True
+        ):
+            messages = prompts.command_messages(
+                task, belief, mode, len(frames), record, history, self.answer_format
+            )
+            text = self.render(messages, self.command_prefix)
+            pil = [Image.fromarray(f) for f in frames]
+            requests.append({"prompt": text, "multi_modal_data": {"image": pil}})
+        return requests
+
+    def _read_commands(
+        self, beliefs: list[Graph], answers: list[tuple[str, str]]
+    ) -> list[prompts.CommandAnswer]:
+        prefix = self._prefix(self.command_prefix)
+        return [
+            dataclasses.replace(
+                prompts.parse_command(prefix + a, b, self.answer_format), text=prefix + raw
+            )
+            for (a, raw), b in zip(answers, beliefs, strict=True)
+        ]
 
     def commands(
         self,
@@ -282,28 +366,34 @@ class VllmEngine:
         clip, the game's record for the footage call; ``histories``: per clip,
         the choose call's earlier commands (both ``prompts.command_text``).
         """
-        from PIL import Image
-
-        requests = []
-        per_clip = records if records is not None else [None] * len(tasks)
-        earlier = histories if histories is not None else [[] for _ in tasks]
-        for task, belief, frames, record, history in zip(
-            tasks, beliefs, images, per_clip, earlier, strict=True
-        ):
-            messages = prompts.command_messages(
-                task, belief, mode, len(frames), record, history, self.answer_format
-            )
-            text = self.render(messages, self.command_prefix)
-            pil = [Image.fromarray(f) for f in frames]
-            requests.append({"prompt": text, "multi_modal_data": {"image": pil}})
+        requests = self._command_requests(tasks, beliefs, images, mode, records, histories)
         answers = self._generate(kind or mode, requests, COMMAND_MAX_TOKENS)
-        prefix = self._prefix(self.command_prefix)
-        return [
-            dataclasses.replace(
-                prompts.parse_command(prefix + a, b, self.answer_format), text=prefix + raw
-            )
-            for (a, raw), b in zip(answers, beliefs, strict=True)
-        ]
+        return self._read_commands(beliefs, answers)
+
+    def footage_and_beliefs(
+        self,
+        tasks: list[str],
+        beliefs: list[Graph],
+        images: list[list[npt.NDArray[np.uint8]]],
+        records: list[list[cmd.Command] | None],
+        next_tasks: list[str],
+        next_images: list[list[npt.NDArray[np.uint8]]],
+        next_memories: list[str],
+    ) -> tuple[list[prompts.CommandAnswer], list[prompts.BeliefAnswer]]:
+        """One tick's footage calls and the next tick's belief calls, in one batch.
+
+        Exactly the requests ``commands(..., "footage", records=records)`` and
+        ``beliefs(next_images, next_tasks, next_memories)`` would send, with
+        the same settings; only the batch they share differs, so the GPU is
+        kept full while either kind's longest answers finish (e5-spec.md,
+        "Data and staged generation": scheduling, same in distribution).
+        """
+        footage = self._command_requests(tasks, beliefs, images, "footage", records, None)
+        believe = self._belief_requests(next_images, next_tasks, next_memories)
+        written, believed = self._generate_parts(
+            [("footage", footage, COMMAND_MAX_TOKENS), ("belief", believe, BELIEF_MAX_TOKENS)]
+        )
+        return self._read_commands(beliefs, written), self._read_beliefs(next_images, believed)
 
     def ask(
         self,

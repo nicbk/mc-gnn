@@ -145,12 +145,19 @@ def e5_annotate(
     shard: int = 0,
     n_shards: int = 1,
     answer_format: str = "json",
+    paired: bool = False,
+    measure_bulk: bool = True,
+    gpu: str = ANNOTATE_RES.gpu,
 ) -> dict[str, Any]:
     """Annotate a sample with Qwen's graphs on vLLM (``mcgnn.stages.graph_annotate``).
 
     ``decoding``: a key of ``mcgnn.graphs.vllm_engine.DECODINGS``.
     ``answer_format``: how Qwen writes its graphs (``mcgnn.graphs.prompts.ANSWER_FORMATS``):
     "json", the default and preserved baseline, or "lines", under comparison.
+    ``paired``, ``measure_bulk``: ``graph_annotate.run``'s options (off and on
+    by default: the run that passed stage 2). ``gpu``: the GPU this call runs
+    on, which the caller must also request (``e5_annotate.with_options(gpu=...)``);
+    it prices the run and is checked against the device actually given.
     ``compare_frames``: extra footage calls with these frame counts, for
     comparison. ``shard`` of ``n_shards``: this GPU's share of the clips
     (every ``n_shards``-th), so several GPUs annotate one sample in
@@ -168,7 +175,8 @@ def e5_annotate(
         "engine_code": runs.stage_code_hash("mcgnn.graphs.vllm_engine"),
         "decoding": decoding, "decoding_settings": asdict(DECODINGS[decoding]),
         "compare_frames": list(compare_frames), "shard": shard, "n_shards": n_shards,
-        "answer_format": answer_format,
+        "answer_format": answer_format, "paired": paired, "measure_bulk": measure_bulk,
+        "gpu": gpu,
     }  # fmt: skip
     key = runs.cache_key(
         "e5_annotate", config, runs.stage_code_hash("mcgnn.stages.graph_annotate"), sample_key
@@ -180,22 +188,38 @@ def e5_annotate(
     if not (Path(weights) / ".complete").exists():  # cached by the E2 probe
         raise FileNotFoundError(f"no cached weights at {weights}")
     started = time.time()
+    device = _device_name()
+    if gpu.lower() not in device.lower():  # priced as one GPU, given another: stop before paying
+        raise RuntimeError(f"asked to run on {gpu} but the device is {device}")
     engine = VllmEngine(weights, decoding=decoding, answer_format=answer_format)
     loaded = time.time() - started
-    print("LOADED", round(loaded, 1), "s", flush=True)
+    print("LOADED", round(loaded, 1), "s on", device, flush=True)
     summary = graph_annotate.run(
         OUT_ROOT / "samples" / sample_key, out, engine, period, tuple(compare_frames),
-        shard, n_shards,
+        shard, n_shards, paired=paired, measure_bulk=measure_bulk,
     )  # fmt: skip
+    summary["device"] = device
     seconds = time.time() - started
     summary["load_seconds"] = round(loaded, 1)
     summary["cost_usd_est"] = costs.estimate_cost(
-        seconds, ANNOTATE_RES.gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024
+        seconds, gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024
     )
     runs.write_record(out, {"stage": "e5_annotate", "config": config, "sample": sample_key,
                             "summary": summary})  # fmt: skip
     modal_app.volume.commit()
-    return {"key": key, "decoding": decoding, "answer_format": answer_format, **summary}
+    return {"key": key, "decoding": decoding, "answer_format": answer_format, "gpu": gpu,
+            "paired": paired, **summary}  # fmt: skip
+
+
+def _device_name() -> str:
+    """The name of the GPU this container was given (``nvidia-smi``)."""
+    import subprocess
+
+    out = subprocess.run(
+        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    return out.stdout.strip().splitlines()[0]
 
 
 @app.function(
@@ -268,7 +292,12 @@ def e5_legibility(sample_key: str, period: int = 5, decoding: str = "instruct") 
 FULL_GPUS = 6  # GPUs the full annotation is planned on (status.md, 2026-10-14), one load each
 
 
-def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, Any]:
+def projection(
+    sample: dict[str, Any],
+    annotated: dict[str, Any],
+    gpu: str = ANNOTATE_RES.gpu,
+    gpus: int = FULL_GPUS,
+) -> dict[str, Any]:
     """Cost of annotating every training clip, from this run's rates.
 
     A training tick needs the belief call and the footage call (the
@@ -279,28 +308,34 @@ def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, A
       in about 30% above it);
     - ``usd_at_measured_rate``: this run's own wall seconds per tick
       (``seconds_per_tick``), the one to plan on; ``usd_total`` adds a model
-      load on each of ``FULL_GPUS`` GPUs.
+      load on each of ``gpus`` GPUs (of type ``gpu``, which sets the rate).
+
+    ``usd`` is None when the run skipped the bulk measurement.
 
     Not included: building the full sample on CPU (about $1.2 estimated,
     status.md 2026-10-14) and any 30 s windows (not yet sampled).
     """
-    bulk = annotated["bulk"]
-    footage = bulk["footage_bulk"]["seconds_per_call"]
-    seconds = (bulk["belief_bulk"]["seconds_per_call"] + footage) * sample["full_ticks"]
-    rate = costs.estimate_cost(
-        1.0, ANNOTATE_RES.gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024
-    )
+    rate = costs.estimate_cost(1.0, gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024)
+    bulk = annotated.get("bulk") or {}
+    seconds = None
+    if "belief_bulk" in bulk and "footage_bulk" in bulk:
+        per_tick = (
+            bulk["belief_bulk"]["seconds_per_call"] + bulk["footage_bulk"]["seconds_per_call"]
+        )
+        seconds = per_tick * sample["full_ticks"]
     measured = annotated["seconds_per_tick"] * sample["full_ticks"]
-    loads = annotated.get("load_seconds", 0.0) * FULL_GPUS
+    loads = annotated.get("load_seconds", 0.0) * gpus
     return {
         "full_ticks": sample["full_ticks"],
-        "gpu_hours": round(seconds / 3600, 2),  # on ANNOTATE_RES.gpu
-        "usd": round(seconds * rate, 2),
+        "gpu": gpu,
+        "gpus": gpus,
+        "gpu_hours": round(seconds / 3600, 2) if seconds is not None else None,
+        "usd": round(seconds * rate, 2) if seconds is not None else None,
         "gpu_hours_at_measured_rate": round(measured / 3600, 2),
         "usd_at_measured_rate": round(measured * rate, 2),
         "usd_model_loads": round(loads * rate, 2),
         "usd_total": round((measured + loads) * rate, 2),
-        "wall_minutes_on_full_gpus": round((measured / FULL_GPUS + loads / FULL_GPUS) / 60, 1),
+        "wall_minutes": round((measured + loads) / gpus / 60, 1),
     }
 
 
@@ -374,7 +409,13 @@ def e5_stage2(seed: int = 0, decoding: str = "instruct") -> dict[str, Any]:
     retries=0,
 )
 def e5_speed_check(
-    sample_key: str, decoding: str = "instruct", answer_format: str = "json"
+    sample_key: str,
+    decoding: str = "instruct",
+    answer_format: str = "json",
+    paired: bool = False,
+    measure_bulk: bool = True,
+    gpu: str = ANNOTATE_RES.gpu,
+    full_gpus: int = FULL_GPUS,
 ) -> dict[str, Any]:
     """Annotate one sample on one GPU; print its measured rate, projected full cost and gate.
 
@@ -386,13 +427,19 @@ def e5_speed_check(
 
     ``answer_format`` "lines" annotates the same sample in the line format, for the
     comparison against the JSON run (e5-spec.md, "Data and staged generation").
+    ``paired``, ``measure_bulk``, ``gpu``: ``e5_annotate``'s options (the defaults
+    are the run that passed stage 2); ``full_gpus``: GPUs the projection plans on.
     """
     from mcgnn.stages import graph_gate
 
-    annotated = e5_annotate.remote(sample_key, 5, decoding, answer_format=answer_format)
+    annotate = e5_annotate if gpu == ANNOTATE_RES.gpu else e5_annotate.with_options(gpu=gpu)
+    annotated = annotate.remote(
+        sample_key, 5, decoding, answer_format=answer_format, paired=paired,
+        measure_bulk=measure_bulk, gpu=gpu,
+    )  # fmt: skip
     print("ANNOTATE", json.dumps(annotated), flush=True)
     sample = runs.read_record(OUT_ROOT / "samples" / sample_key)["summary"]
-    projected = projection(sample, annotated)
+    projected = projection(sample, annotated, gpu, full_gpus)
     print("PROJECTION", json.dumps(projected), flush=True)
     gate = graph_gate.check(annotated["quality"])
     print("GATE", json.dumps(gate), flush=True)

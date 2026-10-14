@@ -448,8 +448,16 @@ def run(
     shard: int = 0,
     n_shards: int = 1,
     max_frames: int = CHUNK_FRAMES,
+    paired: bool = False,
+    measure_bulk: bool = True,
 ) -> dict[str, Any]:
     """Annotate the sample (or shard ``shard`` of ``n_shards``), then measure throughput.
+
+    ``paired``: batch each tick's footage calls with the next tick's belief
+    calls (``annotate.annotate_clips``). ``measure_bulk``: run the bulk
+    throughput measurement afterwards (``throughput``; its rate feeds only
+    the cost projection, never the records). Both are opt-in changes under
+    test (2026-10-14); the defaults are the run that passed stage 2.
 
     ``compare_frames``: footage calls with these other frame counts too, for
     comparison (``annotate_clips``). A shard takes every ``n_shards``-th clip,
@@ -463,7 +471,8 @@ def run(
     done = 0
     for chunk in chunks(sample_dir, ids, max_frames):  # a chunk's frames are freed before the next
         clips = load_clips(sample_dir, chunk)
-        rows += [r.to_json() for r in annotate_clips(clips, engine, period, compare_frames)]
+        records = annotate_clips(clips, engine, period, compare_frames, paired)
+        rows += [r.to_json() for r in records]
         done += len(clips)
         print("CHUNK", done, "of", len(ids), "clips", flush=True)
     annotate_seconds = time.time() - started
@@ -474,7 +483,8 @@ def run(
     annotated = engine.stats_dict()
     generating = sum(v["seconds"] for v in annotated.values())
     engine.stats.clear()
-    throughput(engine, load_clips(sample_dir, ids[:BULK]), period)
+    if measure_bulk:
+        throughput(engine, load_clips(sample_dir, ids[:BULK]), period)
     return {
         "quality": summarise(rows),
         "calls": annotated,

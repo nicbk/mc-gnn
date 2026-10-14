@@ -339,3 +339,29 @@ def e5_stage2(seed: int = 0, decoding: str = "instruct") -> dict[str, Any]:
     gate = graph_gate.check(annotated["quality"])
     print("GATE", json.dumps(gate), flush=True)
     return {"sample": sample, "annotate": annotated, "projection": projected, "gate": gate}
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=modal_app.COORD_RES.cpu,
+    memory=modal_app.COORD_RES.memory_mb,
+    nonpreemptible=modal_app.COORD_RES.nonpreemptible,
+    timeout=60 * 60,
+    retries=0,
+)
+def e5_speed_check(sample_key: str, decoding: str = "instruct") -> dict[str, Any]:
+    """Annotate one sample on one GPU and print its measured rate and gate (no other work).
+
+    For costing the full annotation from a measured rate (``seconds_per_tick``,
+    ``gpu_busy``), not the throughput check's. A coordinator, like
+    ``e5_stage2``, so a detached launch runs the annotation to the end.
+
+        uv run modal run --detach src/mcgnn/modal_e5.py::e5_speed_check --sample-key <key>
+    """
+    from mcgnn.stages import graph_gate
+
+    annotated = e5_annotate.remote(sample_key, 5, decoding)
+    print("ANNOTATE", json.dumps(annotated), flush=True)
+    gate = graph_gate.check(annotated["quality"])
+    print("GATE", json.dumps(gate), flush=True)
+    return {"annotate": annotated, "gate": gate}

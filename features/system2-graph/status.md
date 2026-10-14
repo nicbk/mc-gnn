@@ -2701,3 +2701,14 @@
       choose validity near 1);
     - about 8–12 s per tick at batch 8;
     - no errors or retries.
+- **2026-10-14 (arm B trained; about $3.51):** checkpoint key `78ee3723…`
+  (`qwen_transformer`, seed 0, the same recipe, data and graph table as C).
+  - Data: 10,119 training clips, 1,390 validation; 325 zombie clips held
+    out.
+  - Time: load 95 s; training 1,915 s (about 160 s per epoch, 1.4× C's).
+  - Validation loss by epoch: 6.60, 6.25, 6.11, 5.99, 5.91, 5.82, 5.77,
+    5.76, 5.73, 5.71, 5.69, 5.70 (best 5.690 at epoch 10; C's best 5.722).
+    Leaky, like C's: these show healthy training, not which arm is better.
+  - Not stopped at the usage limit.
+  - The evaluation launched automatically at 21:59 UTC (app
+    `ap-gfb1ZnFbhNDrjo4zRHrjFs`).

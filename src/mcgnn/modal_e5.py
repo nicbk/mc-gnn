@@ -778,6 +778,7 @@ def e5_train(arms: str = "qwen_gcn", seed: int = 0, parallel: bool = True) -> di
 # current code, so a later code change cannot point an evaluation at a policy never trained.
 E5_TRAINED = {
     "qwen_gcn": "de276ca181eb481ed512f48dfcc8f6bb44135cbed63a8bc6ae6d68df96223ff2",  # seed 0
+    "qwen_transformer": "78ee3723fc53c5f236f626a742b1f412e785897fa0b7d14b1524224ac015f9c8",
 }
 E5_EVAL_TASKS = ("kill_entity:sheep", "craft_item:crafting_table", "kill_entity:zombie")
 # Qwen's container: the annotation's GPU and settings (stage 3: H100, instruct decoding,

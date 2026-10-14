@@ -705,6 +705,7 @@ E5_GRAPHS = "d0ad0ece0b1d4f53"  # stage 3's graph table (status.md, 2026-10-14)
 E5_HELD_OUT = ("kill_entity:zombie",)  # the held-out mob (user, 2026-10-14)
 E5_TRAIN_RES = Resources(cpu=8.0, memory_mb=240 * 1024, gpu="H100")  # every feature in memory:
 # the clips' 164 GB and the windows' 26 GB, with room to spare (training's default is 200 GB)
+E5_TRAIN_TIMEOUT = 2 * 3600  # arm A is estimated at about 52 min, near training's own 1 h
 
 
 def e5_config(arm: str, seed: int = 0) -> Any:
@@ -749,7 +750,9 @@ def e5_train(arms: str = "qwen_gcn", seed: int = 0, parallel: bool = True) -> di
     if unknown:
         raise ValueError(f"unknown arms {unknown}; choose from {QWEN_ARMS}")
     extracts = _e5_extracts()
-    fn = modal_app.train.with_options(gpu=E5_TRAIN_RES.gpu, memory=E5_TRAIN_RES.memory_mb)
+    fn = modal_app.train.with_options(
+        gpu=E5_TRAIN_RES.gpu, memory=E5_TRAIN_RES.memory_mb, timeout=E5_TRAIN_TIMEOUT
+    )
     out: dict[str, Any] = {}
 
     def report(arm: str, result: dict[str, Any]) -> None:

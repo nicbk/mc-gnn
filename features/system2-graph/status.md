@@ -2414,8 +2414,8 @@
     by the arms' measured cost against E4's on the A100 in the dry run: C
     about 0.75×, B about 1.4×, A about 1.9×; plus about 8 min loading):
     **C about 31 min, $3.2; B about 40 min, $4.2; A about 52 min, $5.4;
-    about $12.8 for the three.** Hard stop: training's 1 h timeout per run
-    (the run resumes if relaunched).
+    about $12.8 for the three.** Hard stop: 2 h per run (about $12.5 at
+    most each, about $37 for the three); a stopped run resumes if relaunched.
   - **Expected:** `EPOCH` lines with the validation loss falling over the
     first epochs (E4's T3 reached about 6.2); `n_held_out` = every zombie
     clip (about 305 training plus their validation clips); no out-of-memory.

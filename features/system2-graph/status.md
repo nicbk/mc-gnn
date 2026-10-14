@@ -2590,3 +2590,17 @@
       re-run on these worlds (sheep, 30 trials, about $0.9 at the earlier
       rate).
   - 318 tests pass.
+- **2026-10-14 (third smoke run launched; user go-ahead):** 20:47 UTC at
+  `6c27dc6`.
+  - Command: `e5_evaluate --arm qwen_gcn --trials 1 --workers 3 --videos 1
+    --minutes 20 --max-steps 600`. The new reach wording; each trial in its
+    own world.
+  - About $1.2–1.6. The hard stop is lowered to 20 min (at most about
+    $2.1), since the workspace's usage limit is $92.50 (user) and usage
+    was about $90.3.
+  - **Expected:**
+    - plumbing as before;
+    - the three games launch in their new worlds (launch time compared with
+      the fixed worlds' 70–100 s);
+    - on sheep, "walk" or "jump" chosen before or between attacks, not
+      "attack" on nearly every tick.

@@ -2350,4 +2350,8 @@
   - **Stop if:** a gate fails (the coordinator stops itself), a traceback, a
     shard's answers far from the speed check's lengths, many truncated, or
     a shard's rate implying more than its 60 min.
+- **2026-10-14 (stage 3 launched; user go-ahead; about $25, at most about $41):**
+  app `ap-QD5dm5ll153cIBv0YQOxYq`, 16:57 UTC, at `7273534`. **Gate passed**
+  on both stage-2 runs re-read with the current parser (`af9d7fc6ae1a2c18`:
+  belief valid 0.958; `dc53f78a9c49fbdc`: 0.966; every level within bound).
 

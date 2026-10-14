@@ -2675,3 +2675,14 @@
     ablation. A 30-trial run of each setting on the same worlds is the
     comparison that can.
   - **Usage:** about $92.4 by the recorded estimates, at the $92.50 limit.
+- **2026-10-14 (arm B training launched; the user's request: train B, then
+  the full evaluation of B without command history):** 21:25 UTC at
+  `599a008`, `e5_train --arms qwen_transformer`. About $3.5–4.2 (quoted
+  $4.2; arm C came in under its quote); hard stop 2 h.
+  - Usage was about $92.4 against the $92.50 limit. If Modal stops the run,
+    it resumes from its last epoch when relaunched.
+  - **Expected:** as arm C (status entry "arm C trained"):
+    - validation loss falling over the first epochs from about 6.6;
+    - 325 zombie clips held out;
+    - no out-of-memory;
+    - epochs somewhat longer than C's (about 1.4× in the dry run).

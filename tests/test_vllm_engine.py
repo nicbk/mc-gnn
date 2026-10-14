@@ -263,3 +263,16 @@ def test_paired_calls_send_the_same_requests_and_settings_as_separate_calls():
     assert believed2[0].memory == believed[0].memory
     assert paired.stats["footage"].calls == paired.stats["belief"].calls == 1
     assert ve.PAIRED in paired.stats  # the shared batch's wall time
+
+
+def test_the_attention_backend_is_passed_only_when_asked_for(monkeypatch):
+    import transformers
+
+    built = []
+    sys.modules["vllm"].LLM = lambda **kwargs: built.append(kwargs)  # type: ignore[attr-defined]
+    monkeypatch.setattr(transformers.AutoProcessor, "from_pretrained", lambda *_: _Processor())
+    ve.VllmEngine("weights", decoding="instruct")
+    ve.VllmEngine("weights", decoding="instruct", attention_backend="FLASH_ATTN")
+    assert "attention_backend" not in built[0]  # the default: vLLM's own choice, as before
+    assert built[1]["attention_backend"] == "FLASH_ATTN"
+    assert {k: v for k, v in built[1].items() if k != "attention_backend"} == built[0]

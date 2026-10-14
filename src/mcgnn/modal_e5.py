@@ -53,6 +53,10 @@ SAMPLE_RES = Resources(cpu=4.0, memory_mb=16 * 1024)
 # so a GPU with more memory bandwidth and room for larger batches may cost less per call
 # despite its rate: H100 by default, measured by the throughput check before any full run.
 ANNOTATE_RES = Resources(cpu=4.0, memory_mb=32 * 1024, gpu="H100")
+# The attention backend asked of vLLM per GPU type; unlisted: vLLM's own choice. On the
+# H100 vLLM chooses FlashAttention; on the B200 it chooses FlashInfer's TRT-LLM kernels,
+# which need nvcc (not in the image), so FlashAttention is asked for there too.
+ATTENTION_BACKENDS = {"B200": "FLASH_ATTN"}
 EXTRACT_SHARDS = (8, 4)  # the base extraction's shards, the kill supplement's
 OUT_ROOT = modal_app.VOLUME_ROOT / "e5"
 
@@ -176,7 +180,7 @@ def e5_annotate(
         "decoding": decoding, "decoding_settings": asdict(DECODINGS[decoding]),
         "compare_frames": list(compare_frames), "shard": shard, "n_shards": n_shards,
         "answer_format": answer_format, "paired": paired, "measure_bulk": measure_bulk,
-        "gpu": gpu,
+        "gpu": gpu, "attention_backend": ATTENTION_BACKENDS.get(gpu),
     }  # fmt: skip
     key = runs.cache_key(
         "e5_annotate", config, runs.stage_code_hash("mcgnn.stages.graph_annotate"), sample_key
@@ -191,7 +195,10 @@ def e5_annotate(
     device = _device_name()
     if gpu.lower() not in device.lower():  # priced as one GPU, given another: stop before paying
         raise RuntimeError(f"asked to run on {gpu} but the device is {device}")
-    engine = VllmEngine(weights, decoding=decoding, answer_format=answer_format)
+    engine = VllmEngine(
+        weights, decoding=decoding, answer_format=answer_format,
+        attention_backend=ATTENTION_BACKENDS.get(gpu),
+    )  # fmt: skip
     loaded = time.time() - started
     print("LOADED", round(loaded, 1), "s on", device, flush=True)
     summary = graph_annotate.run(

@@ -139,6 +139,11 @@ class VllmEngine:
         max_model_len: prompt plus answer tokens per call, before the
             decoding's ``think_tokens`` are added.
         gpu_memory_utilization: vLLM's share of the GPU.
+        attention_backend: vLLM's attention backend by name ("FLASH_ATTN"), or
+            None to let vLLM choose (the default; on the H100 it chooses
+            FlashAttention). On a B200 vLLM chooses FlashInfer's TRT-LLM
+            kernels, which compile on first use with ``nvcc``, absent from
+            the image (the first B200 launch failed on it, 2026-10-14).
     """
 
     model_dir: str
@@ -146,6 +151,7 @@ class VllmEngine:
     answer_format: str = "json"
     max_model_len: int = 6144
     gpu_memory_utilization: float = 0.90
+    attention_backend: str | None = None
     stats: dict[str, CallStats] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -169,6 +175,8 @@ class VllmEngine:
             limit_mm_per_prompt={"image": 6},  # the footage call's frames (annotate.py)
             gpu_memory_utilization=self.gpu_memory_utilization,
             seed=0,
+            # Only when set, so the default engine is built exactly as before.
+            **({"attention_backend": self.attention_backend} if self.attention_backend else {}),
         )
 
     def render(self, messages: list[dict[str, Any]], prefix: str) -> str:

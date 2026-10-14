@@ -2084,4 +2084,14 @@
 - **2026-10-14 (B200 paired test run launched; user go-ahead; about $1, hard
   stop 45 min ≈ $4.8):** app `ap-r34jueSCqBkV1YKQGjnD6D`, 03:56 UTC, at
   `900efa1`. Expected outputs and stop conditions: the entry above.
+  - **Failed at engine start, before annotating** (03:58 UTC, app stopped;
+    about $0.2 for about 2 min of B200): on the B200 vLLM chose FlashInfer's
+    TRT-LLM attention, which compiles a kernel with `nvcc` on first use, not
+    in the image (the same kind of failure as the first H100 launch's
+    sampler). The H100 runs used FlashAttention 3, chosen by vLLM. Fix:
+    `VllmEngine(attention_backend=...)`, passed only when set, and
+    `modal_e5.ATTENTION_BACKENDS = {"B200": "FLASH_ATTN"}`; the H100
+    default is built with exactly the same arguments as before (test).
+    FlashInfer's Gated DeltaNet prefill ran in the B200's profiling pass
+    without compiling. Relaunched with the same command and expectations.
 

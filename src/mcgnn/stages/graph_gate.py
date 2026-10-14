@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 Quality = dict[str, Any]  # the summary's "quality" part (``graph_annotate.summarise``)
 
@@ -81,3 +82,20 @@ def check(quality: Quality, levels: tuple[Level, ...] = STAGE2_LEVELS) -> dict[s
         bound = f">= {level.at_least}" if level.at_least is not None else f"<= {level.at_most}"
         out[level.name] = {"value": round(value, 3), "passed": ok, "bound": bound}
     return {"passed": all(v["passed"] for v in out.values()), "levels": out}
+
+
+def check_stored(records: Path) -> dict[str, Any]:
+    """``check`` on a stored annotation run, its answers re-read with the current parser.
+
+    Stage 3's precondition (e5-plan.md): stage 2's record must pass before the
+    full annotation starts. Re-reading the raw answers (``graphs.reparse``)
+    judges the run by the parser stage 3 will use, not the one it ran with.
+    """
+    import json
+
+    from mcgnn.graphs.reparse import reparse_row
+    from mcgnn.stages.graph_annotate import summarise
+
+    with records.open() as f:
+        rows = [reparse_row(json.loads(line)) for line in f]
+    return {"ticks": len(rows), **check(summarise(rows))}

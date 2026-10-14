@@ -138,7 +138,9 @@ def _full_ticks(extract_keys: list[str], period: int) -> int:
     gpu=ANNOTATE_RES.gpu,
     cpu=ANNOTATE_RES.cpu,
     memory=ANNOTATE_RES.memory_mb,
-    timeout=45 * 60,  # stage 2: about 2,000 ticks; thinking answers run several times longer
+    # Stage 2: about 2,000 ticks; a stage-3 shard about 8,000 (about 35-45 min). A shard
+    # that stops resumes from its finished chunks (graph_annotate.run).
+    timeout=60 * 60,
     retries=0,
 )
 def e5_annotate(
@@ -152,6 +154,8 @@ def e5_annotate(
     paired: bool = False,
     measure_bulk: bool = True,
     gpu: str = ANNOTATE_RES.gpu,
+    max_frames: int = 0,
+    memory_mb: int = ANNOTATE_RES.memory_mb,
 ) -> dict[str, Any]:
     """Annotate a sample with Qwen's graphs on vLLM (``mcgnn.stages.graph_annotate``).
 
@@ -162,6 +166,10 @@ def e5_annotate(
     by default: the run that passed stage 2). ``gpu``: the GPU this call runs
     on, which the caller must also request (``e5_annotate.with_options(gpu=...)``);
     it prices the run and is checked against the device actually given.
+    ``max_frames``: frames per chunk (0: ``graph_annotate.CHUNK_FRAMES``);
+    ``memory_mb``: the container's memory, which the caller must also request
+    (``with_options(memory=...)``): stage 3's window shard holds all 300
+    windows in one chunk (about 31 GB of frames) so they run in full batches.
     ``compare_frames``: extra footage calls with these frame counts, for
     comparison. ``shard`` of ``n_shards``: this GPU's share of the clips
     (every ``n_shards``-th), so several GPUs annotate one sample in
@@ -181,6 +189,7 @@ def e5_annotate(
         "compare_frames": list(compare_frames), "shard": shard, "n_shards": n_shards,
         "answer_format": answer_format, "paired": paired, "measure_bulk": measure_bulk,
         "gpu": gpu, "attention_backend": ATTENTION_BACKENDS.get(gpu),
+        **({"max_frames": max_frames, "memory_mb": memory_mb} if max_frames else {}),
     }  # fmt: skip
     key = runs.cache_key(
         "e5_annotate", config, runs.stage_code_hash("mcgnn.stages.graph_annotate"), sample_key
@@ -203,14 +212,13 @@ def e5_annotate(
     print("LOADED", round(loaded, 1), "s on", device, flush=True)
     summary = graph_annotate.run(
         OUT_ROOT / "samples" / sample_key, out, engine, period, tuple(compare_frames),
-        shard, n_shards, paired=paired, measure_bulk=measure_bulk,
+        shard, n_shards, max_frames or graph_annotate.CHUNK_FRAMES, paired=paired,
+        measure_bulk=measure_bulk, commit=modal_app.volume.commit,
     )  # fmt: skip
     summary["device"] = device
     seconds = time.time() - started
     summary["load_seconds"] = round(loaded, 1)
-    summary["cost_usd_est"] = costs.estimate_cost(
-        seconds, gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024
-    )
+    summary["cost_usd_est"] = costs.estimate_cost(seconds, gpu, ANNOTATE_RES.cpu, memory_mb / 1024)
     runs.write_record(out, {"stage": "e5_annotate", "config": config, "sample": sample_key,
                             "summary": summary})  # fmt: skip
     modal_app.volume.commit()
@@ -563,3 +571,128 @@ def e5_overfit(graphs_key: str, steps: int = 300, windows: int = 16) -> dict[str
     )
     return {"graphs": graphs_key, "arms": results, "seconds": round(seconds, 1),
             "cost_usd_est": cost}  # fmt: skip
+
+
+# Stage 3 (e5-plan.md, step 4): every clip, validation included, and the 30 s windows
+# (user, 2026-10-14), annotated on several GPUs. The gate runs first.
+STAGE2_RECORDS = ("af9d7fc6ae1a2c18", "dc53f78a9c49fbdc")  # stage 2, and its rerun at stage 3's
+# batch sizes (the speed check): both must pass the gate, re-read with the current parser
+STAGE3_PARTS = 16  # CPU containers building the sample in parallel
+STAGE3_SHARDS = 8  # GPUs: 7 share the 4.8 s clips, the last annotates the windows
+WINDOW_SHARD_FRAMES = 50_000  # all 300 windows (about 45,000 frames) in one chunk
+WINDOW_SHARD_MEMORY_MB = 64 * 1024  # their frames, about 31 GB, held while they run
+
+
+def _full_sources() -> dict[str, Any]:
+    """Every cached extraction stage 3 annotates: the base, the kill supplement, the windows."""
+    from mcgnn.modal_s2 import window_data_keys
+
+    base, windows = _sources(), window_data_keys()
+    return {
+        "extracts": base["extracts"] + list(windows["extracts"]),
+        "labels": base["labels"] + [modal_app._labels_key(k) for k in windows["extracts"]],
+        "packs": base["packs"] + list(windows["packs"]),
+        "n_shards": [*EXTRACT_SHARDS, modal_app.WINDOW_FEATURES.n_shards],
+        "n_packs": [PackConfig().n_packs] * 2 + [modal_app.WINDOW_PACK.n_packs],
+    }
+
+
+def _full_sample_key(period: int) -> str:
+    src = _full_sources()
+    return runs.cache_key(
+        "e5_sample_full", {"period": period, "parts": STAGE3_PARTS, **src},
+        runs.stage_code_hash("mcgnn.stages.graph_sample"), ",".join(src["extracts"]),
+    )[:16]  # fmt: skip
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=SAMPLE_RES.cpu,
+    memory=SAMPLE_RES.memory_mb,
+    timeout=60 * 60,  # about 750 clips per part at about 1.5 s each: about 20 min
+    retries=0,
+)
+def e5_sample_part(part: int, period: int = 5) -> dict[str, Any]:
+    """Part ``part`` of stage 3's sample (``graph_sample.run_full_part``); resumable."""
+    from mcgnn.configs.extract import FeatureConfig
+    from mcgnn.stages import graph_sample
+
+    src = _full_sources()
+    out = OUT_ROOT / "samples" / _full_sample_key(period)
+    started = time.time()
+    summary = graph_sample.run_full_part(
+        [modal_app._result_dir(k) for k in src["extracts"]],
+        [modal_app._result_dir(k) for k in src["labels"]],
+        [modal_app._result_dir(k) for k in src["packs"]],
+        src["n_shards"], src["n_packs"], FeatureConfig().ticks_per_step, period, out,
+        part, STAGE3_PARTS, commit=modal_app.volume.commit,
+    )  # fmt: skip
+    summary["cost_usd_est"] = costs.estimate_cost(
+        time.time() - started, None, SAMPLE_RES.cpu, SAMPLE_RES.memory_mb / 1024
+    )
+    print("SAMPLE_PART", json.dumps(summary), flush=True)
+    return summary
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=modal_app.COORD_RES.cpu,
+    memory=modal_app.COORD_RES.memory_mb,
+    nonpreemptible=modal_app.COORD_RES.nonpreemptible,
+    timeout=3 * 3600,
+    retries=0,
+)
+def e5_stage3(period: int = 5, decoding: str = "instruct") -> dict[str, Any]:
+    """Stage 3: the gate, the full sample, the annotation on ``STAGE3_SHARDS`` GPUs, the graphs.
+
+    Refuses to start unless both stage-2 runs pass ``graph_gate`` re-read with
+    the current parser. Every step is cached by key and resumable, so a rerun
+    after a stop pays only for what is left. Prints one line per finished part.
+
+        uv run modal run --detach src/mcgnn/modal_e5.py::e5_stage3
+    """
+    from mcgnn.stages import graph_gate, graph_sample
+
+    for key in STAGE2_RECORDS:
+        gate = graph_gate.check_stored(OUT_ROOT / "annotations" / key / "records.jsonl")
+        print("GATE", key, json.dumps(gate), flush=True)
+        if not gate["passed"]:
+            return {"stopped": f"stage 2 run {key} fails the gate", "gate": gate}
+    sample_key = _full_sample_key(period)
+    out = OUT_ROOT / "samples" / sample_key
+    parts = []
+    for part in e5_sample_part.map(range(STAGE3_PARTS), kwargs={"period": period}):
+        parts.append(part)
+        print("PART", json.dumps(part), flush=True)
+    modal_app.volume.reload()
+    merged = graph_sample.merge_parts(out, STAGE3_PARTS)
+    record = {"stage": "e5_sample_full", "summary": merged, "parts": parts}
+    runs.write_record(out, record)
+    modal_app.volume.commit()
+    print("SAMPLE", sample_key, json.dumps(merged), flush=True)
+    calls = []
+    for shard in range(STAGE3_SHARDS):
+        windows = shard == STAGE3_SHARDS - 1
+        memory = WINDOW_SHARD_MEMORY_MB if windows else ANNOTATE_RES.memory_mb
+        fn = e5_annotate.with_options(memory=memory) if windows else e5_annotate
+        calls.append(fn.spawn(
+            sample_key, period, decoding, shard=shard, n_shards=STAGE3_SHARDS,
+            max_frames=WINDOW_SHARD_FRAMES if windows else 0, memory_mb=memory,
+        ))  # fmt: skip
+    annotated = []
+    for shard, call in enumerate(calls):
+        result = call.get()
+        annotated.append(result)
+        print("SHARD", shard, json.dumps({k: result.get(k) for k in (
+            "key", "seconds_per_tick", "gpu_busy", "cost_usd_est", "chunks_resumed")}),
+            flush=True)  # fmt: skip
+    graphs = e5_graphs.remote(",".join(r["key"] for r in annotated))
+    total = (
+        sum(p["cost_usd_est"] for p in parts)
+        + sum(r["cost_usd_est"] for r in annotated)
+        + graphs.get("cost_usd_est", 0.0)
+    )
+    summary = {"sample": sample_key, "annotations": [r["key"] for r in annotated],
+               "graphs": graphs["key"], "cost_usd_est": round(total, 2)}  # fmt: skip
+    print("STAGE3", json.dumps(summary), flush=True)
+    return summary

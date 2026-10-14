@@ -2307,4 +2307,47 @@
   - **For stage 3:** the windows add 44,905 steps, about 9,000 System 2
     ticks: about $2.8 of annotation at the H100 rate.
   - **Spend so far: about $54.8.**
+- **2026-10-14 (stage 3 built; free; awaiting the go-ahead):**
+  - **What it does** (`uv run modal run --detach src/mcgnn/modal_e5.py::e5_stage3`):
+    1. **Gate:** re-reads stage 2's run (`af9d7fc6ae1a2c18`) and its rerun at
+       stage 3's batch sizes (`dc53f78a9c49fbdc`) with the current parser;
+       stops unless both pass `graph_gate` (checked locally: both pass).
+    2. **Sample:** 16 CPU containers (`e5_sample_part`); each reads its
+       packs once and keeps every clip, training and validation, of the
+       base extraction, the kill supplement and the windows; each clip is
+       decoded and checked against its stored labels as in stages 1–2.
+       Resumable per clip. Pack p's clips are in extract shard p mod
+       n_shards: checked on one pack of each source.
+    3. **Annotation:** 8 H100s (`e5_annotate`, JSON, instruct, sequential
+       calls: the configuration that passed stage 2, unchanged); 7 share the
+       11,534 clips (about 8,240 ticks each), the 8th takes the 300 windows
+       in one chunk (50,000 frames, a 64 GB container) so they run in full
+       batches. Records are written per chunk and a stopped shard resumes
+       from its finished chunks.
+    4. **Graph table and text vectors** (`e5_graphs`) over all 8 runs.
+  - **Checks (free):** the default annotation path gives records identical
+    to the earlier HEAD run on 29 real clips (deterministic fake engine);
+    tests for full-sample parts, merge and resume without decoding; shard
+    assignment; chunk resume. Tests: 277 pass, plus the slow E5 training
+    test.
+  - **Quote:**
+    - sample: about 5.2 CPU-hours, about **$1.7** (stage 2's 1.45 s per
+      clip; windows about 6× a clip);
+    - annotation: 7 shards × about 37 min (8,240 ticks × 0.251 s plus the
+      model load) and the window shard about 50 min: about 5.2 H100-hours,
+      about **$23**;
+    - graph table: about **$0.05**; coordinator: cents;
+    - **total about $25**, wall time about 1.5 h. **Hard stops:** each
+      annotation shard 60 min, each sample part 60 min, the coordinator 3
+      h: at most about $41.
+  - **Expected outputs:** two `GATE … passed` lines; 16 `PART` lines with
+    about 740 clips each, 0 reused on a first run; `SAMPLE` with 11,834
+    clips (1,371 + 39 validation), about 66,600 ticks; each annotation
+    shard's `BATCH` lines with `out_mean` about 410–425 (belief) and
+    215–250 (footage) and few truncated, as in the speed check; 8 `SHARD`
+    lines with `seconds_per_tick` about 0.25 (the window shard possibly
+    higher); `STAGE3` with the graph table key.
+  - **Stop if:** a gate fails (the coordinator stops itself), a traceback, a
+    shard's answers far from the speed check's lengths, many truncated, or
+    a shard's rate implying more than its 60 min.
 

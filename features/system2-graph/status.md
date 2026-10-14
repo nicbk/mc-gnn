@@ -2271,4 +2271,26 @@
     300 windows cut (the gate), median length ≥ 540 frames, at least one
     validation window; then pack, extract and labels complete. Stop if: a
     traceback, or the cutting rate implies more than the 3 h limit.
+- **2026-10-14 (System 1 dry run on Modal: passed; about $0.51):**
+  - **`e5_graphs`** (app `ap-CV3iXqhfWPngSqgHx1vxsW`, L4, 30 s, about
+    $0.01): graph table `d30b2647d5c94caa` from `dc53f78a9c49fbdc`: 2,060
+    ticks, 412 clips, 2,044 texts, 20,331 nodes, exactly as built locally.
+  - **`e5_overfit`** (app `ap-QLsjJCKrP34kT9TfQhiCLJ`, A100, about 9 min,
+    about $0.50): the 400 recorded clips' feature rows loaded in 132 s
+    (memory-mapped subset); one fixed batch of 16 windows × 16 steps, 300
+    optimiser steps, the train stage's own data path, real DINOv3 features:
+    | Arm | loss start → step 300 | 300 steps |
+    |---|---|---|
+    | A `qwen_dense` | 14.53 → 1.04 (button 0.45, camera 0.59) | 161 s |
+    | B `qwen_transformer` | 14.49 → 0.95 (button 0.44, camera 0.51) | 116 s |
+    | C `qwen_gcn` | 14.32 → 0.94 (button 0.43, camera 0.50) | 62 s |
+    Every arm falls steadily (expected: well under half by step 300). No
+    field the trainer needs is missing from the annotation records.
+  - **Training time, re-estimated from these timings** (A100, forward and
+    backward of 16 windows): A 0.54 s, B 0.39 s, C 0.21 s per 16 windows,
+    i.e. about 2.1, 1.5 and 0.8 s per optimiser step of 64 windows; at
+    about 160 steps per epoch (about 10,000 annotated training clips and
+    windows), about 5.7, 4.1 and 2.2 min per epoch before validation,
+    against E4's T3 about 3 min on the A100 (177 s). Arm A is the slowest:
+    its attention runs over all 577 + nodes tokens of every step.
 

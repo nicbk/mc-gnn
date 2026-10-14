@@ -1820,3 +1820,26 @@
     rule).
   - **Stop if:** no model load by 12 min, an OOM (one chunk of about
     9,900 frames, about 7 GB, in 32 GB), or a traceback.
+- **2026-10-14 (speed check result; app `ap-yKxlRUh1u70DXMaSKBjKmU`,
+  00:32–00:45 UTC, stopped; annotations `dc53f78a9c49fbdc`):**
+  - **Cost** about $0.93 (Modal's estimate; 186 s load, 518 s annotating),
+    plus cents for the coordinator; spend so far about $51.5. (The first
+    launch attempt failed in Modal's command line before starting: no
+    cost; `e5_speed_check` added.)
+  - **Speed:** **0.251 s per tick** (stage 2: 0.44), **GPU busy 96%** (stage
+    2: 72%). Per call at batches of 412: belief 0.136 s, footage 0.106 s
+    (stage 2 at 100: 0.17 and 0.146); the larger batch helped less than
+    hoped, so generation now sets the rate.
+  - **Full annotation at this measured rate:** 50,815 ticks × 0.251 s =
+    3.55 H100-hours, about $15.6, plus about $1.4 for 6 model loads and
+    about $1.2 of CPU to build the full sample: **about $18**; on 6 GPUs
+    in parallel about 40 min of wall time.
+  - **Gate on fresh answers: FAILED** on one level, footage links lost
+    16.5% (≤ 15%; stage 2 had 15.0%). Every other level passes, the
+    bare-walk rule included: forward 0.975, recorded directions lost 2.2%.
+  - **What the lost links are:** of 816, 434 are footage-call edges to or
+    from "vision" or "action" (Qwen copies the routing it sees in the
+    beliefs; code links every command to the action anyway, and vision
+    edges belong to the belief call), 365 are argument or command ids
+    never declared, 13 other. Without the controller-node edges the loss
+    is 7.7%.

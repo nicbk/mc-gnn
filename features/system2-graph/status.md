@@ -2424,3 +2424,23 @@
   `e5_train --arms qwen_gcn`. Next: the user checks the usage limit rose
   past the $10 payment before A and B.
 
+- **2026-10-14 (arm C trained; app `ap-uFEzfbOflLougIW5e3sRic`, about $2.76):**
+  - Checkpoint key `de276ca181eb481e…` (`qwen_gcn`, seed 0, E4's T3
+    recipe, graph table `d0ad0ece0b1d4f53`).
+  - Data: 10,119 training and 1,390 validation clips. 325 zombie clips are
+    held out of both, which meets the expected "about 305 training plus
+    their validation clips".
+  - Time: load 192 s, then 12 epochs of about 80 s training plus 17 s
+    validation; 1,382 s in all. Recorded cost $2.76, against $3.2 quoted.
+  - Validation loss by epoch: 6.63, 6.33, 6.11, 5.95, 5.89, 5.85, 5.77,
+    5.76, 5.75, 5.74, 5.72, 5.72 (best at the last). Training loss reached
+    5.19. No NaNs, no out-of-memory.
+  - **These losses are not evidence about the arm.** Validation graphs
+    carry the footage commands, written by Qwen with the next second's
+    footage and the game's record of keys and mouse. They are hindsight,
+    like E4 T's instructions, and leak the answer. The losses show only
+    that training is healthy. They are not comparable with E4's 6.02.
+    Evidence comes from closed-loop rollouts (`e5-evaluation.md`).
+  - Usage: the dashboard showed $85.34 before launch, so about $88.1 now.
+    That is still below the $90 point where the $10 payment should raise
+    the limit; arm C alone did not reach it.

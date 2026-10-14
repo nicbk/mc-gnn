@@ -2419,4 +2419,8 @@
   - **Expected:** `EPOCH` lines with the validation loss falling over the
     first epochs (E4's T3 reached about 6.2); `n_held_out` = every zombie
     clip (about 305 training plus their validation clips); no out-of-memory.
+- **2026-10-14 (arm C training launched; user go-ahead; about $3.2, at most
+  about $12.5):** app `ap-uFEzfbOflLougIW5e3sRic`, 18:35 UTC, at `9ec0bb3`,
+  `e5_train --arms qwen_gcn`. Next: the user checks the usage limit rose
+  past the $10 payment before A and B.
 

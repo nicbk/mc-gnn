@@ -54,6 +54,8 @@ from mcgnn.graphs.commands import clip_commands
 from mcgnn.graphs.slots import detect
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import numpy.typing as npt
 
 
@@ -206,8 +208,8 @@ def choose(candidates: list[ClipRef], groups: tuple[Group, ...], seed: int) -> l
     return out
 
 
-def _candidates(extract_dirs: list[Path]) -> list[ClipRef]:
-    """Every training-split clip of every shard of ``extract_dirs``."""
+def _candidates(extract_dirs: list[Path], validation: bool = False) -> list[ClipRef]:
+    """Every training-split clip of every shard of ``extract_dirs`` (with ``validation``, all)."""
     out = []
     for source, extract_dir in enumerate(extract_dirs):
         for path in sorted((extract_dir / "shards").glob("shard-*.labels.npz")):
@@ -219,9 +221,62 @@ def _candidates(extract_dirs: list[Path]) -> list[ClipRef]:
                 out += [
                     ClipRef(str(c), str(e), source, shard, int(a), int(n))
                     for c, e, v, a, n in rows
-                    if not bool(v)
+                    if validation or not bool(v)
                 ]
     return out
+
+
+def _clip_meta(
+    ref: ClipRef, extract_dirs: list[Path], labels_dirs: list[Path], period: int
+) -> tuple[dict[str, Any], dict[str, npt.NDArray[Any]]]:
+    """A recorded clip's ``sample.json`` entry, from its stored labels (no video needed).
+
+    Returns the entry and the stored per-step ``buttons``, ``camera`` and
+    ``gui_open`` the decoded clip must match.
+    """
+    base = extract_dirs[ref.source] / "shards" / f"shard-{ref.shard:03d}"
+    rows = slice(ref.start, ref.start + ref.n_steps)
+    with np.load(str(base) + ".labels.npz") as z:
+        stored = {k: z[k][rows] for k in ("buttons", "camera", "gui_open")}
+    degrees_path = labels_dirs[ref.source] / "shards" / f"shard-{ref.shard:03d}.camera_deg.npy"
+    camera_deg = np.load(degrees_path, mmap_mode="r")[rows]
+    hindsight = clip_commands(stored["buttons"], camera_deg, stored["gui_open"], period)
+    meta = {
+        "clip_id": ref.clip_id, "source": "recorded",
+        "event": ref.event, "task": task_sentence(ref.event),
+        "n_steps": ref.n_steps, "tick_steps": hindsight.steps,
+        "hindsight": [[[c.head, list(c.directions), c.manner] for c in tick]
+                      for tick in hindsight.ticks],
+    }  # fmt: skip
+    return meta, stored
+
+
+def _sample_clip(
+    ref: ClipRef,
+    parquet: Any,
+    video: Any,
+    extract_dirs: list[Path],
+    labels_dirs: list[Path],
+    ticks: int,
+    period: int,
+) -> tuple[dict[str, Any], npt.NDArray[np.uint8], list[int]]:
+    """Decode one recorded clip, check it against its stored labels, and describe it.
+
+    Returns ``(meta, frames, gui_open)``: the clip's ``sample.json`` entry,
+    its ``(n_steps, H, W, 3)`` uint8 frames (one per decision step) and its
+    per-step menu flags. Raises if frames and labels disagree in any way.
+    """
+    from mcgnn.stages.extract import _decode_clip
+
+    meta, stored = _clip_meta(ref, extract_dirs, labels_dirs, period)
+    clip = _decode_clip(parquet, video, ticks)
+    if clip is None:
+        raise ValueError(f"{ref.clip_id}: frame and label counts differ")
+    for k, v in stored.items():  # frames and labels aligned exactly as in training
+        if not np.array_equal(np.asarray(clip[k]), v):
+            raise ValueError(f"{ref.clip_id}: decoded {k} differ from the stored labels")
+    gui = [int(g) for g in stored["gui_open"]]
+    return meta, np.asarray(clip["frames"]), gui
 
 
 def _video_steps(path: Path, ticks: int, n_steps: int) -> npt.NDArray[np.uint8]:
@@ -261,7 +316,7 @@ def run(
 
     ``volume_root``: where ``cfg.sim_videos`` paths start; None skips them.
     """
-    from mcgnn.stages.extract import _decode_clip, _init_decoder
+    from mcgnn.stages.extract import _init_decoder
     from mcgnn.stages.pack import read_index, read_pack
 
     started = time.time()
@@ -298,27 +353,11 @@ def run(
             item for item in read_pack(pack_dir, pack)
             if str(item[0]["clip_id"]) == ref.clip_id
         )  # fmt: skip
-        clip = _decode_clip(parquet, video, ticks)
-        if clip is None:
-            raise ValueError(f"{ref.clip_id}: frame and label counts differ")
-        base = extract_dirs[ref.source] / "shards" / f"shard-{ref.shard:03d}"
-        rows = slice(ref.start, ref.start + ref.n_steps)
-        with np.load(str(base) + ".labels.npz") as z:
-            stored = {k: z[k][rows] for k in ("buttons", "camera", "gui_open")}
-        for k, v in stored.items():  # frames and labels aligned exactly as in training
-            if not np.array_equal(np.asarray(clip[k]), v):
-                raise ValueError(f"{ref.clip_id}: decoded {k} differ from the stored labels")
-        degrees_path = labels_dirs[ref.source] / "shards" / f"shard-{ref.shard:03d}.camera_deg.npy"
-        camera_deg = np.load(degrees_path, mmap_mode="r")[rows]
-        hindsight = clip_commands(stored["buttons"], camera_deg, stored["gui_open"], cfg.period)
-        store(ref.clip_id, np.asarray(clip["frames"]), [int(g) for g in stored["gui_open"]])
-        clips_meta.append({
-            "clip_id": ref.clip_id, "source": "recorded",
-            "event": ref.event, "task": task_sentence(ref.event),
-            "n_steps": ref.n_steps, "tick_steps": hindsight.steps,
-            "hindsight": [[[c.head, list(c.directions), c.manner] for c in tick]
-                          for tick in hindsight.ticks],
-        })  # fmt: skip
+        meta, clip_frames, gui = _sample_clip(
+            ref, parquet, video, extract_dirs, labels_dirs, ticks, cfg.period
+        )
+        store(ref.clip_id, clip_frames, gui)
+        clips_meta.append(meta)
     sims = cfg.sim_videos if volume_root is not None else ()
     for index, sim in enumerate(sims):
         assert volume_root is not None
@@ -346,4 +385,114 @@ def run(
         "by_group": groups,
         "events": sorted({c.event for c in chosen}),
         "seconds": round(time.time() - started, 1),
+    }
+
+
+def run_full_part(
+    extract_dirs: list[Path],
+    labels_dirs: list[Path],
+    pack_dirs: list[Path],
+    n_shards: list[int],
+    n_packs: list[int],
+    ticks: int,
+    period: int,
+    out_dir: Path,
+    part: int,
+    n_parts: int,
+    commit: Callable[[], None] = lambda: None,
+) -> dict[str, Any]:
+    """Stage 3's sample, part ``part`` of ``n_parts``: every clip of the packs it is given.
+
+    Stage 3 annotates every clip, training and validation (user, 2026-10-14),
+    so instead of choosing clips this reads each pack once and keeps every
+    clip in it. The packs of all sources are listed in order and part ``k``
+    takes every ``n_parts``-th, so parts can run in parallel on separate
+    containers. A pack's clips are in extract shard ``pack % n_shards``
+    (the pack stage deals packs to shards that way). Each clip is decoded and
+    checked against its stored labels as in ``run`` (``_sample_clip``).
+
+    Resumable: a clip whose file exists is not decoded again (its entry is
+    rebuilt from the labels, which needs no video). Writes the clips into
+    ``out_dir/clips`` and this part's entries to ``out_dir/parts/part-<k>.json``;
+    ``merge_parts`` then writes ``sample.json``.
+    """
+    from mcgnn.stages.extract import _init_decoder
+    from mcgnn.stages.pack import read_pack
+
+    started = time.time()
+    _init_decoder()
+    refs = {c.clip_id: c for c in _candidates(extract_dirs, validation=True)}
+    is_val = _validation_flags(extract_dirs)
+    packs = [(s, p) for s in range(len(pack_dirs)) for p in range(n_packs[s])][part::n_parts]
+    (out_dir / "clips").mkdir(parents=True, exist_ok=True)
+    (out_dir / "parts").mkdir(parents=True, exist_ok=True)
+    local = Path(tempfile.mkdtemp())
+    entries, n_frames, menu_frames, reused, last_commit = [], 0, 0, 0, time.time()
+    for source, pack in packs:
+        for item, parquet, video in read_pack(pack_dirs[source], pack):
+            clip_id = str(item["clip_id"])
+            ref = refs.get(clip_id)
+            if ref is None or ref.source != source or ref.shard != pack % n_shards[source]:
+                raise ValueError(f"{clip_id} of pack {source}/{pack} is not in its extract shard")
+            target = out_dir / "clips" / f"{clip_id}.npz"
+            if target.exists():  # stored by an earlier attempt: describe it, do not decode
+                meta, stored = _clip_meta(ref, extract_dirs, labels_dirs, period)
+                gui = [int(g) for g in stored["gui_open"]]
+                reused += 1
+            else:
+                meta, frames, gui = _sample_clip(
+                    ref, parquet, video, extract_dirs, labels_dirs, ticks, period
+                )
+                np.savez_compressed(
+                    local / target.name, frames=frames, gui_open=np.array(gui, dtype=np.uint8)
+                )
+                shutil.copyfile(local / target.name, target)
+                (local / target.name).unlink()
+            entries.append({**meta, "is_validation": is_val[clip_id]})
+            n_frames += ref.n_steps
+            menu_frames += int(sum(gui))
+            if time.time() - last_commit > 60:
+                commit()
+                last_commit = time.time()
+    (out_dir / "parts" / f"part-{part:03d}.json").write_text(json.dumps(entries))
+    commit()
+    return {
+        "part": part, "n_parts": n_parts, "packs": len(packs), "n_clips": len(entries),
+        "n_validation": sum(e["is_validation"] for e in entries), "n_frames": n_frames,
+        "menu_frames": menu_frames, "reused": reused, "seconds": round(time.time() - started, 1),
+    }  # fmt: skip
+
+
+def _validation_flags(extract_dirs: list[Path]) -> dict[str, bool]:
+    """Every clip's split as the extract stage stored it (by player, ``gamewam.is_validation``)."""
+    flags: dict[str, bool] = {}
+    for extract_dir in extract_dirs:
+        for path in sorted((extract_dir / "shards").glob("shard-*.labels.npz")):
+            with np.load(path) as z:
+                flags.update(
+                    {str(c): bool(v) for c, v in zip(z["clip_ids"], z["is_val"], strict=True)}
+                )
+    return flags
+
+
+def merge_parts(out_dir: Path, n_parts: int) -> dict[str, Any]:
+    """Join the parts' entries into ``sample.json`` (clips sorted by id); a summary.
+
+    Raises:
+        FileNotFoundError: a part is missing (it has not finished).
+        ValueError: a clip appears in two parts.
+    """
+    entries: list[dict[str, Any]] = []
+    for part in range(n_parts):
+        entries += json.loads((out_dir / "parts" / f"part-{part:03d}.json").read_text())
+    ids = [e["clip_id"] for e in entries]
+    if len(ids) != len(set(ids)):
+        raise ValueError("a clip is in two parts")
+    entries.sort(key=lambda e: e["clip_id"])
+    (out_dir / "sample.json").write_text(json.dumps({"clips": entries}, indent=1))
+    return {
+        "n_clips": len(entries),
+        "n_validation": sum(e["is_validation"] for e in entries),
+        "n_steps": sum(e["n_steps"] for e in entries),
+        "ticks": sum(len(e["tick_steps"]) for e in entries),
     }

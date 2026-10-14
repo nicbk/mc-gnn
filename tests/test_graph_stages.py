@@ -311,3 +311,63 @@ def test_the_projection_plans_on_the_measured_rate_plus_model_loads():
     assert b200["usd"] is None
     assert b200["usd_total"] == round((9000 + 180 * 3) * b200_rate, 2)
     assert b200["wall_minutes"] == round((9000 + 540) / 3 / 60, 1)
+
+
+def test_stage3_sample_takes_every_clip_once_and_resumes_without_decoding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Stage 3 annotates every clip, validation included; a rerun reuses stored clips."""
+    from mcgnn.stages import extract, graph_sample
+
+    ext, labels, packs = _fake_extraction(tmp_path)
+    out = tmp_path / "sample"
+    args = ([ext], [labels], [packs], [1], [1], TICKS, 5, out)
+    parts = [graph_sample.run_full_part(*args, part=k, n_parts=2) for k in range(2)]
+    assert [p["packs"] for p in parts] == [1, 0]  # one pack, dealt to part 0
+    summary = graph_sample.merge_parts(out, 2)
+    assert summary["n_clips"] == 4
+    assert summary["n_validation"] == 1  # the validation clip is annotated too
+    meta = json.loads((out / "sample.json").read_text())["clips"]
+    assert [m["clip_id"] for m in meta] == sorted(["c-sheep", "c-iron", "c-table", "c-val"])
+    assert next(m for m in meta if m["clip_id"] == "c-val")["is_validation"] is True
+    with np.load(out / "clips" / "c-table.npz") as z:
+        assert z["frames"].shape == (12, 36, 64, 3)
+        assert z["gui_open"][6:].all()  # its menu opens at step 6
+    # A rerun (after a stop) describes stored clips from their labels and decodes none.
+    monkeypatch.setattr(extract, "_decode_clip", lambda *a: pytest.fail("decoded again"))
+    again = graph_sample.run_full_part(*args, part=0, n_parts=2)
+    assert again["reused"] == 4
+    assert len(json.loads((out / "parts" / "part-000.json").read_text())) == 4
+    assert graph_sample.merge_parts(out, 2) == summary
+
+
+def test_shards_put_the_windows_together_and_share_the_rest(tmp_path: Path):
+    from mcgnn.stages import graph_annotate
+
+    clips = [{"clip_id": f"c{i}", "n_steps": 24} for i in range(5)]
+    clips += [{"clip_id": f"w{i}", "n_steps": 150} for i in range(2)]
+    (tmp_path / "sample.json").write_text(json.dumps({"clips": clips}))
+    assert graph_annotate.shard_ids(tmp_path, 0, 1) == [c["clip_id"] for c in clips]
+    shards = [graph_annotate.shard_ids(tmp_path, k, 3) for k in range(3)]
+    assert shards == [["c0", "c2", "c4"], ["c1", "c3"], ["w0", "w1"]]
+    assert sorted(c for s in shards for c in s) == sorted(c["clip_id"] for c in clips)  # once
+
+
+def test_an_annotation_run_resumes_from_its_finished_chunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from mcgnn.stages import graph_annotate, graph_sample
+
+    extract, labels, packs = _fake_extraction(tmp_path)
+    cfg = graph_sample.GraphSampleConfig(groups=(graph_sample.Group("all", "", 3),), sim_videos=())
+    out = tmp_path / "sample"
+    graph_sample.run(cfg, [extract], [labels], [packs], [1], [1], TICKS, out)
+    monkeypatch.setattr(graph_annotate, "BULK", 2)
+    first = graph_annotate.run(out, tmp_path / "a", _Engine(), 5, max_frames=12)  # 3 chunks
+    rows = (tmp_path / "a" / "records.jsonl").read_text()
+    (tmp_path / "a" / "chunks" / "chunk-0002.jsonl").unlink()  # as if stopped in chunk 2
+    again = graph_annotate.run(out, tmp_path / "a", _Engine(), 5, max_frames=12)
+    assert again["chunks_resumed"] == 2
+    assert again["calls"]["belief"]["calls"] == 3  # only chunk 2's clip (3 ticks) redone
+    assert (tmp_path / "a" / "records.jsonl").read_text() == rows
+    assert first["quality"] == again["quality"]

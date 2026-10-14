@@ -39,6 +39,7 @@ from mcgnn.graphs.schema import BELIEF_EDGES
 from mcgnn.graphs.tracking import channel_scores, continuity
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from mcgnn.graphs.vllm_engine import VllmEngine
@@ -58,6 +59,31 @@ CHUNK_FRAMES = 12_000
 def clip_ids(sample_dir: Path) -> list[str]:
     """The sample's clip ids, in its order."""
     return [m["clip_id"] for m in json.loads((sample_dir / "sample.json").read_text())["clips"]]
+
+
+# A clip longer than this many steps is a 30 s window (GameWAM's clips have 22-24 steps).
+LONG_STEPS = 24
+
+
+def shard_ids(sample_dir: Path, shard: int, n_shards: int) -> list[str]:
+    """The clips shard ``shard`` of ``n_shards`` annotates, in the sample's order.
+
+    One shard (``n_shards`` 1) takes every clip. With several, clips longer
+    than ``LONG_STEPS`` (the 30 s windows) all go to the last shard and the
+    rest are dealt round the others: a chunk advances in lockstep, so a
+    window among 4.8 s clips would run its last 25 ticks in a nearly empty
+    batch, while windows together keep full batches for all 30 ticks.
+    """
+    meta = json.loads((sample_dir / "sample.json").read_text())["clips"]
+    if n_shards == 1:
+        return [m["clip_id"] for m in meta]
+    long = [m["clip_id"] for m in meta if int(m["n_steps"]) > LONG_STEPS]
+    short = [m["clip_id"] for m in meta if int(m["n_steps"]) <= LONG_STEPS]
+    if not long:
+        return short[shard::n_shards]
+    if shard == n_shards - 1:
+        return long
+    return short[shard :: n_shards - 1]
 
 
 def chunks(sample_dir: Path, ids: list[str], max_frames: int = CHUNK_FRAMES) -> list[list[str]]:
@@ -450,8 +476,14 @@ def run(
     max_frames: int = CHUNK_FRAMES,
     paired: bool = False,
     measure_bulk: bool = True,
+    commit: Callable[[], None] = lambda: None,
 ) -> dict[str, Any]:
     """Annotate the sample (or shard ``shard`` of ``n_shards``), then measure throughput.
+
+    Resumable by chunk: each chunk's records are written to
+    ``out_dir/chunks/chunk-<i>.jsonl`` and persisted (``commit``) as soon as it
+    is done, and a rerun skips chunks already written. A chunk holds whole
+    clips, so a clip's memory chain never spans a stop.
 
     ``paired``: batch each tick's footage calls with the next tick's belief
     calls (``annotate.annotate_clips``). ``measure_bulk``: run the bulk
@@ -460,23 +492,34 @@ def run(
     test (2026-10-14); the defaults are the run that passed stage 2.
 
     ``compare_frames``: footage calls with these other frame counts too, for
-    comparison (``annotate_clips``). A shard takes every ``n_shards``-th clip,
-    so shards on several GPUs share the work evenly. Returns the summary, with
+    comparison (``annotate_clips``). Shards: ``shard_ids``. Returns the summary, with
     the annotation's wall seconds per tick and the share of them the engine
     was generating (``gpu_busy``; the rest is preparation the GPU waited on).
     """
     started = time.time()
-    ids = clip_ids(sample_dir)[shard::n_shards]
+    ids = shard_ids(sample_dir, shard, n_shards)
     rows: list[dict[str, Any]] = []
-    done = 0
-    for chunk in chunks(sample_dir, ids, max_frames):  # a chunk's frames are freed before the next
-        clips = load_clips(sample_dir, chunk)
-        records = annotate_clips(clips, engine, period, compare_frames, paired)
-        rows += [r.to_json() for r in records]
-        done += len(clips)
+    done, resumed = 0, 0
+    (out_dir / "chunks").mkdir(parents=True, exist_ok=True)
+    # A chunk's frames are freed before the next is loaded.
+    for i, chunk in enumerate(chunks(sample_dir, ids, max_frames)):
+        stored = out_dir / "chunks" / f"chunk-{i:04d}.jsonl"
+        if stored.exists():  # written by an earlier attempt
+            rows += [json.loads(line) for line in stored.read_text().splitlines()]
+            resumed += 1
+        else:
+            clips = load_clips(sample_dir, chunk)
+            records = [
+                r.to_json() for r in annotate_clips(clips, engine, period, compare_frames, paired)
+            ]
+            partial = stored.with_suffix(".partial")
+            partial.write_text("".join(json.dumps(r) + "\n" for r in records))
+            partial.rename(stored)  # complete or absent, never half written
+            commit()
+            rows += records
+        done += len(chunk)
         print("CHUNK", done, "of", len(ids), "clips", flush=True)
     annotate_seconds = time.time() - started
-    out_dir.mkdir(parents=True, exist_ok=True)
     with (out_dir / "records.jsonl").open("w") as f:
         for row in rows:
             f.write(json.dumps(row) + "\n")
@@ -490,6 +533,7 @@ def run(
         "calls": annotated,
         "bulk": engine.stats_dict(),
         "annotate_seconds": round(annotate_seconds, 1),
+        "chunks_resumed": resumed,
         "seconds_per_tick": round(annotate_seconds / max(len(rows), 1), 4),
         "gpu_busy": round(generating / max(annotate_seconds, 1e-9), 3),
         "seconds": round(time.time() - started, 1),

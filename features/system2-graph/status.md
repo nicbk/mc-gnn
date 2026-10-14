@@ -2486,3 +2486,7 @@
       about $4.5–5.5.
     - The smoke run's measured tick time replaces these estimates before
       launch.
+- **2026-10-14 (E5 evaluation smoke run launched; user go-ahead; about
+  $1–1.5, at most about $3.2):** 19:43 UTC at `04187ed`, `e5_evaluate
+  --arm qwen_gcn --trials 1 --workers 3 --videos 1 --minutes 30`. Expected
+  outputs are in the entry above.

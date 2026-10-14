@@ -2293,4 +2293,18 @@
     windows), about 5.7, 4.1 and 2.2 min per epoch before validation,
     against E4's T3 about 3 min on the A100 (177 s). Arm A is the slowest:
     its attention runs over all 577 + nodes tokens of every step.
+- **2026-10-14 (window data done; app `ap-YG20jcWSSHpsiL93MNkePh`; about $0.6):**
+  - **Windows** `ec34a92d…` (CPU, 571 s, about $0.07; preempted once and
+    resumed without redoing windows): **300 of 300 cut**, none skipped,
+    median 600 frames; 261 training and 39 validation windows; events
+    craft_item 200, mine_block 60, kill_entity 40. **Pack** `6655c190…`
+    (about $0.01), **extract** `5f1cae0f…` (2 A100 shards, 44,905 decision
+    steps, about $0.51), **labels** `482fcec5…` (about $0.002).
+  - **Split checked independently** (from the stored `clips.json`, not the
+    stage's own check): each window's side recomputed from its player's
+    hash agrees on all 300; no player has windows on both sides; the
+    extraction's `is_val` flags equal `clips.json`'s.
+  - **For stage 3:** the windows add 44,905 steps, about 9,000 System 2
+    ticks: about $2.8 of annotation at the H100 rate.
+  - **Spend so far: about $54.8.**
 

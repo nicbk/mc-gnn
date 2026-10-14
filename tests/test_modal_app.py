@@ -358,3 +358,102 @@ def test_system2_e4_stages_are_gated(app, tmp_path, monkeypatch):
     assert [k for _, k in evaluate.calls[-2:]] == [t_key, t_key]
     modal_s2.system2_e4.local("full", 30, "", "T+qwen,T+none", 600)
     assert evaluate.calls[-1][0].trials == 30
+
+
+# --- 30 s windows (mcgnn.stages.windows) ------------------------------------------
+
+
+def _mounted(ignore) -> set[str]:
+    """Container paths Modal would mount for ``mcgnn`` with ``ignore`` (Modal's own listing)."""
+    from modal.mount import _Mount
+
+    mount = _Mount._from_local_python_packages("mcgnn", ignore=ignore)
+    return {str(remote) for entry in mount.entries for _, remote in entry.get_files_to_upload()}
+
+
+def test_modal_ships_the_packages_asset_files():
+    from modal.file_pattern_matcher import NON_PYTHON_FILES
+
+    import mcgnn.modal_app as m
+
+    assets = "/root/mcgnn/data/vpt_windows/assets/"
+    shipped = _mounted(m.package_ignore)
+    assert assets + "gamewam_event_keys.json" in shipped
+    assert assets + "mouse_cursor_white_16x16.png" in shipped
+    assert "/root/mcgnn/stages/windows.py" in shipped
+    assert not any("__pycache__" in path or path.endswith(".pyc") for path in shipped)
+    # Modal's default (NON_PYTHON_FILES) leaves them out: the reason for package_ignore.
+    default = _mounted(NON_PYTHON_FILES)
+    assert assets + "gamewam_event_keys.json" not in default
+    assert shipped - default == {assets + "gamewam_event_keys.json",
+                                 assets + "mouse_cursor_white_16x16.png"}  # fmt: skip
+
+
+def test_windows_function_writes_record_and_hits_cache(app, tmp_path: Path, monkeypatch):
+    import urllib.error
+
+    from test_windows_stage import _cfg, _fake_cutter, _index
+
+    from mcgnn.stages import windows as stage
+
+    sources = _index()
+    monkeypatch.setattr(stage, "load_sources", lambda cfg, cache_dir: sources)
+    monkeypatch.setattr(stage, "cut_window", _fake_cutter(set(), set(), []))
+    record = app.windows.local(_cfg())
+    assert record["status"] == "complete"
+    assert record["stage"] == "windows"
+    assert record["key"] == app.windows_key(_cfg())
+    assert record["summary"]["n_windows"] == 50
+    assert (tmp_path / "results" / record["key"] / "clips.json").exists()
+
+    def refuse(source, n_frames):
+        raise urllib.error.URLError("a cached result must not be cut again")
+
+    monkeypatch.setattr(stage, "cut_window", refuse)
+    assert app.windows.local(_cfg())["written_at"] == record["written_at"]
+    # The key covers the config and the cutter's data files, not only .py sources.
+    assert app.windows_key(_cfg(seed=1)) != record["key"]
+    import mcgnn.data.vpt_windows as vpt_windows
+
+    monkeypatch.setattr(vpt_windows, "assets_digest", lambda: "other")
+    assert app.windows_key(_cfg()) != record["key"]
+
+
+def test_window_data_packs_only_windows_that_pass_the_gate(app, monkeypatch):
+    from mcgnn.configs.windows import WindowConfig
+
+    passing = {"n_windows": 300, "n_asked": 300, "n_validation": 40, "n_mismatch": 0,
+               "n_attempts": 330, "median_length": 600}  # fmt: skip
+    windows = _Recorder(lambda cfg: {"key": "w", "summary": passing, "cost_usd_est": 0.2})
+    pack = _Recorder(lambda cfg, key: {"key": "p", "cost_usd_est": 0.02})
+    extract = _Recorder(lambda cfg, key: {"key": "e", "cost_usd_est": 0.5})
+    labels = _Recorder(lambda key: {"key": "l", "cost_usd_est": 0.01})
+    for name, fake in (("windows", windows), ("pack", pack), ("extract", extract),
+                       ("camera_labels", labels)):  # fmt: skip
+        monkeypatch.setattr(app, name, fake)
+    summary = app.window_data.local()
+    assert windows.calls == [(WindowConfig(),)]
+    assert pack.calls == [(app.WINDOW_PACK, "w")]
+    assert extract.calls == [(app.WINDOW_FEATURES, "p")]
+    assert labels.calls == [("e",)]
+    assert summary["total_cost_usd_est"] == pytest.approx(0.73)
+    assert app.WINDOW_PACK.n_packs % app.WINDOW_FEATURES.n_shards == 0
+
+    windows.result = lambda cfg: {"key": "w", "summary": {**passing, "n_windows": 100}}
+    summary = app.window_data.local()
+    assert summary["stopped"] == "before packing"
+    assert len(pack.calls) == 1  # not packed again
+
+
+def test_window_data_keys_follow_the_stages_and_leave_the_base_keys_alone():
+    from mcgnn import modal_app
+    from mcgnn.configs.windows import WindowConfig
+
+    keys = modal_s2.window_data_keys()
+    assert keys["windows"] == modal_app.windows_key(WindowConfig())
+    assert keys["packs"] == (modal_app._pack_key(modal_app.WINDOW_PACK, keys["windows"]),)
+    assert keys["extracts"] == (
+        modal_app._extract_key(modal_app.WINDOW_FEATURES, keys["packs"][0]),
+    )
+    # The gate's cached extraction is still found by its stored key.
+    assert modal_s2.data_keys()["extracts"][0] == modal_app.GATE_DINOV3_EXTRACT_KEY

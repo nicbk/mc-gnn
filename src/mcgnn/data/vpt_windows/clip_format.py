@@ -82,6 +82,16 @@ class SourceClip:
         """GameWAM clip id as ``mcgnn.data.gamewam.Clip`` writes it, e.g. ``7xx-012345``."""
         return f"{self.split}-{self.episode_index:06d}"
 
+    def as_clip(self) -> Clip:
+        """The GameWAM clip itself, as ``mcgnn.data.gamewam.load_index`` gives it."""
+        return Clip(
+            split=self.split,
+            episode_index=self.episode_index,
+            event_key=self.event_key,
+            raw_file_name=self.raw_file_name,
+            length=self.length,
+        )
+
 
 def window_split(source_split: str, n_frames: int) -> str:
     """The split windows of ``n_frames`` from ``source_split`` are filed under, e.g. ``7xx-w30``."""

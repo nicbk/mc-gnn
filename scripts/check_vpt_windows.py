@@ -20,6 +20,9 @@ Usage::
         --cache-dir <dir for GameWAM files> --out-dir <dir for the windows> \
         75858 31162 36943 79238 71914 53638 32118
 
+``--split`` names the GameWAM split of the episodes (default ``7xx``; the
+window stage draws from every split, ``mcgnn.stages.windows``).
+
 Exits non-zero if any comparison fails. Clips whose segment is no longer
 served (HTTP 404) are reported and skipped.
 """
@@ -43,7 +46,7 @@ from mcgnn.data.vpt_windows import SourceClip, VptWindow, cut_window
 from mcgnn.data.vpt_windows.segments import HttpRangeFile, segment_urls
 from mcgnn.data.vpt_windows.video import decode_rgb, window_frames
 
-SPLIT = "7xx"
+DEFAULT_SPLIT = "7xx"
 TICKS = 4  # FeatureConfig.ticks_per_step
 SHIFTS = (-2, -1, 1, 2)  # frame offsets that must match worse than 0
 
@@ -62,8 +65,8 @@ def _download(repo_path: str, cache_dir: Path) -> Path:
     )
 
 
-def _rows(cache_dir: Path, wanted: set[int]) -> dict[int, dict]:
-    path = _download(f"vpt_event/{SPLIT}/meta/episodes.jsonl", cache_dir)
+def _rows(split: str, cache_dir: Path, wanted: set[int]) -> dict[int, dict]:
+    path = _download(f"vpt_event/{split}/meta/episodes.jsonl", cache_dir)
     rows = {}
     with path.open() as f:
         for line in f:
@@ -116,7 +119,7 @@ def check(source: SourceClip, row: dict, cache_dir: Path, out_dir: Path) -> dict
     """Cut one window and compare it with its GameWAM clip; return the measurements."""
     from mcgnn.stages import extract
 
-    clip = gamewam.Clip(SPLIT, source.episode_index, source.event_key, source.raw_file_name,
+    clip = gamewam.Clip(source.split, source.episode_index, source.event_key, source.raw_file_name,
                         source.length)  # fmt: skip
     parquet_path = _download(clip.parquet_path, cache_dir)
     video_path = _download(clip.video_path, cache_dir)
@@ -217,14 +220,15 @@ def _passed(result: dict) -> bool:
 def main() -> int:
     """Check every clip given on the command line; print one JSON line per clip."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("episodes", type=int, nargs="+", help="GameWAM 7xx episode indices")
+    parser.add_argument("episodes", type=int, nargs="+", help="GameWAM episode indices")
+    parser.add_argument("--split", default=DEFAULT_SPLIT, choices=gamewam.SPLITS)
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
     args = parser.parse_args()
-    rows = _rows(args.cache_dir, set(args.episodes))
+    rows = _rows(args.split, args.cache_dir, set(args.episodes))
     failures = skipped = 0
     for episode in args.episodes:
-        source = SourceClip.from_row(SPLIT, rows[episode])
+        source = SourceClip.from_row(args.split, rows[episode])
         try:
             result = check(source, rows[episode], args.cache_dir, args.out_dir)
         except urllib.error.HTTPError as error:

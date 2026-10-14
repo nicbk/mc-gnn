@@ -21,6 +21,12 @@ Modules:
 - ``video``: frame cutting, cursor drawing, MP4 encoding.
 - ``clip_format``: parquet, ids, index records.
 
+Two data files ship with the code, under ``assets/``: GameWAM's event-key
+list (which events GameWAM keeps, so which frames are never dropped) and
+VPT's cursor sprite. Both shape the windows, so ``assets_digest`` is part of
+the window stage's cache key, and the Modal images ship them
+(``mcgnn.modal_app.package_ignore``).
+
 Typical use::
 
     source = SourceClip.from_row("7xx", row)  # a GameWAM episodes.jsonl line
@@ -32,8 +38,10 @@ Typical use::
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -64,17 +72,39 @@ if TYPE_CHECKING:
     from mcgnn.data.gamewam import Clip
 
 __all__ = [
+    "ASSETS_DIR",
     "SourceClip",
     "VptWindow",
+    "assets_digest",
     "cut_window",
     "prepared_row",
 ]
+
+ASSETS_DIR = Path(__file__).parent / "assets"
 
 WINDOW_FRAMES = 600  # 30 s at 20 fps, in GameWAM's frame space (null frames skipped)
 # The extract stage cuts a clip into 4-frame decision steps from its first
 # frame (FeatureConfig.ticks_per_step). A window starts a multiple of 4 frames
 # before its GameWAM clip, so its last steps are exactly the clip's steps.
 STEP_FRAMES = 4
+
+
+def assets_digest() -> str:
+    """SHA-256 over the files in ``assets/`` (names and contents), in name order.
+
+    The cache keys hash only ``.py`` sources (``mcgnn.runs.stage_code_hash``),
+    so a stage that depends on these files adds this digest to its key.
+    """
+    digest = hashlib.sha256()
+    files = sorted(p for p in ASSETS_DIR.rglob("*") if p.is_file())
+    if not files:
+        raise FileNotFoundError(f"no asset files under {ASSETS_DIR}")
+    for path in files:
+        digest.update(path.relative_to(ASSETS_DIR).as_posix().encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
 
 
 @dataclass(frozen=True)

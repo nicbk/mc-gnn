@@ -31,6 +31,7 @@ from mcgnn.configs.pack import PackConfig
 from mcgnn.configs.prepare import PrepareConfig
 from mcgnn.configs.supplement import SupplementConfig
 from mcgnn.configs.train import TrainConfig
+from mcgnn.configs.windows import WindowConfig
 
 APP_NAME = "mcgnn"
 VOLUME_MOUNT = "/vol"
@@ -43,6 +44,25 @@ hf_secret = modal.Secret.from_name("huggingface")
 # Installed with pip, outside the uv lock: MineStudio pins a yanked opencv release
 # that uv will not lock. psutil is imported by MineStudio 1.1.6 but undeclared.
 SIM_PACKAGES = ("minestudio==1.1.6", "psutil")
+
+
+def package_ignore(path: Path) -> bool:
+    """Which files of the ``mcgnn`` package Modal leaves out of a container (True: left out).
+
+    ``Image.add_local_python_source`` ships only ``.py`` files by default:
+    its ``ignore`` defaults to ``NON_PYTHON_FILES``, i.e. everything but
+    ``**/*.py`` (modal 1.6.1, ``modal/_image.py`` and
+    ``modal/file_pattern_matcher.py``). Package data files then exist
+    locally and in tests but not in the container. This also ships every
+    file under an ``assets/`` directory (e.g. ``mcgnn/data/vpt_windows/assets``).
+
+    Args:
+        path: a file's path relative to the package directory, as Modal passes it.
+    """
+    if "__pycache__" in path.parts or path.suffix == ".pyc":
+        return True
+    return not (path.suffix == ".py" or "assets" in path.parts[:-1])
+
 
 base_image = (
     modal.Image.from_registry("ubuntu:22.04", add_python="3.10")
@@ -67,7 +87,7 @@ base_image = (
     # (seen in the 2026-10-11 build); every run record lists the versions used.
     .pip_install(*SIM_PACKAGES)
 )
-image = base_image.add_local_python_source("mcgnn")
+image = base_image.add_local_python_source("mcgnn", ignore=package_ignore)
 # Evaluation also needs MineStudio's game engine. Downloading it at build time
 # puts it in the image once, instead of in every evaluation container.
 MINESTUDIO_DIR = "/opt/minestudio"
@@ -77,7 +97,7 @@ sim_image = (
         "python -c 'from minestudio.simulator.entry import check_engine; "
         "check_engine(skip_confirmation=True)'"
     )
-    .add_local_python_source("mcgnn")
+    .add_local_python_source("mcgnn", ignore=package_ignore)
 )
 
 app = modal.App(APP_NAME, image=image)
@@ -263,6 +283,41 @@ def supplement(cfg: SupplementConfig) -> dict[str, Any]:
     started, attempts = _begin_attempt(out)
     summary = stage.run(cfg, VOLUME_ROOT, out, commit=volume.commit)
     return _finish(key, "supplement", cfg, None, started, summary, CPU_RES, attempts)
+
+
+def windows_key(cfg: WindowConfig) -> str:
+    """The window stage's cache key: its config, its code, and the cutter's data files."""
+    from mcgnn.data.vpt_windows import assets_digest
+
+    code = f"{runs.stage_code_hash('mcgnn.stages.windows')}+assets:{assets_digest()}"
+    return runs.cache_key("windows", cfg, code)
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: volume},
+    secrets=[hf_secret],
+    timeout=3 * 3600,  # expected 0.4-2.2 h (mcgnn.stages.windows); resumable after a stop
+    retries=0,
+    cpu=CPU_RES.cpu,
+    memory=CPU_RES.memory_mb,
+)
+def windows(cfg: WindowConfig) -> dict[str, Any]:
+    """Stage 1c (CPU): cut 30 s windows from the raw VPT segments (``mcgnn.stages.windows``).
+
+    Its result has the prepare stage's ``clips.json``, so ``pack`` takes its
+    key in place of a prepare key. Cost: about $0.15-0.55, at most about
+    $0.76 (the timeout).
+    """
+    from mcgnn.stages import windows as stage
+
+    key = windows_key(cfg)
+    out = _result_dir(key)
+    if (existing := runs.read_record(out)) is not None:
+        return existing
+    out.mkdir(parents=True, exist_ok=True)
+    started, attempts = _begin_attempt(out)
+    summary = stage.run(cfg, VOLUME_ROOT, out, commit=volume.commit)
+    return _finish(key, "windows", cfg, None, started, summary, CPU_RES, attempts)
 
 
 def _labels_key(extract_key: str) -> str:
@@ -842,3 +897,52 @@ def camera_heads_round() -> dict[str, Any]:
     )
     volume.commit()
     return summary
+
+
+# The windows' pack and DINOv3 extraction (agent's choice, awaiting review).
+# About 300 windows of up to 600 frames: about 45,000 decision steps, a third
+# of the kill supplement's 140,000 (4 A100 shards, $1.34, 2026-10-12). Each
+# shard pays about 150 s of fixed cost (start, model load, Volume commit),
+# so 2 shards: about $0.5 for extraction (estimate in status.md, 2026-10-14).
+# 16 packs of about 19 windows (about 120 MB each); n_shards must divide n_packs.
+WINDOW_PACK = PackConfig(n_packs=16)
+WINDOW_FEATURES = FeatureConfig(encoder="dinov3_vitl", n_shards=2)
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: volume},
+    timeout=5 * 3600,  # windows (3 h) + pack, extract and labels
+    retries=0,
+    cpu=COORD_RES.cpu,
+    memory=COORD_RES.memory_mb,
+    nonpreemptible=COORD_RES.nonpreemptible,
+)
+def window_data() -> dict[str, Any]:
+    """Cut the 30 s windows (``WindowConfig()``), then pack them, extract DINOv3 and labels.
+
+    One launch for the windows' whole data path, each stage cached by key.
+    Packing and extraction (GPUs) start only if the windows pass the checks
+    fixed in ``mcgnn.stages.windows.gate``; otherwise this stops after the
+    cutting and returns why. Estimated total about $0.8-1.5
+    (``mcgnn.stages.windows`` and ``WINDOW_FEATURES``).
+
+        uv run modal run --detach src/mcgnn/modal_app.py::window_data
+    """
+    from mcgnn.stages.windows import gate
+
+    cfg = WindowConfig()
+    cut = windows.remote(cfg)
+    failures = gate(cut["summary"], cfg)
+    if failures:
+        return {"windows": cut, "gate_failures": failures, "stopped": "before packing"}
+    packed = pack.remote(WINDOW_PACK, cut["key"])
+    extracted = extract.remote(WINDOW_FEATURES, packed["key"])
+    labels = camera_labels.remote(extracted["key"])
+    stages = [cut, packed, extracted, labels]
+    return {
+        "windows": cut,
+        "pack": packed,
+        "extract": extracted,
+        "labels": labels,
+        "total_cost_usd_est": round(sum(r["cost_usd_est"] for r in stages), 4),
+    }

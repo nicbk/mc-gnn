@@ -26,6 +26,7 @@ from mcgnn.configs.pack import PackConfig
 from mcgnn.configs.supplement import SupplementConfig
 from mcgnn.configs.targets import TargetConfig
 from mcgnn.configs.train import TrainConfig
+from mcgnn.configs.windows import WindowConfig
 from mcgnn.modal_app import (
     COORD_RES,
     GATE_DINOV3_EXTRACT_KEY,
@@ -68,6 +69,20 @@ def data_keys() -> dict[str, Any]:
         "packs": (base_pack, added_pack),
         "targets": tuple(_targets_key(TargetConfig(), k) for k in extracts),
     }
+
+
+def window_data_keys(cfg: WindowConfig | None = None) -> dict[str, Any]:
+    """Keys of the 30 s windows' data (``modal_app.window_data``), from the current code.
+
+    Shaped like ``data_keys`` (tuples, one entry here), so a caller can add
+    the windows' packs and extractions to the base data's; labels are
+    ``modal_app._labels_key`` of each extraction. ``windows`` is the window
+    stage's key (its ``clips.json`` and ``windows.jsonl``).
+    """
+    windows_key = modal_app.windows_key(cfg or WindowConfig())
+    pack_key = modal_app._pack_key(modal_app.WINDOW_PACK, windows_key)
+    extract_key = modal_app._extract_key(modal_app.WINDOW_FEATURES, pack_key)
+    return {"windows": windows_key, "packs": (pack_key,), "extracts": (extract_key,)}
 
 
 def _targets_key(cfg: TargetConfig, extract_key: str) -> str:

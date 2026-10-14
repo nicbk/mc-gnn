@@ -2008,3 +2008,35 @@
   hard stop 45 min ≈ $3.3):** app `ap-nuGWjPQ1947Cnbsl5mcQJ1`, 03:28 UTC,
   `e5_speed_check --sample-key def228664e801284 --answer-format lines` at
   `ed3a0be`. Expected outputs and stop conditions: the entry above.
+- **2026-10-14 (line-format stage-2 run result; app `ap-nuGWjPQ1947Cnbsl5mcQJ1`,
+  03:28–03:40 UTC, stopped; annotations `1ad598ad8e2d5779`):**
+  - **Cost** about $0.81 (Modal's estimate; 175 s load, 432 s annotating)
+    plus cents for the coordinator; spend so far about $52.4.
+  - **Verdict: REGRESSION; the line format is not adopted, JSON stays.**
+    The gate fails (footage follows camera_y 0.807, forward 0.80, attack
+    0.836; belief edges lost; footage links lost; ticks with a vision edge
+    0.429), and 16 of 19 comparison checks fail
+    (`scripts/compare_answer_formats.py`, against the speed check, stage 2
+    for the noise). Belief edges per tick 4.19 against 9.46; vision edges
+    2.42 against 3.88; footage nodes 2.89 against 3.54.
+  - **Why (from the raw answers):**
+    - Half the belief answers (1,023 of 2,060) leave out the EDGES line and
+      write their edges under NODES, where they are read as nodes and
+      dropped.
+    - In footage answers Qwen writes whole phrases as command text ("walk
+      forward", "turn camera left slow"), which are not heads of the
+      vocabulary, so those commands are dropped: "forward" in the record
+      but not written on 185 ticks, against 21 with JSON.
+    - Footage answers restate the belief nodes (179 output tokens on
+      average, against an expected 70–110).
+    - An answer cut at the token limit still reads as a graph in this
+      format (validity 1.0), where JSON's would be invalid.
+  - **Cost even if quality had held:** the run's projection, at its
+    measured 0.210 s per tick (JSON 0.251): **$14.05** for the full
+    annotation on 6 GPUs, plus about $1.2 for the CPU sample build, about
+    **$15.3 against about $17.9 for JSON** (same projection on the JSON
+    run's figures): about 15% less, not the 40% expected. Belief calls took
+    26% less time, footage calls 10% less; batches last as long as their
+    longest answers, so shorter average answers save less.
+  - The out-of-memory warning at 03:38 was recovered from by PyTorch's
+    allocator; the batch completed.

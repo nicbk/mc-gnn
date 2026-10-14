@@ -451,3 +451,115 @@ def e5_speed_check(
     gate = graph_gate.check(annotated["quality"])
     print("GATE", json.dumps(gate), flush=True)
     return {"annotate": annotated, "projection": projected, "gate": gate}
+
+
+# System 1's inputs and the dry run (features/system2-graph/e5-spec.md: "Before paying for
+# stage 3, System 1's data path is dry-run on stage 2's annotation").
+GRAPHS_RES = Resources(cpu=4.0, memory_mb=16 * 1024, gpu="L4")  # the text encoder (0.6B)
+OVERFIT_RES = Resources(cpu=8.0, memory_mb=64 * 1024, gpu="A100-80GB")  # as training's GPU
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    secrets=[modal_app.hf_secret],
+    gpu=GRAPHS_RES.gpu,
+    cpu=GRAPHS_RES.cpu,
+    memory=GRAPHS_RES.memory_mb,
+    timeout=30 * 60,
+    retries=0,
+)
+def e5_graphs(annotation_keys: str) -> dict[str, Any]:
+    """System 1's graph table and text vectors for annotation runs, cached by key.
+
+    ``annotation_keys``: comma-separated ``e5_annotate`` keys whose records are
+    combined (e.g. stage 3's shards). Every row is re-read from its raw answers
+    with the current parser (``graphs.reparse``), assembled and packed
+    (``graphs.tensors.build``); every distinct text is embedded once
+    (``mcgnn.text_embedding``). Writes ``graphs.npz`` and ``texts.npy``.
+
+        uv run modal run src/mcgnn/modal_e5.py::e5_graphs --annotation-keys <key>
+    """
+    import numpy as np
+
+    from mcgnn import text_embedding
+    from mcgnn.graphs.reparse import reparse_row
+    from mcgnn.graphs.tensors import build
+
+    keys = [k.strip() for k in annotation_keys.split(",") if k.strip()]
+    config = {"annotations": keys, "text_model": text_embedding.MODEL,
+              "text_revision": text_embedding.REVISION}  # fmt: skip
+    code = runs.stage_code_hash("mcgnn.graphs.tensors") + runs.stage_code_hash(
+        "mcgnn.graphs.reparse"
+    )
+    key = runs.cache_key("e5_graphs", config, code, ",".join(keys))[:16]
+    out = OUT_ROOT / "graphs" / key
+    if (record := runs.read_record(out)) is not None:
+        return {"key": key, **record["summary"], "cached": True}
+    started = time.time()
+    rows = []
+    for k in keys:
+        with (OUT_ROOT / "annotations" / k / "records.jsonl").open() as f:
+            rows += [reparse_row(json.loads(line)) for line in f]
+    table = build(rows)
+    vectors = text_embedding.embed(table.texts)
+    out.mkdir(parents=True, exist_ok=True)
+    table.save(out / "graphs.npz")
+    np.save(out / "texts.npy", vectors.astype(np.float16))
+    seconds = time.time() - started
+    summary = {
+        "ticks": len(table.clip_ids), "clips": len(table.clip_rows), "texts": len(table.texts),
+        "nodes": len(table.node_text), "seconds": round(seconds, 1),
+        "cost_usd_est": costs.estimate_cost(
+            seconds, GRAPHS_RES.gpu, GRAPHS_RES.cpu, GRAPHS_RES.memory_mb / 1024
+        ),
+    }  # fmt: skip
+    runs.write_record(out, {"stage": "e5_graphs", "config": config, "summary": summary})
+    modal_app.volume.commit()
+    print("GRAPHS", json.dumps(summary), flush=True)
+    return {"key": key, **summary}
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    gpu=OVERFIT_RES.gpu,
+    cpu=OVERFIT_RES.cpu,
+    memory=OVERFIT_RES.memory_mb,
+    timeout=40 * 60,
+    retries=0,
+)
+def e5_overfit(graphs_key: str, steps: int = 300, windows: int = 16) -> dict[str, Any]:
+    """Overfit one batch with each E5 arm on the real DINOv3 features (``stages.overfit``).
+
+    The known-answer check of System 1's data path before stage 3: for each arm
+    the button and camera losses on one fixed batch should fall towards zero.
+    Loads only the annotated clips' feature rows. Prints one line per arm.
+
+        uv run modal run src/mcgnn/modal_e5.py::e5_overfit --graphs-key <key>
+    """
+    import torch
+
+    from mcgnn.configs.train import TrainConfig
+    from mcgnn.modal_s2 import data_keys
+    from mcgnn.qwen_fusion import QWEN_ARMS
+    from mcgnn.stages.overfit import overfit
+
+    started = time.time()
+    graphs = (OUT_ROOT / "graphs" / graphs_key / "graphs.npz",
+              OUT_ROOT / "graphs" / graphs_key / "texts.npy")  # fmt: skip
+    sources = [
+        (modal_app._result_dir(k), modal_app._result_dir(modal_app._labels_key(k)))
+        for k in data_keys()["extracts"]
+    ]
+    results = {}
+    for arm in QWEN_ARMS:
+        cfg = TrainConfig(fusion=arm)
+        r = overfit(cfg, sources, graphs, torch.device("cuda"), steps, windows)
+        results[arm] = {k: v for k, v in r.items() if k != "history"}
+        results[arm]["loss_every_25"] = [h["loss"] for h in r["history"][::25]]
+        print("OVERFIT", json.dumps(results[arm]), flush=True)
+    seconds = time.time() - started
+    cost = costs.estimate_cost(
+        seconds, OVERFIT_RES.gpu, OVERFIT_RES.cpu, OVERFIT_RES.memory_mb / 1024
+    )
+    return {"graphs": graphs_key, "arms": results, "seconds": round(seconds, 1),
+            "cost_usd_est": cost}  # fmt: skip

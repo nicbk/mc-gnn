@@ -33,6 +33,20 @@ def test_load_and_gather_windows_from_shards(tmp_path: Path):
     np.testing.assert_array_equal(batch["camera"][1].numpy(), data.camera[1][0:3])
 
 
+def test_loading_only_some_clips_gives_their_rows(tmp_path: Path):
+    from mcgnn.stages.train import _gather, load
+
+    write_shards(tmp_path, n_clips=5, n_shards=2)
+    whole = load([(tmp_path, tmp_path)])
+    some = load([(tmp_path, tmp_path)], only={whole.clip_ids[1], whole.clip_ids[3]})
+    assert some.clip_ids == [whole.clip_ids[1], whole.clip_ids[3]]
+    assert some.clip_start.tolist() == [0, 0]  # each the first clip of its shard's copy
+    a = _gather(whole, np.array([1, 3]), np.array([2, 0]), 3)
+    b = _gather(some, np.array([0, 1]), np.array([2, 0]), 3)
+    for k in ("q", "scale", "buttons", "camera", "camera_deg"):
+        assert torch.equal(a[k], b[k]), k
+
+
 @pytest.mark.slow
 def test_resumed_training_matches_uninterrupted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     pytest.importorskip("minestudio", exc_type=ImportError)
@@ -102,3 +116,58 @@ def test_training_reads_several_extract_results(tmp_path: Path):
     assert len(data.events) == 7
     assert len(data.features) == len(data.camera_deg) == 3
     assert data.clip_shard.tolist() == [0, 0, 1, 1, 2, 2, 2]
+
+
+def _graphs(tmp_path: Path, clips: list[str], unannotated: str) -> tuple[Path, Path]:
+    """A graph table for ``clips`` (ticks 0 and 5 of 8 steps), except ``unannotated``."""
+    from mcgnn.graphs.tensors import build
+    from mcgnn.text_embedding import DIM as TEXT_DIM
+
+    def row(clip: str, step: int) -> dict:
+        return {
+            "clip_id": clip, "step": step, "belief_valid": True, "slots": [["A", 230, 339, 20]],
+            "belief": {"nodes": [{"id": "n1", "type": "subgoal", "text": f"kill {clip}"},
+                                 {"id": "n2", "type": "object", "text": "sheep", "slot": "A"}],
+                       "edges": [{"from": "n1", "to": "n2", "type": "targets"},
+                                 {"from": "vision", "to": "n2", "type": "shows"}],
+                       "problems": []},
+            "written": {"nodes": [{"id": "c1", "type": "command", "text": "attack"}],
+                        "edges": [{"from": "n1", "to": "c1", "type": "calls_for"}],
+                        "problems": []},
+        }  # fmt: skip
+
+    table = build([row(c, s) for c in clips if c != unannotated for s in (0, 5)])
+    table.save(tmp_path / "graphs.npz")
+    vectors = np.random.default_rng(0).standard_normal((len(table.texts), TEXT_DIM))
+    np.save(tmp_path / "texts.npy", vectors.astype(np.float16))
+    return tmp_path / "graphs.npz", tmp_path / "texts.npy"
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("arm", ["qwen_dense", "qwen_transformer", "qwen_gcn"])
+def test_e5_arms_train_on_annotated_clips_only_without_a_task_token(tmp_path: Path, arm: str):
+    pytest.importorskip("minestudio", exc_type=ImportError)
+    import mcgnn.stages.train as stage
+    from mcgnn.graphs.assemble import PATCHES
+
+    feats = tmp_path / "extract"
+    write_shards(feats, tokens=PATCHES)  # the real patch grid: Qwen's slot links index it
+    data = stage.load([(feats, feats)])
+    graphs = _graphs(tmp_path, data.clip_ids, unannotated=data.clip_ids[0])
+    cfg = TrainConfig(
+        epochs=1, batch_size=2, micro_batch=1, warmup_steps=1, window_steps=4, fusion=arm
+    )
+    out = tmp_path / "train"
+    out.mkdir()
+    metrics = stage.run(cfg, [(feats, feats)], out, torch.device("cpu"), graphs=graphs)
+    assert np.isfinite(metrics["best_val_loss"])
+    n_train = int((~data.is_val).sum())
+    assert metrics["n_train"] == n_train - 1  # the unannotated training clip is left out
+    saved = torch.load(out / "policy.pt")
+    assert saved["config"]["fusion"] == arm
+    assert saved["vocab"] == ["<none>"]  # no task token: the task comes from Qwen's nodes
+    with pytest.raises(ValueError, match="exactly for E5"):
+        stage.run(
+            TrainConfig(epochs=1, window_steps=4, fusion=arm),
+            [(feats, feats)], out, torch.device("cpu"),
+        )  # fmt: skip

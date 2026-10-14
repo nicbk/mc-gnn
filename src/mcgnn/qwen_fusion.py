@@ -1,0 +1,295 @@
+"""System 1's reading of Qwen's graph: the three arms of E5 (features/system2-graph).
+
+Each decision step has one graph (``mcgnn.graphs.batch``): the router's 576
+patch outputs, the nodes Qwen wrote (held between its 1 s calls), and one
+action node, which starts from the router's summary and whose output is the
+step vector the temporal stack reads (as in E1–E4, ``mcgnn.fusion``).
+
+**Node and edge features.** A Qwen node starts as
+``text_proj(text) + type_proj(type) + kind`` (belief or command), where
+``text`` and ``type`` are the frozen Qwen3-Embedding vectors of its words
+(``mcgnn.text_embedding``). An edge's feature is ``edge_proj(type)`` of its
+type word ("targets", "shows", "controls", "readout", or one of Qwen's own),
+plus ``offset_proj(offset)`` on edges leaving a patch (its position on
+screen, as E1–E4). Patch nodes are sources only, never updated.
+
+**Edges** (``graphs.assemble``): patch → action from every patch (always);
+patch → node from every patch of the step for each node Qwen linked
+"vision" to; patch → node from the patches under a lettered slot; Qwen's
+edges among its nodes; node → action (command heads, Qwen's own action
+edges, and the readout fallback).
+
+**The arms** (user, 2026-10-13: "over the same nodes"; the rest of the policy
+fixed):
+
+- ``qwen_dense`` (A): a transformer over every node of the step's graph
+  (action, Qwen's nodes, patches), all to all; edges are not used, so it
+  sees what Qwen wrote but not how Qwen connected it. The non-GNN baseline.
+- ``qwen_transformer`` (B): a graph transformer (``TransformerConv``) along
+  the edges, one convolution per relation, edge features as above.
+- ``qwen_gcn`` (C): a graph convolution along the same edges with mean
+  aggregation and no attention (``MeanConv``): each node averages
+  ``W (h_source + edge)`` over its incoming edges of a relation.
+
+Layer count, width and heads are shared (``PolicyConfig.graph_layers``,
+``d_model``, ``heads``). These implementation choices are the agent's
+(2026-10-14) and await the user's review (e5-spec.md).
+"""
+
+from __future__ import annotations
+
+import warnings
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+import torch
+from torch import nn
+
+from mcgnn.graphs.assemble import PATCHES
+from mcgnn.graphs.batch import vision_edges
+from mcgnn.targets.geometry import offset_features
+from mcgnn.text_embedding import DIM as TEXT_DIM
+
+if TYPE_CHECKING:
+    from mcgnn.graphs.batch import GraphBatch
+
+QWEN_ARMS = ("qwen_dense", "qwen_transformer", "qwen_gcn")
+N_KINDS = 2  # belief, command (graphs.tensors.NODE_KINDS)
+RELATIONS = (
+    ("patch", "reads", "action"),
+    ("patch", "shows", "qwen"),
+    ("patch", "slot", "qwen"),
+    ("qwen", "links", "qwen"),
+    ("qwen", "to", "action"),
+)
+
+
+@dataclass
+class QwenGraph:
+    """A batch's graphs on the device (``graphs.batch.GraphBatch`` with vectors looked up).
+
+    ``Q`` Qwen nodes, ``G`` graphs (decision steps). Text vectors are
+    ``(…, TEXT_DIM)`` float32, from the run's text table.
+    """
+
+    text: torch.Tensor  # (Q, TEXT_DIM) node texts
+    type: torch.Tensor  # (Q, TEXT_DIM) node type words
+    kind: torch.Tensor  # (Q,) int64
+    graph: torch.Tensor  # (Q,) int64: each node's graph
+    qq_index: torch.Tensor  # (2, E)
+    qq_type: torch.Tensor  # (E, TEXT_DIM)
+    vision_node: torch.Tensor  # (V,)
+    vision_type: torch.Tensor  # (V, TEXT_DIM)
+    slot_index: torch.Tensor  # (2, S) patch (global) → node
+    qa_index: torch.Tensor  # (2, A) node → action (graph)
+    qa_type: torch.Tensor  # (A, TEXT_DIM)
+
+    def graphs(self, first: int, stop: int, patches: int = PATCHES) -> QwenGraph:
+        """Graphs ``first … stop - 1`` only, renumbered from 0 (a micro-batch's steps).
+
+        Nodes and edges of other graphs are dropped; every index is shifted so
+        graph ``first`` becomes graph 0, as ``collate`` would have numbered it.
+        """
+        keep = (self.graph >= first) & (self.graph < stop)  # (Q,)
+        new_id = torch.cumsum(keep.long(), 0) - 1  # a kept node's new index
+        qq = keep[self.qq_index[0]]  # both ends share a graph
+        vision = keep[self.vision_node]
+        slot = keep[self.slot_index[1]]
+        qa = keep[self.qa_index[0]]
+        return QwenGraph(
+            text=self.text[keep],
+            type=self.type[keep],
+            kind=self.kind[keep],
+            graph=self.graph[keep] - first,
+            qq_index=new_id[self.qq_index[:, qq]],
+            qq_type=self.qq_type[qq],
+            vision_node=new_id[self.vision_node[vision]],
+            vision_type=self.vision_type[vision],
+            slot_index=torch.stack(
+                [self.slot_index[0, slot] - first * patches, new_id[self.slot_index[1, slot]]]
+            ),
+            qa_index=torch.stack([new_id[self.qa_index[0, qa]], self.qa_index[1, qa] - first]),
+            qa_type=self.qa_type[qa],
+        )
+
+
+class MeanConv(nn.Module):
+    """Arm C's convolution: ``out[t] = mean over edges s→t of W (x_s + e)``; none: zeros."""
+
+    def __init__(self, d: int):
+        """One linear map per relation."""
+        super().__init__()
+        self.lin = nn.Linear(d, d)
+
+    def forward(
+        self,
+        x: torch.Tensor | tuple[torch.Tensor, torch.Tensor],
+        edge_index: torch.Tensor,
+        edge_attr: torch.Tensor,
+    ) -> torch.Tensor:
+        """``x``: (source, target) features, or one tensor when both ends are one node type."""
+        source, target = x if isinstance(x, tuple) else (x, x)
+        messages = self.lin(source[edge_index[0]] + edge_attr)  # (E, d)
+        out = torch.zeros_like(target).index_add_(0, edge_index[1], messages)
+        count = torch.zeros(len(target), device=target.device).index_add_(
+            0, edge_index[1], torch.ones(edge_index.shape[1], device=target.device)
+        )
+        return out / count.clamp(min=1.0)[:, None]
+
+
+class QwenGraphFusion(nn.Module):
+    """One step vector per graph from the router's outputs and Qwen's graph."""
+
+    def __init__(self, d: int, heads: int, layers: int, arm: str):
+        """Build the node and edge encoders and ``layers`` rounds of the arm's mixing."""
+        super().__init__()
+        if arm not in QWEN_ARMS:
+            raise ValueError(f"arm must be one of {QWEN_ARMS}, got {arm!r}")
+        self.arm = arm
+        self.text_proj = nn.Linear(TEXT_DIM, d)
+        self.type_proj = nn.Linear(TEXT_DIM, d)
+        self.kind_embed = nn.Embedding(N_KINDS, d)
+        self.edge_proj = nn.Linear(TEXT_DIM, d)
+        self.offset_proj = nn.Linear(2, d)
+        self.slot_edge = nn.Parameter(torch.zeros(d))  # a slot link's type (no word)
+        self.reads_edge = nn.Parameter(torch.zeros(d))  # the patch → action skip's type
+        self.register_buffer("offsets", torch.from_numpy(offset_features()), persistent=False)
+        if arm == "qwen_dense":
+            layer = nn.TransformerEncoderLayer(
+                d, heads, 4 * d, dropout=0.0, batch_first=True, norm_first=True
+            )
+            self.dense = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)
+            self.patch_type = nn.Parameter(torch.zeros(d))
+            self.action_type = nn.Parameter(torch.zeros(d))
+            return
+        from torch_geometric.nn import HeteroConv, TransformerConv
+
+        warnings.filterwarnings("ignore", message="There exist node types")
+
+        def conv() -> nn.Module:
+            if arm == "qwen_transformer":
+                return TransformerConv((d, d), d // heads, heads=heads, edge_dim=d)
+            return MeanConv(d)
+
+        self.convs = nn.ModuleList(
+            HeteroConv({r: conv() for r in RELATIONS}, aggr="sum") for _ in range(layers)
+        )
+        self.norms = nn.ModuleList(
+            nn.ModuleDict({t: nn.LayerNorm(d) for t in ("qwen", "action")}) for _ in range(layers)
+        )
+        self.ffns = nn.ModuleList(
+            nn.ModuleDict(
+                {
+                    t: nn.Sequential(
+                        nn.LayerNorm(d), nn.Linear(d, 2 * d), nn.GELU(), nn.Linear(2 * d, d)
+                    )
+                    for t in ("qwen", "action")
+                }
+            )
+            for _ in range(layers)
+        )
+
+    def node_init(self, graph: QwenGraph) -> torch.Tensor:
+        """``(Q, d)`` Qwen nodes' starting features."""
+        return self.text_proj(graph.text) + self.type_proj(graph.type) + self.kind_embed(graph.kind)
+
+    def forward(
+        self, patches: torch.Tensor, summary: torch.Tensor, graph: QwenGraph
+    ) -> torch.Tensor:
+        """``(G, d)`` the action nodes' outputs.
+
+        Args:
+            patches: ``(G, 576, d)`` the router's patch outputs.
+            summary: ``(G, d)`` the router's summary (the action node's start).
+            graph: the batch's Qwen graphs (``QwenGraph``), ``G`` of them.
+        """
+        if self.arm == "qwen_dense":
+            return self._dense(patches, summary, graph)
+        g, n_patch, d = patches.shape
+        x = {
+            "patch": patches.reshape(g * n_patch, d),
+            "qwen": self.node_init(graph),
+            "action": summary,
+        }
+        edges, attrs = self._edges(g, n_patch, graph)
+        for conv, norms, ffns in zip(self.convs, self.norms, self.ffns, strict=True):
+            out = conv(x, edges, edge_attr_dict=attrs)
+            for t in ("qwen", "action"):
+                if t in out:
+                    h = norms[t](x[t] + out[t])
+                    x[t] = h + ffns[t](h)
+        return x["action"]
+
+    def _edges(
+        self, g: int, n_patch: int, graph: QwenGraph
+    ) -> tuple[dict[tuple[str, str, str], torch.Tensor], dict[tuple[str, str, str], torch.Tensor]]:
+        """Every relation's edge index and features for ``g`` graphs."""
+        dev = self.offsets.device
+        patch_ids = torch.arange(g * n_patch, device=dev)
+        shows, which = vision_edges(graph.vision_node, graph.graph, n_patch)
+        edges = {
+            ("patch", "reads", "action"): torch.stack([patch_ids, patch_ids // n_patch]),
+            ("patch", "shows", "qwen"): shows,
+            ("patch", "slot", "qwen"): graph.slot_index,
+            ("qwen", "links", "qwen"): graph.qq_index,
+            ("qwen", "to", "action"): graph.qa_index,
+        }
+        offset = self.offset_proj(self.offsets)  # (576, d)
+        attrs = {
+            ("patch", "reads", "action"): offset.repeat(g, 1) + self.reads_edge,
+            # A patch's offset is by its position within its step (global id mod 576).
+            ("patch", "shows", "qwen"): offset[shows[0] % n_patch]
+            + self.edge_proj(graph.vision_type)[which],
+            ("patch", "slot", "qwen"): offset[graph.slot_index[0] % n_patch] + self.slot_edge,
+            ("qwen", "links", "qwen"): self.edge_proj(graph.qq_type),
+            ("qwen", "to", "action"): self.edge_proj(graph.qa_type),
+        }
+        return edges, attrs
+
+    def _dense(
+        self, patches: torch.Tensor, summary: torch.Tensor, graph: QwenGraph
+    ) -> torch.Tensor:
+        """Arm A: all-to-all attention over [action, Qwen's nodes (padded), patches]."""
+        g, n_patch, d = patches.shape
+        nodes = self.node_init(graph)  # (Q, d)
+        counts = torch.bincount(graph.graph, minlength=g)  # (G,)
+        width = int(counts.max()) if len(nodes) else 0
+        # Each node's slot in its graph's padded row: its rank among its graph's nodes.
+        first = torch.cumsum(counts, 0) - counts  # (G,)
+        rank = torch.arange(len(nodes), device=nodes.device) - first[graph.graph]
+        qwen = nodes.new_zeros(g, width, d)
+        qwen[graph.graph, rank] = nodes
+        pad = torch.arange(width, device=nodes.device)[None, :] >= counts[:, None]  # (G, width)
+        tokens = torch.cat(
+            [(summary + self.action_type)[:, None], qwen, patches + self.patch_type], dim=1
+        )  # (G, 1 + width + 576, d)
+        mask = torch.cat(
+            [pad.new_zeros(g, 1), pad, pad.new_zeros(g, n_patch)], dim=1
+        )  # True = padding
+        return self.dense(tokens, src_key_padding_mask=mask)[:, 0]
+
+
+def to_device(batch: GraphBatch, texts: torch.Tensor) -> QwenGraph:
+    """A collated batch on ``texts``' device, with every text index replaced by its vector.
+
+    ``texts``: ``(N_texts, TEXT_DIM)`` the run's text table (``GraphTable.texts``
+    embedded), already on the training device.
+    """
+    dev = texts.device
+
+    def ids(values: Any) -> torch.Tensor:
+        return torch.from_numpy(values).to(dev)
+
+    return QwenGraph(
+        text=texts[ids(batch.qwen_text)].float(),
+        type=texts[ids(batch.qwen_type)].float(),
+        kind=ids(batch.qwen_kind),
+        graph=ids(batch.qwen_graph),
+        qq_index=ids(batch.qq_index),
+        qq_type=texts[ids(batch.qq_type)].float(),
+        vision_node=ids(batch.vision_node),
+        vision_type=texts[ids(batch.vision_type)].float(),
+        slot_index=ids(batch.slot_index),
+        qa_index=ids(batch.qa_index),
+        qa_type=texts[ids(batch.qa_type)].float(),
+    )

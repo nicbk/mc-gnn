@@ -2354,4 +2354,42 @@
   app `ap-QD5dm5ll153cIBv0YQOxYq`, 16:57 UTC, at `7273534`. **Gate passed**
   on both stage-2 runs re-read with the current parser (`af9d7fc6ae1a2c18`:
   belief valid 0.958; `dc53f78a9c49fbdc`: 0.966; every level within bound).
+- **2026-10-14 (stage 3 done; app `ap-QD5dm5ll153cIBv0YQOxYq`, 16:57–18:07 UTC, stopped):**
+  - **Cost about $27.8** (Modal's estimates: sample parts $1.59, 8
+    annotation shards $26.25, graph table $0.02, coordinator cents), **over
+    the $25 quote by about 11%**. Spend so far **about $82.6** of the $135
+    cap.
+  - **Why over:** the clip shards ran at 0.29–0.32 s per tick with the GPU
+    busy only 71–76% (the speed check: 0.251 s, 96%): with 500-clip
+    batches, the 4 CPU cores preparing each tick's images (decoding the
+    clips' compressed frames from the Volume, letterings and close-ups)
+    could not keep up. The window shard ran at 0.266 s, busy 86%. A mid-run
+    projection of about $22 from batch times alone was wrong for the same
+    reason. More CPU per annotation container would have cut about a
+    quarter of the GPU time (for any rerun).
+  - **Outputs:** sample `67947f7d80beb811` (11,834 clips, 1,410 validation,
+    321,623 steps, 66,653 ticks); annotations `19ebf20b4c5317be`,
+    `d75a271e0618afa1`, `b3df3d38b595828d`, `96e9ee18a775a3b1`,
+    `df7da10e271ff6b3`, `0be71ae325aae6e9`, `8ab2f14431849161` (clips) and
+    `0fc0c270ea9054b4` (windows); graph table `d0ad0ece0b1d4f53` (66,653
+    ticks, 647,903 nodes, 15,022 texts embedded). No shard needed a resume;
+    one sample part was preempted and resumed.
+  - **Quality, every tick re-read and scored with stage 2's gate:**
+    | Part | ticks | gate | belief valid | footage valid | tracking (7 channels) | vision ticks |
+    |---|---|---|---|---|---|---|
+    | all | 66,653 | **passed** | 0.954 | 0.998 | 0.856–0.975 | 0.967 |
+    | training clips | 50,815 | **passed** | 0.956 | 0.998 | 0.855–0.976 | 0.966 |
+    | validation clips | 6,855 | "use" 0.821 < 0.85 | 0.960 | 0.998 | 0.821–0.972 | 0.966 |
+    | windows | 8,983 | belief valid 0.937 < 0.95 | 0.937 | 0.998 | 0.895–0.976 | 0.971 |
+    The gate's levels were set for a whole sample; the subsets are
+    reported, not gated. Validation's lower "use" (right-click) score is
+    on 6,855 ticks of other players. The windows' invalid belief answers
+    stay at about 6% at every point of the window (not growing with the
+    memory), all "not one JSON object": in the one inspected, Qwen wrote
+    the whole graph and stopped before the memory and the closing brace.
+    Their raw answers are stored, so a more tolerant reader could recover
+    those graphs later, free (not done; the invalid ticks hold the
+    previous graph in training, as at evaluation).
+  - Graph sizes per tick: 6.15 belief nodes, 9.07 edges, 3.57 footage
+    nodes, 3.59 vision links (stage 2: 6.33, 9.46, 3.54, 3.88).
 

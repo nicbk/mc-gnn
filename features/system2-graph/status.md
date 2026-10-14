@@ -2739,3 +2739,24 @@
   - **Tick time measured at batch 6–8:** about 12–14 s (belief 7–8.6 s,
     choose 5–6.4 s). A full rerun is re-estimated at about 85–105 min,
     about $9–11.
+- **2026-10-14 (how many message-passing rounds arms B and C need; free
+  analysis, `scripts/graph_reach.py` on 20,000 stage-3 ticks):**
+  - B and C run 2 rounds (`PolicyConfig.graph_layers`, the E1–E4 default,
+    never chosen for E5). Messages flow only along edges, toward the action
+    node.
+  - A patch routed into a node needs one hop more than the node.
+  - **Share reached within k rounds:**
+
+    | k | nodes | ticks fully | task node | every routed patch |
+    |---|---|---|---|---|
+    | 2 | 95.2% | 65.4% | 84.3% | **34.0%** |
+    | 3 | 99.8% | 98.1% | 99.0% | 84.9% |
+    | 4 | 99.97% | 99.8% | 99.9% | 99.2% |
+    | 5 | 100% | 99.97% | 100% | 99.9% |
+
+  - With 2 rounds, two thirds of ticks have a patch route Qwen drew that
+    never reaches the action through its node. That is the user's "Qwen
+    routes vision" mechanism. The patches still reach the action directly,
+    but without the routing.
+  - 4 rounds is the smallest depth that reaches about 99% on every measure.
+  - Arm A (all-to-all attention, 2 layers) has no reach limit.

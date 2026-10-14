@@ -2256,4 +2256,19 @@
   - **Inefficiency noted (user asked):** two full-size CPU checks were
     first run at once on the container's 4 cores, each slowing the other;
     stopped, and rerun alone at a smaller scale.
+- **2026-10-14 (launches, user go-ahead: dry run about $0.65; window data about $0.8–1.5):**
+  - **`e5_graphs --annotation-keys dc53f78a9c49fbdc`** (the JSON speed check
+    of stage 2's sample; L4, 30 min limit). Expected: 2,060 ticks, 412
+    clips, about 2,044 texts, about 20,300 nodes (as the local build);
+    a few minutes.
+  - **`e5_overfit --graphs-key <that key>`** (A100, 40 min limit, 300
+    steps, 16 windows, each arm). Expected: 400 clips loaded in under 5
+    min; for every arm the loss (button + camera, about 14 at the start)
+    falls steadily, to well under half by step 300. Stop if: a traceback,
+    an out-of-memory error, a NaN loss, or no load by 15 min.
+  - **`window_data`** (coordinator; windows on CPU with a 3 h limit, then
+    pack, 2-shard A100 extraction and labels). Expected: at least 270 of
+    300 windows cut (the gate), median length ≥ 540 frames, at least one
+    validation window; then pack, extract and labels complete. Stop if: a
+    traceback, or the cutting rate implies more than the 3 h limit.
 

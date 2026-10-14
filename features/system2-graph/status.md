@@ -2148,3 +2148,112 @@
     module (plan step 5) and a small Modal job (features stay on the
     volume).
 
+- **2026-10-14 (30 s window stage: built by a subagent, tested offline;
+  nothing launched; free):**
+  - **Built:** `configs/windows.py` (`WindowConfig`, the default mix),
+    `stages/window_select.py` (strata and filling, pure),
+    `stages/windows.py` (cutting, storage, `clips.json`, summary, gate),
+    `modal_app.windows` (CPU, cached by key, resumable) and
+    `modal_app.window_data` (one launch: windows → pack → DINOv3 extract
+    on 2 A100 shards → camera labels), `modal_s2.window_data_keys()` (the
+    windows', packs' and extractions' keys, shaped like `data_keys()`).
+    The base and kill-supplement keys are unchanged (recomputed before and
+    after: identical; the gate's DINOv3 key still matches).
+  - **Default mix (agent's choice, awaiting the user):** 300 windows:
+    sheep kills 40, crafting tables 40 (the two evaluation tasks), tool
+    chains 100 (wooden, stone, iron, diamond pickaxe; furnace), smelting
+    60 (iron and gold ingots, charcoal, glass, stone, four cooked meats;
+    GameWAM counts furnace output as `craft_item`), long mining 60
+    (obsidian; diamond, iron, gold ore). Each of these events has 290–326
+    GameWAM clips. On the real index (200,000 clips, 5 splits), eligible
+    clips (event at raw frame ≥ 591, so a full window is possible) give
+    quotas of 35/5, 35/5, 85/15, 53/7, 53/7 (training/validation): **39
+    validation windows (13%)**, from 245–2,287 training and 35–300
+    validation candidates per group. With every segment served, the
+    windows would come from 7xx 151, 10xx 85, 8xx 30, 6xx 28, 9xx 6.
+  - **Split separation:** a window keeps its source clip's
+    `raw_file_name`, so its player, so `gamewam.is_validation` gives it the
+    same side. Selection is stratified by that side; before `clips.json`
+    is written, every row is checked against its stratum's and its source
+    player's side, against GameWAM's split names and ids, and for a second
+    window from the same segment; the stage fails rather than write a
+    wrong row (a test flips a row's side and sees the stage refuse). Ids
+    are `<split>-w30-<episode>` under `vpt_event/<split>-w30/`, never one
+    of GameWAM's splits (tested over all five splits).
+  - **Order and determinism:** each group and side has its own generator
+    (`random.Random("<seed>/<group>/<side>")`), so a new group changes no
+    other order; clips are tried in rank order, failures replaced in later
+    waves, one window per raw segment claimed in a fixed order, results
+    collected in submission order, not completion order.
+  - **Assets on Modal:** `Image.add_local_python_source` ships only `.py`
+    files by default (`ignore=NON_PYTHON_FILES`, i.e. everything but
+    `**/*.py`; modal 1.6.1, `modal/_image.py`,
+    `modal/file_pattern_matcher.py`). `modal_app.package_ignore` now also
+    ships every file under an `assets/` directory, for `image` and
+    `sim_image`; a test lists the files with Modal's own mount code and
+    finds exactly the two asset files added. `modal_e5.vllm_image` still
+    uses the default (it does not cut windows). The asset digest is part of
+    the window stage's cache key, since keys hash only `.py` files.
+  - **The cutter on the other splits** (`scripts/check_vpt_windows.py`
+    now takes `--split`): 12 more clips, 3 each from 6xx, 8xx, 9xx and 10xx
+    (gold and iron ore, ingots, cooked mutton, charcoal, furnace, glass,
+    crafting table, stone pickaxe): **all pass** (actions, state and
+    validity exactly equal; extract decoding equal; frames aligned, mean
+    difference 1.5–2.4 against 2.7–15 one frame off). 40 more segments
+    from the five splits answered HEAD for video and actions (none
+    missing). Per window: 9–97 s (median 58 s), 9–36 MB downloaded,
+    MP4 0.7–13.5 MB (median 6.4 MB).
+  - **Cost estimate** (not launched; needs the user's go-ahead):
+    - cutting, 4-core CPU at about $0.25/h, 8 windows at once, about 330
+      attempts at 58–98 s: 0.7–2.2 h, **about $0.15–0.55** (timeout 3 h:
+      at most $0.76); about 11 GB downloaded (ingress not billed), about
+      2 GB of windows and 2 GB of packs on the Volume (free tier);
+    - packing (16 packs) about $0.02; DINOv3 extraction of about 45,000
+      steps (a third of the kill supplement's 140,000, which cost $1.34 on
+      4 A100 shards with about 150 s fixed per shard) on 2 shards: **about
+      $0.5**; camera labels about $0.01;
+    - the non-preemptible coordinator about $0.06/h while it waits: up to
+      $0.2;
+    - **total about $0.8–1.5.** Stage 3 would then annotate about 9,000
+      more ticks (300 windows × 30 s), about $3 at the H100 rate.
+  - **Expected outputs** (check the record against these): about 300
+    windows, about 39 validation; 404s about 0–15% of attempts (the record
+    lists them); mismatches 0 (the 29 checked clips all reproduced);
+    median length 600; MP4s mostly 1–14 MB. **Gate before packing**
+    (`windows.gate`, fixed now, awaiting review): ≥ 90% of the windows
+    asked for, ≥ 1 validation window, mismatches ≤ 2% of attempts, median
+    length ≥ 540 frames.
+  - **Awaiting the user:** the mix, counts and seed, the proportional
+    split of counts, the frame-591 floor, one window per segment, the
+    gate's levels, and the windows' pack and shard counts (e5-spec.md,
+    "Agent choices awaiting review").
+  - **Not built here:** stage 3's sample of the windows and validation
+    clips (the orchestrator's).
+- **2026-10-14 (System 1 dry run, part 2: the arms built; local known-answer check; free):**
+  - **Built:** `qwen_fusion.py` (arms A `qwen_dense`, B `qwen_transformer`,
+    C `qwen_gcn`; Qwen nodes from frozen text and type vectors, edge types
+    as edge features, patches as sources only, the action node's output as
+    the step vector), wired into `Policy` (no task token for E5) and the
+    train stage (`add_graphs`: each step's held graph; only annotated clips
+    train and validate; `load(only=...)`: memory-mapped subset loading);
+    `text_embedding.py` (the Qwen3-Embedding recipe shared with E4's
+    instruction table: reproduces its stored vectors within 4e-5);
+    `stages/overfit.py` and Modal entries `e5_graphs` and `e5_overfit` (not
+    launched). E1–E4 paths unchanged (their tests pass). Arm details are
+    the agent's choices, awaiting review.
+  - **Known-answer check on stage 2's real graphs and real button labels,
+    image features blanked** (CPU; 4 windows × 8 steps, 8 button classes,
+    120 steps, d_model 64): only Qwen's graphs tell the windows apart.
+    | Arm | button loss start → end | accuracy |
+    |---|---|---|
+    | A (dense) | 8.93 → 0.66 | 0.69 |
+    | B (graph transformer) | 8.83 → 0.42 | 0.81 |
+    | C (mean convolution) | 9.08 → 0.46 | 0.78 |
+    | B with every graph removed (control) | 8.81 → 1.29 | 0.45 |
+    The graphs carry what the batch needs to be fit, and the control,
+    left with step positions only, cannot fit it. (A preliminary check at a
+    toy scale; not a comparison of the arms.)
+  - **Inefficiency noted (user asked):** two full-size CPU checks were
+    first run at once on the container's 4 cores, each slowing the other;
+    stopped, and rerun alone at a smaller scale.
+

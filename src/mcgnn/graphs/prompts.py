@@ -507,8 +507,36 @@ def parse_command(text: str, beliefs: Graph) -> CommandAnswer:
     attached = {a for a, _, t in kept if t in ("direction_of", "manner_of")}
     loose = [n for n in nodes if n.type != "command" and n.id not in attached]
     problems += [f"node {n.id}: {n.text!r} is not an argument of a command" for n in loose]
-    graph = Graph([n for n in nodes if n not in loose], kept, problems + edge_problems)
+    nodes = [n for n in nodes if n not in loose]
+    _bare_walk_forward(nodes, kept, problems, beliefs.ids())
+    graph = Graph(nodes, kept, problems + edge_problems)
     return CommandAnswer(graph, True, text)
+
+
+def _bare_walk_forward(
+    nodes: list[Node], edges: list[tuple[str, str, str]], problems: list[str], taken: set[str]
+) -> None:
+    """Give every "walk" without a direction the direction "forward" (in place, noted).
+
+    The user's rule (2026-10-14): Qwen writes "walk" alone to mean walking
+    forward. Stage 2's game records agree for 84% of 121 bare "walk"
+    commands (89% include forward; back 6%, sideways only 4%). The same
+    rule applies to training and evaluation commands, since both pass
+    through this parser.
+    """
+    directed = {b for _, b, t in edges if t == "direction_of"}
+    ids = {n.id for n in nodes} | taken
+    for head in [n for n in nodes if n.type == "command" and n.text == "walk"]:
+        if head.id in directed:
+            continue
+        k = 1
+        while f"{head.id}_forward{k}" in ids:
+            k += 1
+        arg = Node(f"{head.id}_forward{k}", "direction", "forward")
+        ids.add(arg.id)
+        nodes.append(arg)
+        edges.append((arg.id, head.id, "direction_of"))
+        problems.append(f'node {head.id}: "walk" without a direction read as "walk forward"')
 
 
 def _link_into_command(edge: Any, heads: set[str], beliefs: set[str]) -> Any:

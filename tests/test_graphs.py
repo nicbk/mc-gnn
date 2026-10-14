@@ -999,3 +999,17 @@ def test_format_checks_count_the_slips_stage_1_showed():
         "directions_recorded": 2, "belief_edges": 1, "footage_links": 1,
         "kill_targets_on_slots": 1,  # a sheep on hotbar slot C
     }  # fmt: skip
+
+
+def test_a_walk_without_a_direction_is_read_as_walk_forward():
+    # The user's rule (2026-10-14): stage 2's records agree for 84% of bare "walk".
+    text = json.dumps({
+        "nodes": [{"id": "c1", "type": "command", "text": "walk"},
+                  {"id": "c2", "type": "command", "text": "walk"},
+                  {"id": "d2", "type": "direction", "text": "back"}],
+        "edges": [{"from": "d2", "to": "c2", "type": "direction_of"}],
+    })  # fmt: skip
+    answer = prompts.parse_command(text, Graph([Node("n1", "object", "sheep")]))
+    commands, _ = cmd.parse_command_graph(answer.graph)
+    assert sorted(c.phrase() for c in commands) == ["walk back", "walk forward"]  # c2 keeps back
+    assert any("read as" in p for p in answer.graph.problems)

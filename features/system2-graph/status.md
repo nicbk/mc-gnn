@@ -1781,3 +1781,16 @@
     slightly more "slot" nodes on sheep, more locations on crafting).
   - **Review:** 30 random ticks rendered (`--random 30`, seed 0) for the
     user.
+- **2026-10-14 (bare "walk" read as forward; user decision; free):**
+  - **Data:** of stage 2's 121 bare "walk" commands, the game's record shows
+    forward 102 (84%), forward plus a side 7, back 7, a side only 5.
+  - **Rule (user):** the command parser gives a "walk" with no direction the
+    direction "forward", for training and evaluation commands alike, noted
+    as a problem on the answer. Preferred to filling from the record, which
+    would fix training commands only.
+  - **Stage 2 re-parsed** from its stored raw answers with the rule: the
+    gate **passes** (forward 0.849 → 0.962, recorded directions lost 10.2%
+    → 1.9%; every other level unchanged). The record on the volume holds
+    the old parse, so stage 3's gate check must re-parse stage 2's stored
+    answers with the current parser (the raw answers are kept for this).
+  - Tests: 212 pass.

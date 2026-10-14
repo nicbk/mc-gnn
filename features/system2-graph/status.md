@@ -1988,6 +1988,14 @@
     - **Stop if:** `out_mean` near JSON's (Qwen answering in JSON or
       restating), many truncated answers, no model load by 12 min, or a
       traceback.
+    - **It is a stage-2 run in the line format:** stage 2's own sample
+      (400 held-out recorded clips and 12 rollouts), the same annotation
+      stage, settings and gate; `e5_speed_check` now also prints the
+      full-annotation projection (`modal_e5.projection`), from the run's
+      measured seconds per tick plus a model load on each of 6 GPUs (the
+      JSON speed check's figures give $16.6 there, about $18 with the
+      full sample's CPU build). The full annotation's planned 30 s
+      windows are not in it (not yet sampled).
     - **Afterwards (free):** `scripts/compare_answer_formats.py` against
       the speed check, with stage 2 for the noise; the same 30 random ticks
       (`review_graphs.py --random 30 --seed 0`, which now draws from rows

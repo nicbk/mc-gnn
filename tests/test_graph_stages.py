@@ -285,3 +285,23 @@ def test_the_gate_passes_a_good_summary_and_names_what_fails():
     assert not result["passed"]
     failed = [name for name, v in result["levels"].items() if not v["passed"]]
     assert failed == ["footage follows camera_x", "recorded directions lost"]
+
+
+def test_the_projection_plans_on_the_measured_rate_plus_model_loads():
+    from mcgnn import costs, modal_e5
+
+    annotated = {
+        "bulk": {
+            "belief_bulk": {"seconds_per_call": 0.1},
+            "footage_bulk": {"seconds_per_call": 0.1},
+        },
+        "seconds_per_tick": 0.25,
+        "load_seconds": 180.0,
+    }
+    out = modal_e5.projection({"full_ticks": 36_000}, annotated)
+    res = modal_e5.ANNOTATE_RES
+    rate = costs.estimate_cost(1.0, res.gpu, res.cpu, res.memory_mb / 1024)
+    assert out["gpu_hours_at_measured_rate"] == 2.5  # 36,000 ticks × 0.25 s
+    assert out["usd_at_measured_rate"] == round(9000 * rate, 2)
+    assert out["usd_total"] == round((9000 + 180 * modal_e5.FULL_GPUS) * rate, 2)
+    assert out["usd"] < out["usd_at_measured_rate"]  # the bulk rate leaves out preparation

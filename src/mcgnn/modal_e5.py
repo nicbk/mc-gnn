@@ -265,11 +265,24 @@ def e5_legibility(sample_key: str, period: int = 5, decoding: str = "instruct") 
     return {"key": key, **summary}
 
 
+FULL_GPUS = 6  # GPUs the full annotation is planned on (status.md, 2026-10-14), one load each
+
+
 def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, Any]:
-    """Cost of annotating every training clip, from the bulk seconds per call.
+    """Cost of annotating every training clip, from this run's rates.
 
     A training tick needs the belief call and the footage call (the
-    evaluation-time choice is not part of the annotation).
+    evaluation-time choice is not part of the annotation). Two estimates:
+
+    - ``usd``: the bulk seconds per call (``graph_annotate.throughput``),
+      which leaves out preparation and the tail of batches (stage 2 came
+      in about 30% above it);
+    - ``usd_at_measured_rate``: this run's own wall seconds per tick
+      (``seconds_per_tick``), the one to plan on; ``usd_total`` adds a model
+      load on each of ``FULL_GPUS`` GPUs.
+
+    Not included: building the full sample on CPU (about $1.2 estimated,
+    status.md 2026-10-14) and any 30 s windows (not yet sampled).
     """
     bulk = annotated["bulk"]
     footage = bulk["footage_bulk"]["seconds_per_call"]
@@ -277,10 +290,17 @@ def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, A
     rate = costs.estimate_cost(
         1.0, ANNOTATE_RES.gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024
     )
+    measured = annotated["seconds_per_tick"] * sample["full_ticks"]
+    loads = annotated.get("load_seconds", 0.0) * FULL_GPUS
     return {
         "full_ticks": sample["full_ticks"],
         "gpu_hours": round(seconds / 3600, 2),  # on ANNOTATE_RES.gpu
         "usd": round(seconds * rate, 2),
+        "gpu_hours_at_measured_rate": round(measured / 3600, 2),
+        "usd_at_measured_rate": round(measured * rate, 2),
+        "usd_model_loads": round(loads * rate, 2),
+        "usd_total": round((measured + loads) * rate, 2),
+        "wall_minutes_on_full_gpus": round((measured / FULL_GPUS + loads / FULL_GPUS) / 60, 1),
     }
 
 
@@ -356,7 +376,7 @@ def e5_stage2(seed: int = 0, decoding: str = "instruct") -> dict[str, Any]:
 def e5_speed_check(
     sample_key: str, decoding: str = "instruct", answer_format: str = "json"
 ) -> dict[str, Any]:
-    """Annotate one sample on one GPU and print its measured rate and gate (no other work).
+    """Annotate one sample on one GPU; print its measured rate, projected full cost and gate.
 
     For costing the full annotation from a measured rate (``seconds_per_tick``,
     ``gpu_busy``), not the throughput check's. A coordinator, like
@@ -371,6 +391,9 @@ def e5_speed_check(
 
     annotated = e5_annotate.remote(sample_key, 5, decoding, answer_format=answer_format)
     print("ANNOTATE", json.dumps(annotated), flush=True)
+    sample = runs.read_record(OUT_ROOT / "samples" / sample_key)["summary"]
+    projected = projection(sample, annotated)
+    print("PROJECTION", json.dumps(projected), flush=True)
     gate = graph_gate.check(annotated["quality"])
     print("GATE", json.dumps(gate), flush=True)
-    return {"annotate": annotated, "gate": gate}
+    return {"annotate": annotated, "projection": projected, "gate": gate}

@@ -134,6 +134,10 @@ decision).
 
 | Decision | Source | Status |
 |---|---|---|
+| **Held-out mob for S2: zombie.** Zombie clips are left out of System 1's training (filtered at training time; their annotation is kept) and the held-out test is killing a zombie | user, 2026-10-14 | not built (training filter; a zombie evaluation task, from JARVIS-VLA's published kill-zombie config, not yet implemented) |
+| **The first tick's "I have just started" memory needs no change:** Qwen is not trained; System 1 trains on the graphs, and at evaluation Qwen starts every episode with the same text, so tick-0 graphs are made the same way in both | user, 2026-10-14 (closes the open item) | nothing to build |
+| **Robustness to imperfect commands is a later, separate test:** after the initial arms, train again with the footage commands randomly dropped or perturbed and compare | user, 2026-10-14 | not built |
+| **S1's design is reopened:** a single-arm check (arm A against E4-min) assumes arm A is representative; the user will choose the order the arms are run in | user, 2026-10-14 | awaiting the user's order |
 | DINOv3 patch nodes update every System 1 step; the System 2 graph is held between Qwen's calls | user | not built |
 | The graph always includes the vision patch nodes and action output node(s), and information must reach the action head | user | not built |
 | How: Qwen writes only the task-level graph and is not told about these nodes; code adds, every step, the 576 DINOv3 patch nodes and one action node, with edges patch → action (all patches), patch → object (the patches under Qwen's box, or under the numbered slot it names), command → action (every command head), and a `readout` edge to the action node from any Qwen node with no path to it (e5-design.md, "System 1's graph") | agent proposal, approved by the user 2026-10-13 ("that makes sense"; recorded late); **partly superseded by the user's routing below** (Qwen is told of the vision and action nodes; no box edges) | not built |
@@ -148,10 +152,6 @@ decision).
 
 ## Open
 
-- **The first tick of a recorded clip** starts a 4.8 s window, not the
-  player's episode, yet its memory says "I have just started". The user
-  accepted the wording for now; warming up from earlier frames or dropping
-  tick 0 from training remain options. Longer windows would make it rare.
 - **Acceptance criteria for E5** (proposed in `acceptance.md`).
 
 ## Agent choices awaiting review

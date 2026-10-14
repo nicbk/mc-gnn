@@ -2686,3 +2686,18 @@
     - 325 zombie clips held out;
     - no out-of-memory;
     - epochs somewhat longer than C's (about 1.4× in the dry run).
+- **2026-10-14 (arm B's full evaluation: user go-ahead, launched
+  automatically when B's training prints TRAINED):**
+  - Command: `e5_evaluate --arm qwen_transformer --train-key <B's key>
+    --trials 30 --workers 8 --videos 6 --minutes 150 --max-steps 600
+    --history-ticks 0`.
+  - Settings: each trial in its own world; no command history; 600-tick
+    episodes, with successes within the published caps reported from the
+    same trials.
+  - About 75 min, **about $6.5–9**; hard stop 2.5 h.
+  - **Expected:**
+    - plumbing as in the smoke runs (Qwen loads; ticks every 5 steps,
+      batched across up to 8 slots; belief validity about 0.9 or more;
+      choose validity near 1);
+    - about 8–12 s per tick at batch 8;
+    - no errors or retries.

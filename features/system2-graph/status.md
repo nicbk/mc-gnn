@@ -1864,3 +1864,15 @@
   - **Not built:** the stage that chooses the few hundred clips, cuts their
     windows (assets must ship to Modal: the default packaging may copy
     only .py files) and adds them to the packs. Tests: 234 pass.
+- **2026-10-14 (user answers; footage routing kept; free):**
+  - **Windows:** the user accepts 600 frames in GameWAM's frame space,
+    "as long as we have high quality longer duration video clips we can
+    use for specific tasks".
+  - **Footage links:** the user: the vision and action nodes matter and the
+    graph's contents must be kept. Of the 434 footage-call edges counted
+    lost, 387 were vision → command and 35 belief → action: the parser now
+    keeps them (`prompts._routes`), and assembly turns them into patch →
+    command and belief → action edges. Re-parsed, the speed check's
+    answers pass the gate (footage links lost 16.5% → 7.1%). Tests: 235.
+  - **Cost:** the user requires the full annotation to be inexpensive,
+    since it may run more than once (now about $18 per pass).

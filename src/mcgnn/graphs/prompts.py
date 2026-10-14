@@ -479,7 +479,14 @@ def parse_command(text: str, beliefs: Graph) -> CommandAnswer:
     nodes = [n for n in nodes if n not in off]
     by_id = {n.id: n for n in nodes}
     heads = {n.id for n in nodes if n.type == "command"}
-    types = {n.id: n.type for n in nodes} | {n.id: n.type for n in beliefs.nodes}
+    # The controller's nodes are ends too: Qwen routes vision into a command it judges
+    # needs the screen, and beliefs into the action (stage 2: 387 and 35 such edges per
+    # 2,060 footage answers, dropped until 2026-10-14; the user: keep the graph's contents).
+    types = (
+        {n.id: n.type for n in nodes}
+        | {n.id: n.type for n in beliefs.nodes}
+        | {c: c for c in CONTROLLER}
+    )
     raw_edges = obj.get("edges")
     if isinstance(raw_edges, list):  # a link written from the command to a belief: reverse it
         flipped = [_link_into_command(e, heads, beliefs.ids()) for e in raw_edges]
@@ -494,7 +501,7 @@ def parse_command(text: str, beliefs: Graph) -> CommandAnswer:
     has_manner: set[str] = set()
     for a, b, t in edges:
         if t not in ("direction_of", "manner_of"):  # a link: a belief node into a command head
-            fits = a in beliefs.ids() and b in heads
+            fits = (a in beliefs.ids() and b in heads) or _routes(a, b, heads, beliefs.ids())
         else:  # direction_of / manner_of: an argument into a head that takes it
             fits = a in by_id and b in heads and _takes(by_id[b].text, by_id[a], t)
             if fits and t == "manner_of":
@@ -537,6 +544,17 @@ def _bare_walk_forward(
         nodes.append(arg)
         edges.append((arg.id, head.id, "direction_of"))
         problems.append(f'node {head.id}: "walk" without a direction read as "walk forward"')
+
+
+def _routes(a: str, b: str, heads: set[str], beliefs: set[str]) -> bool:
+    """Whether the edge ``a`` → ``b`` routes to or from the controller's nodes.
+
+    Vision into a command or a belief, or a belief or a command into the
+    action (code adds command → action anyway, so keeping it changes nothing).
+    """
+    return (a == VISION and (b in heads or b in beliefs)) or (
+        b == ACTION and (a in heads or a in beliefs)
+    )
 
 
 def _link_into_command(edge: Any, heads: set[str], beliefs: set[str]) -> Any:

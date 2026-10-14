@@ -1076,3 +1076,27 @@ def test_chunks_are_cut_by_frames_and_shards_split_clips_evenly(tmp_path):
     assert all(sum(sizes[c] for c in chunk) <= 200 or len(chunk) == 1 for chunk in cut)
     shards = [ids[s::3] for s in range(3)]
     assert sorted(c for shard in shards for c in shard) == sorted(ids)
+
+
+def test_the_footage_call_keeps_its_routing_to_vision_and_action():
+    # Stage 2 (2026-10-14): 387 vision → command edges per 2,060 answers were dropped; the
+    # user: the graph's contents must be kept.
+    from mcgnn.graphs.assemble import assemble
+
+    beliefs = Graph([Node("n1", "object", "sheep")])
+    text = json.dumps({
+        "nodes": [{"id": "c1", "type": "command", "text": "turn camera"},
+                  {"id": "d1", "type": "direction", "text": "left"}],
+        "edges": [{"from": "d1", "to": "c1", "type": "direction_of"},
+                  {"from": "vision", "to": "c1", "type": "shows"},
+                  {"from": "c1", "to": "vision", "type": "uses"},
+                  {"from": "n1", "to": "action", "type": "informs"}],
+    })  # fmt: skip
+    graph = prompts.parse_command(text, beliefs).graph
+    assert ("vision", "c1", "shows") in graph.edges
+    assert ("vision", "c1", "uses") in graph.edges  # written into vision: turned around
+    assert ("n1", "action", "informs") in graph.edges
+    assembled = assemble(beliefs, graph, [], 640, 360)
+    at = [n.id for n in assembled.nodes].index
+    assert (at("c1"), "shows") in assembled.vision  # every patch → the command
+    assert dict(assembled.action)[at("n1")] == "informs"

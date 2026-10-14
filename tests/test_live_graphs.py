@@ -323,3 +323,18 @@ def test_the_reach_guidance_is_in_the_choose_call_only():
     assert CHOOSE_REACH in command_text("Kill a sheep.", beliefs, "choose", 4)
     assert CHOOSE_REACH not in command_text("Kill a sheep.", beliefs, "footage", 6, [])
     assert CHOOSE_REACH.strip() not in belief_text("Kill a sheep.", "m", 4)
+
+
+def test_the_history_ablation_shows_the_choose_call_no_history():
+    """history_ticks 0 (the ablation): every choose call gets an empty history, so its
+    prompt has no history paragraph; the defaults keep the decided 3 ticks."""
+    from mcgnn.configs.evaluate import EvalConfig
+    from mcgnn.graphs.prompts import HISTORY_TICKS, history_text
+
+    engine = _Engine()
+    episode = LiveEpisode("e", "Kill a sheep.", period=5, history_ticks=0)
+    _run(episode, engine, 16)  # 4 ticks
+    assert engine.histories == [[[]]] * 4
+    assert history_text([]) == ""
+    assert EvalConfig().system2_history_ticks == HISTORY_TICKS
+    assert LiveEpisode("e", "t", 5).history_ticks == HISTORY_TICKS

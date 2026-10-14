@@ -125,6 +125,10 @@ class LiveEpisode:
     episode_id: str
     task: str  # the task sentence (``annotate.task_sentence``)
     period: int
+    # Earlier ticks' choices the choose call is shown (``prompts.HISTORY_TICKS``); 0 shows
+    # none, which also drops the history paragraph and its "carry a longer action through"
+    # wording from the prompt (the ablation without command history, user, 2026-10-14).
+    history_ticks: int = HISTORY_TICKS
     memory: str = ""
     scale: float = 1.0  # the hotbar's GUI scale, measured as frames come (as in annotation)
     steps_seen: int = 0
@@ -170,7 +174,7 @@ class LiveEpisode:
         step = self.steps_seen - 1
         steps = watch_frame_steps(step, self.period)
         images, slots, scale = causal_images(self._clip(), steps, self.scale)
-        history = self.history[-HISTORY_TICKS:]
+        history = self.history[-self.history_ticks :] if self.history_ticks > 0 else []
         tick = TickInput(self.task, self.memory, images, [s.label for s in slots], history)
         return tick, steps, slots, self.menus[step], scale
 

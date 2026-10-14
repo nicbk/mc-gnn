@@ -28,6 +28,10 @@ class EvalConfig:
     # the sampling. User, 2026-10-14. Changes the protocol: a result is comparable only
     # with others run the same way.
     vary_worlds: bool = False
+    # E5: how many earlier ticks' choices Qwen's choose call is shown
+    # (graphs.prompts.HISTORY_TICKS by default); 0 removes the command history and its
+    # prompt paragraph, an evaluation-time ablation (user, 2026-10-14).
+    system2_history_ticks: int = 3
     videos_per_task: int = 6  # first trials of each task are recorded as MP4
     # A worker silent this long (no frame, no result) is treated as hung: the
     # slowest healthy event is a fresh game launch, ~70-100 s on Modal.

@@ -165,7 +165,7 @@ def _live_graphs(cfg: EvalConfig, service: Any, graphs_dir: Path, device: torch.
 
     table = GraphTable.load(graphs_dir / "graphs.npz")
     vectors = TextVectors(table.texts, np.load(graphs_dir / "texts.npy"))
-    return LiveGraphs(answer, vectors, cfg.system2_period_steps, device)
+    return LiveGraphs(answer, vectors, cfg.system2_period_steps, device, cfg.system2_history_ticks)
 
 
 def run(

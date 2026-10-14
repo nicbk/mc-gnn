@@ -2632,3 +2632,17 @@
     ingot in slot S" that the inventory did not hold (a misread).
   - **Validity:** belief 67 of 69, choose 69 of 69; no errors.
   - **Usage:** about $91.4 against the $92.50 limit (user).
+- **2026-10-14 (ablation smoke run, no command history; user go-ahead):** the
+  choose call without its earlier choices or the history paragraph
+  (`--history-ticks 0`); everything else as the third run, on the same
+  worlds, so the two compare trial by trial.
+  - About $1.1–1.5; hard stop 20 min.
+  - Usage was about $91.4 against the $92.50 limit. The user's
+    instruction: launch, and if Modal stops the job, report its error.
+    Results and videos are committed to the Volume every 2 min, so a
+    stopped run keeps what it finished.
+  - **Expected:**
+    - plumbing as before;
+    - the choose calls show no history;
+    - whether "attack" still repeats tick after tick without the history,
+      and whether the agent follows a fleeing sheep.

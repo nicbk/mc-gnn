@@ -66,10 +66,19 @@ which trials share a batch does not change the random draws (AGENTS.md, "An
 order you did not choose …"). The bf16 encoder's numerics vary slightly
 with batch size, so a sampled action can still differ in rare cases; the
 simulator itself is not bit-deterministic either.
+
+**Qwen's graphs** (E5, features/system2-graph/e5-evaluation.md). A
+checkpoint whose ``fusion`` is one of ``mcgnn.qwen_fusion.QWEN_ARMS`` reads
+no task token, targets or instructions: ``live``
+(``mcgnn.evaluation.live_graphs.LiveGraphs``) runs System 2 for every slot
+(belief and choose calls every ``period_steps`` steps, batched across the
+slots at a tick) and gives the policy each step's held graph, built by the
+training code. ``act`` then needs each slot's menu state as well as its frame.
 """
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -85,12 +94,15 @@ from mcgnn.features.quantize import roundtrip
 from mcgnn.fusion import Targets
 from mcgnn.guidance import guided
 from mcgnn.policy import Policy, PolicyConfig
+from mcgnn.qwen_fusion import QWEN_ARMS
 from mcgnn.targets.tracker import TargetSet, centroid, normalise_tokens
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     import numpy.typing as npt
+
+    from mcgnn.evaluation.live_graphs import LiveGraphs
 
 INSTRUCTION_SOURCES = ("tracker", "qwen", "none")
 
@@ -136,6 +148,7 @@ class Agent:
         tracker: TrackerConfig | None = None,
         instruction_source: str | None = None,
         guidance: float = 1.0,
+        live: LiveGraphs | None = None,
     ):
         """Load the checkpoint written by ``mcgnn.stages.train`` and its encoder.
 
@@ -146,6 +159,7 @@ class Agent:
         (``"tracker"`` or ``"qwen"``) is required, and only allowed, when
         the checkpoint reads instructions; ``"qwen"`` needs a ``Watcher``.
         ``guidance``: classifier-free guidance scale on the instruction (1 = none).
+        ``live``: Qwen's graphs, required by (and only allowed for) an E5 checkpoint.
         """
         checkpoint = torch.load(policy_path, map_location=device)
         self.cfg = PolicyConfig(**checkpoint["config"])
@@ -180,19 +194,33 @@ class Agent:
         self.guidance = guidance
         # A Watcher is authoritative over the tracker (module docstring).
         self.gated = hasattr(pointer, "watch")
+        self.qwen = self.cfg.fusion in QWEN_ARMS
+        if self.qwen != (live is not None):
+            raise ValueError(f"fusion {self.cfg.fusion!r} and live graphs {live} do not fit")
+        if self.qwen and pointer is not None:
+            raise ValueError("an E5 checkpoint reads Qwen's graphs, not a pointer's targets")
+        self.live = live
+        self.targeted = self.cfg.fusion not in ("none", *QWEN_ARMS)  # E1-E4 grounded targets
 
     def start(self, slot: int, event_key: str, sampling_seed: int) -> None:
-        """Begin a new episode in ``slot`` for task ``event_key``."""
-        if event_key not in self.vocab:
+        """Begin a new episode in ``slot`` for task ``event_key``.
+
+        An E5 policy has no task token (index 0, "<none>"): the task reaches
+        it only through Qwen's nodes, so any task can be given, held-out ones
+        included.
+        """
+        if self.live is not None:
+            self.live.start(slot, event_key, f"{event_key}#{sampling_seed}")
+        elif event_key not in self.vocab:
             raise KeyError(f"task {event_key!r} was not in the training data: {self.vocab}")
         generator = torch.Generator(device=self.device).manual_seed(sampling_seed)
         targets = None
-        if self.cfg.fusion != "none":
+        if self.targeted:
             targets = TargetSet(self.cfg.max_targets, self.tracker_cfg, reacquire=not self.gated)
         from mcgnn.system2 import NO_MEMORY
 
         self.slots[slot] = _Slot(
-            task_id=self.vocab.index(event_key),
+            task_id=0 if self.live is not None else self.vocab.index(event_key),
             event_key=event_key,
             generator=generator,
             targets=targets,
@@ -200,11 +228,15 @@ class Agent:
         )
 
     @torch.inference_mode()
-    def act(self, frames: dict[int, npt.NDArray[np.uint8]]) -> dict[int, list[dict[str, Any]]]:
+    def act(
+        self, frames: dict[int, npt.NDArray[np.uint8]], menus: dict[int, bool] | None = None
+    ) -> dict[int, list[dict[str, Any]]]:
         """Next ``ticks_per_step`` env actions for each slot.
 
         Args:
             frames: slot -> ``(H, W, 3)`` uint8 RGB frame at the start of the step.
+            menus: slot -> whether a menu is open then (the simulator's
+                ``isGuiOpen``); needed with live graphs (Qwen's slot letters).
 
         Returns:
             slot -> list of ``ticks_per_step`` MineRL env action dicts.
@@ -214,9 +246,16 @@ class Agent:
         features = roundtrip(
             self.encoder.patch_tokens(np.stack([frames[s] for s in slots]))
         )  # (N, T, D)
-        if self.cfg.fusion != "none":
+        if self.targeted:
             feats = normalise_tokens(features, self.tracker_cfg.centre).cpu()
             self._update_targets(slots, frames, feats)
+        if self.live is not None:
+            if menus is None:
+                raise ValueError("live graphs need each slot's menu state")
+            started = time.time()
+            due = self.live.observe({s: frames[s] for s in slots}, {s: menus[s] for s in slots})
+            self.pointer_calls += len(due)
+            self.pointer_seconds += time.time() - started
         actions: dict[int, list[dict[str, Any]]] = {}
         for i, slot in enumerate(slots):
             state = self.slots[slot]
@@ -228,8 +267,11 @@ class Agent:
             instruction = None
             if self.cfg.instructions:
                 instruction = torch.tensor([state.instruction_history], device=self.device)
+            graph = self.live.graph(slot, window.shape[1]) if self.live is not None else None
             with torch.autocast(self.device.type, dtype=torch.bfloat16):
-                if instruction is not None:
+                if graph is not None:
+                    button_logits, camera_out = self.policy(window, task, graph=graph)
+                elif instruction is not None:
                     button_logits, camera_out = guided(
                         self.policy, window, task, targets, instruction, self.guidance
                     )
@@ -242,7 +284,7 @@ class Agent:
                 float(sum(float(m[0]) for m in moves)),
                 float(sum(float(m[1]) for m in moves)),
             )
-            self._log_step(state, actions[slot])
+            self._log_step(slot, state, actions[slot])
             state.steps += 1
         return actions
 
@@ -374,7 +416,7 @@ class Agent:
             bearing = (float(observed["bearing"][0][0]), float(observed["bearing"][0][1]))
         return state.search.instruction(state.steps, self.period_steps, bearing, state.exit_side)
 
-    def _log_step(self, state: _Slot, actions: list[dict[str, Any]]) -> None:
+    def _log_step(self, slot: int, state: _Slot, actions: list[dict[str, Any]]) -> None:
         """Append this step's row to ``state.step_log`` (JSON-ready).
 
         ``target``: slot 0 as the policy sees it (visible, centre in pixels,
@@ -384,6 +426,8 @@ class Agent:
         attack, forward and the inventory key.
         """
         row: dict[str, Any] = {"step": state.steps}
+        if self.live is not None:
+            row["qwen"] = self.live.log(slot)
         if state.targets is not None:
             t = state.targets.slots[0]
             row["target"] = {

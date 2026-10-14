@@ -1,10 +1,12 @@
-# E5 Evaluation Service: Design Proposal (for review)
+# E5 Evaluation Service: Design and Checks
 
-**Status: proposal by the agent, 2026-10-14. Nothing here is decided or
-built.** Step 6 of [e5-plan.md](./e5-plan.md). Once the user decides, the
-decisions move to [e5-spec.md](./e5-spec.md) and this page keeps the reasoning.
-The decided design it builds on is in e5-spec.md, in the "System 2 (Qwen)",
-"Commands" and "System 1" sections.
+**Status: built 2026-10-14 on the agent's proposal below; the free checks
+pass (section "Built and checked"); nothing paid has run.** The user asked
+to see arm C's evaluation before training arms A and B (2026-10-14); the
+design choices below are the agent's and await the user's confirmation
+(listed in [e5-spec.md](./e5-spec.md), "Evaluation"). Step 6 of
+[e5-plan.md](./e5-plan.md). The decided design it builds on is in
+e5-spec.md, in the "System 2 (Qwen)", "Commands" and "System 1" sections.
 
 ## What it must do
 
@@ -204,3 +206,51 @@ These are listed for review; they are not presented as decisions.
   history.
 - **The lockstep start rule** (at most 4 idle steps per trial).
 - **The 0.999 cosine bound** for embedding equivalence.
+
+## Built and checked (2026-10-14)
+
+**Code.**
+
+- `graphs/live.py`: one episode's System 2 state (`LiveEpisode`) and a
+  tick across episodes (`tick`, `answer_tick`), using the annotation's
+  `causal_images`, `watch_frame_steps`, `TickRecord`, the parsers and
+  `tensors.build` / `step_ticks`; the tick's plain-data form across the
+  process boundary (PNG frames, graphs as stored JSON) and a fingerprint of
+  the graph code, which both sides must share.
+- `evaluation/live_graphs.py`: every slot's episode, the batched tick, and
+  each step's graph input for the policy (`collate`, `to_device`).
+- `evaluation/agent.py`: an E5 checkpoint (`fusion` in `QWEN_ARMS`) reads
+  the live graphs, no task token (any task allowed, zombie included), no
+  targets or instructions; Qwen's held tick in the step log.
+- `evaluation/worker.py`: each frame now travels with the simulator's
+  `isGuiOpen` (menu slots are lettered from it).
+- `stages/evaluate.py`: `_Lockstep` (slots step together; a new trial
+  waits for the next tick boundary), `graphs.jsonl` (every tick of every
+  trial, in the annotation's row format), Qwen's container time in the
+  summary, and the remote System 2 found by its function ID and checked by
+  the code fingerprint before any episode.
+- `text_embedding.TextVectors`: a string seen in training gets exactly its
+  stored vector; a new string is embedded once (same recipe, float16).
+- `modal_e5.system2_tick` (the annotation's engine and settings: H100,
+  instruct decoding, JSON answers; one container; 120 s idle before it
+  stops) and `modal_e5.e5_evaluate` (the E4 evaluation stage with these
+  inputs; Qwen's settings and the graph table in its key; 3 h limit).
+
+**Checks** (free, CPU):
+
+1. **Graph equivalence** (`scripts/check_live_graphs.py`): stage 2's stored
+   answers replayed on their 29 clips (frames and menu states as stored),
+   the clips stepped and ticked together: 145 ticks, 696 step windows, **0
+   differences** from training's graphs (texts resolved to strings), and
+   the memory chain, slots, frame steps and command history as stored.
+   The check catches planted faults: an off-by-one in the window (667
+   differences), a wiped memory (64), a fourth history tick.
+2. **Text vectors:** 366 stage-3 strings embedded live in batches of 1, 7
+   and 20 (CPU) against stage 3's stored float16 vectors (L4): cosine
+   at least 0.9999999. Strings seen in training reuse the stored vectors
+   exactly.
+3. **Action input:** the agent's graph input at every step equals
+   training's for a window ending there (`tests/test_live_graphs.py`).
+4. **The loop end to end** with fake simulator workers: lockstep batches
+   overlapping slots' ticks (the test fails without it), every tick is
+   logged, outcomes counted.

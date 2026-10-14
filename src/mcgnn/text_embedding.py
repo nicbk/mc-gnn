@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     import numpy.typing as npt
 
@@ -26,23 +26,74 @@ MAX_TOKENS = 64  # node texts are at most a few words
 
 def embed(texts: Sequence[str], batch_size: int = 256) -> npt.NDArray[np.float32]:
     """``(len(texts), DIM)`` float32 unit vectors, in order (CPU or the default GPU)."""
-    import torch
-    import torch.nn.functional as F
-    from transformers import AutoModel, AutoTokenizer
+    return Embedder()(texts, batch_size)
 
-    tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=REVISION, padding_side="left")
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = AutoModel.from_pretrained(MODEL, revision=REVISION, dtype=torch.float32)
-    model = model.to(device).eval()
-    out = np.zeros((len(texts), DIM), dtype=np.float32)
-    for start in range(0, len(texts), batch_size):
-        chunk = list(texts[start : start + batch_size])
-        batch = tokenizer(
-            chunk, padding=True, truncation=True, max_length=MAX_TOKENS, return_tensors="pt"
-        ).to(device)
-        with torch.inference_mode():
-            hidden = model(**batch).last_hidden_state  # (n, T, DIM)
-        # Left padding puts every sequence's last token at the last position.
-        vectors = F.normalize(hidden[:, -1], p=2, dim=1)
-        out[start : start + len(chunk)] = vectors.float().cpu().numpy()
-    return out
+
+class Embedder:
+    """The pinned encoder, loaded once, for callers that embed many times (evaluation)."""
+
+    def __init__(self) -> None:
+        """Load the tokenizer and model (on the default GPU if there is one)."""
+        import torch
+        from transformers import AutoModel, AutoTokenizer
+
+        self.tokenizer = AutoTokenizer.from_pretrained(
+            MODEL, revision=REVISION, padding_side="left"
+        )
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        model = AutoModel.from_pretrained(MODEL, revision=REVISION, dtype=torch.float32)
+        self.model = model.to(self.device).eval()
+
+    def __call__(self, texts: Sequence[str], batch_size: int = 256) -> npt.NDArray[np.float32]:
+        """``(len(texts), DIM)`` float32 unit vectors, in order."""
+        import torch
+        import torch.nn.functional as F
+
+        out = np.zeros((len(texts), DIM), dtype=np.float32)
+        for start in range(0, len(texts), batch_size):
+            chunk = list(texts[start : start + batch_size])
+            batch = self.tokenizer(
+                chunk, padding=True, truncation=True, max_length=MAX_TOKENS, return_tensors="pt"
+            ).to(self.device)
+            with torch.inference_mode():
+                hidden = self.model(**batch).last_hidden_state  # (n, T, DIM)
+            # Left padding puts every sequence's last token at the last position.
+            vectors = F.normalize(hidden[:, -1], p=2, dim=1)
+            out[start : start + len(chunk)] = vectors.float().cpu().numpy()
+        return out
+
+
+class TextVectors:
+    """Every text's vector for one evaluation run, as training stored it.
+
+    Seeded with the training table's texts and their stored vectors
+    (``texts.npy``, float16), so a string seen in training gets exactly the
+    vector System 1 was trained on. A new string (open vocabulary) is embedded
+    once with the same recipe and rounded to float16 like the stored ones.
+    """
+
+    def __init__(
+        self,
+        texts: Sequence[str],
+        vectors: npt.NDArray[np.floating],
+        embedder: Callable[[Sequence[str]], npt.NDArray[np.float32]] | None = None,
+    ) -> None:
+        """``vectors``: ``(len(texts), DIM)``; ``embedder``: loaded on first need if None."""
+        if vectors.shape != (len(texts), DIM):
+            raise ValueError(f"vectors {vectors.shape} do not fit {len(texts)} texts")
+        self.index = {t: i for i, t in enumerate(texts)}
+        self.rows = [np.asarray(v, dtype=np.float16) for v in vectors]
+        self.embedder = embedder
+        self.embedded = 0  # strings not seen in training
+
+    def __call__(self, texts: Sequence[str]) -> npt.NDArray[np.float32]:
+        """``(len(texts), DIM)`` float32: each text's vector (new ones embedded first)."""
+        new = sorted({t for t in texts if t not in self.index})
+        if new:
+            if self.embedder is None:
+                self.embedder = Embedder()
+            for text, vector in zip(new, self.embedder(new), strict=True):
+                self.index[text] = len(self.rows)
+                self.rows.append(vector.astype(np.float16))
+            self.embedded += len(new)
+        return np.stack([self.rows[self.index[t]] for t in texts]).astype(np.float32)

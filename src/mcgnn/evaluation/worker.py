@@ -4,8 +4,10 @@ Each worker is a separate process (MineStudio's simulator is not thread-safe,
 and each one drives its own Minecraft JVM). Protocol over a ``Pipe``:
 
 - coordinator -> worker: ``Trial`` to run one trial, or ``None`` to exit;
-- worker -> coordinator: ``("obs", frame)`` at each decision step, answered
-  by a list of env actions (one per tick); then ``("done", TrialResult)``.
+- worker -> coordinator: ``("obs", (frame, menu_open))`` at each decision
+  step (the frame and the simulator's ``isGuiOpen``, which E5's System 2
+  needs to letter menu slots), answered by a list of env actions (one per
+  tick); then ``("done", TrialResult)``.
 
 A fresh simulator is built for every trial, as JARVIS-VLA's ``evaluate.py``
 does (see ``mcgnn.evaluation.tasks``): its first reset is a hard reset at the
@@ -175,7 +177,7 @@ def _run_trial(trial: Trial, conn: Connection, ticks_per_step: int) -> TrialResu
         if video:
             video.write(obs["image"])
         while steps < trial.max_steps and not success:
-            conn.send(("obs", obs["image"]))
+            conn.send(("obs", (obs["image"], bool(info.get("isGuiOpen", False)))))
             actions: list[dict[str, Any]] = conn.recv()
             for action in actions[:ticks_per_step]:
                 full = sim.noop_action()

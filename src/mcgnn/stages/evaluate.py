@@ -11,7 +11,17 @@ Writes into the stage's result directory:
   each task;
 - with System 2 instructions, ``instructions.jsonl`` (what System 2 said,
   per tick) and ``steps.jsonl`` (``Agent``'s per-step log: target, Qwen's
-  answer, instruction, action; for ``scripts/overlay_video.py``).
+  answer, instruction, action; for ``scripts/overlay_video.py``);
+- with Qwen's graphs (E5, ``system2_prompt`` "graph"), ``graphs.jsonl``:
+  per trial, every System 2 tick in the annotation's row format (both raw
+  answers, the memory, the graph, the chosen commands), and ``steps.jsonl``.
+
+**E5: Qwen's graphs** (features/system2-graph/e5-evaluation.md). Qwen runs in
+its own container (``system2_service``: a callable taking and returning a
+tick's plain data, ``graphs.live.serve``'s side), and the text vectors start
+from the training table's (``graphs_dir``). Time stops while Qwen answers,
+and the slots step in lockstep (``_Lockstep``) so every slot at a tick is
+answered in one batch.
 
 With a tick budget longer than a task's published cap
 (``EvalConfig.max_steps_override``), each task also reports its successes
@@ -94,6 +104,59 @@ def _crashed(trial: worker.Trial, error: str) -> worker.TrialResult:
     )
 
 
+class _Lockstep:
+    """Which slots' frames to act on now, so that the slots' System 2 ticks coincide (E5).
+
+    Qwen answers the slots at a tick in one batch, so every slot should reach
+    its ticks (steps ``0, period, …``) in the same round. A slot already
+    stepping is acted on only together with every other stepping slot; a
+    slot starting a trial waits (its simulator paused, its first frame held)
+    until the round count is a multiple of ``period``, at most ``period - 1``
+    rounds. Nothing about any one episode changes: only when it is stepped.
+    """
+
+    def __init__(self, period: int):
+        """Nothing stepping yet."""
+        self.period = period
+        self.stepping: set[int] = set()
+        self.rounds = 0
+
+    def stop(self, slot: int) -> None:
+        """The slot's trial ended (or its worker was replaced)."""
+        self.stepping.discard(slot)
+
+    def ready(self, pending: dict[int, Any]) -> list[int]:
+        """The slots to act on this round (empty: wait for more frames)."""
+        if any(s not in pending for s in self.stepping):
+            return []  # a stepping slot's simulator is still stepping
+        new = [s for s in pending if s not in self.stepping]
+        if not self.stepping:
+            self.rounds = 0  # nothing to align with: start the phase afresh
+        if self.rounds % self.period == 0:
+            self.stepping.update(new)
+        chosen = sorted(self.stepping)
+        if chosen:
+            self.rounds += 1
+        return chosen
+
+
+def _live_graphs(cfg: EvalConfig, service: Any, graphs_dir: Path, device: torch.device) -> Any:
+    """E5's ``LiveGraphs``: Qwen's tick through ``service``, text vectors from training."""
+    import numpy as np
+
+    from mcgnn.evaluation.live_graphs import LiveGraphs
+    from mcgnn.graphs import live
+    from mcgnn.graphs.tensors import GraphTable
+    from mcgnn.text_embedding import TextVectors
+
+    def answer(inputs: list[live.TickInput]) -> list[Any]:
+        return live.decode_answers(service(live.encode_inputs(inputs)))
+
+    table = GraphTable.load(graphs_dir / "graphs.npz")
+    vectors = TextVectors(table.texts, np.load(graphs_dir / "texts.npy"))
+    return LiveGraphs(answer, vectors, cfg.system2_period_steps, device)
+
+
 def run(
     cfg: EvalConfig,
     policy_path: Path,
@@ -102,10 +165,14 @@ def run(
     result_dir: Path,
     device: torch.device,
     hf_dir: str | None = None,
+    system2_service: Any | None = None,
+    graphs_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Evaluate the policy at ``policy_path``; return the summary for the run record.
 
     ``hf_dir`` holds cached model snapshots (System 2 weights), if any.
+    ``system2_service`` and ``graphs_dir``: E5's Qwen and training text
+    vectors (module docstring), needed when ``cfg.system2_prompt`` is "graph".
     """
     unknown = [t for t in cfg.tasks if t not in TASKS]
     if unknown:
@@ -121,7 +188,12 @@ def run(
     (log_dir / "logs").mkdir(parents=True, exist_ok=True)
     os.environ["MALMO_MINECRAFT_OUTPUT_LOGDIR"] = str(log_dir)
     pointer = None
-    if cfg.system2 is not None:
+    live_graphs = None
+    if cfg.system2_prompt == "graph":
+        if system2_service is None or graphs_dir is None:
+            raise ValueError("Qwen's graphs need the System 2 service and the graph table")
+        live_graphs = _live_graphs(cfg, system2_service, graphs_dir, device)
+    elif cfg.system2 is not None:
         from mcgnn.system2 import (
             PINNED_REVISIONS,
             GroundedPointer,
@@ -151,12 +223,17 @@ def run(
         period_steps=cfg.system2_period_steps,
         instruction_source=cfg.instruction_source,
         guidance=cfg.instruction_guidance,
+        live=live_graphs,
     )
+    lockstep = _Lockstep(cfg.system2_period_steps) if live_graphs is not None else None
+    graph_logs = (result_dir / "graphs.jsonl").open("a") if live_graphs is not None else None
     instruction_logs = (result_dir / "instructions.jsonl").open("a")
     step_logs = (result_dir / "steps.jsonl").open("a")
 
-    pending = _trials(cfg, video_dir)
-    queue = list(pending)
+    queue = list(_trials(cfg, video_dir))
+    # Frames received and not yet answered: slot -> (frame, menu open). Without
+    # lockstep, every round answers all of them.
+    pending: dict[int, tuple[npt.NDArray[np.uint8], bool]] = {}
     results: list[worker.TrialResult] = []
     retried: set[tuple[str, int]] = set()
     stream = (result_dir / "results.jsonl").open("w")  # each finished trial, as it lands
@@ -183,7 +260,19 @@ def run(
 
     def finish(slot: int, result: worker.TrialResult) -> None:
         key = (result.event_key, result.index)
+        if lockstep is not None:
+            lockstep.stop(slot)
+            pending.pop(slot, None)
         state = agent.slots.get(slot)
+        if graph_logs is not None and live_graphs is not None and slot in live_graphs.episodes:
+            trial = {"event_key": result.event_key, "index": result.index,
+                     "error": bool(result.error)}  # fmt: skip
+            ticks = live_graphs.episodes[slot].rows
+            graph_logs.write(json.dumps(trial | {"ticks": ticks}) + "\n")
+            graph_logs.flush()
+            steps = state.step_log if state else []
+            step_logs.write(json.dumps(trial | {"steps": steps}) + "\n")
+            step_logs.flush()
         if state is not None and state.instruction_log:  # E4-min: what System 2 said, per tick
             record = {"event_key": result.event_key, "index": result.index,
                       "error": bool(result.error), "ticks": state.instruction_log}  # fmt: skip
@@ -224,10 +313,13 @@ def run(
     while running:
         # A game launch can hang without raising (MineStudio waits on its output
         # with no timeout), so every wait is bounded and silent workers replaced.
-        ready = wait([conns[s] for s in running], timeout=30)
+        waiting = [conns[s] for s in running if s not in pending]
+        ready = wait(waiting, timeout=30) if waiting else []
         now = time.time()
-        frames: dict[int, npt.NDArray[np.uint8]] = {}
         for slot in list(running):
+            if slot in pending:  # its simulator waits for our answer, not hung
+                last_heard[slot] = now
+                continue
             if conns[slot] not in ready:
                 if now - last_heard[slot] > cfg.stall_seconds:
                     replace_worker(slot, f"no message for {cfg.stall_seconds} s (hung)")
@@ -239,17 +331,23 @@ def run(
                 replace_worker(slot, f"worker exit code {procs[slot].exitcode}")
                 continue
             if kind == "obs":
-                frames[slot] = payload
+                pending[slot] = payload
             else:
                 finish(slot, payload)
                 assign(slot)
-        if frames:
-            for slot, actions in agent.act(frames).items():
+        chosen = sorted(pending) if lockstep is None else lockstep.ready(pending)
+        if chosen:
+            batch = {s: pending.pop(s) for s in chosen}
+            frames = {s: frame for s, (frame, _) in batch.items()}
+            menus = {s: menu for s, (_, menu) in batch.items()}
+            for slot, actions in agent.act(frames, menus).items():
                 try:
                     conns[slot].send(actions)
                 except (BrokenPipeError, ConnectionResetError):  # died after its frame
                     replace_worker(slot, f"worker exit code {procs[slot].exitcode}")
     stream.close()
+    if graph_logs is not None:
+        graph_logs.close()
     instruction_logs.close()
     step_logs.close()
     for slot, conn in conns.items():
@@ -288,6 +386,9 @@ def run(
         "system2_seconds": round(agent.pointer_seconds, 1),
         "retried": sorted(f"{e}#{i}" for e, i in retried),
     }
+    if live_graphs is not None:  # E5: Qwen's container time (its cost), new texts embedded
+        summary["system2_container_seconds"] = getattr(system2_service, "container_seconds", None)
+        summary["texts_embedded"] = live_graphs.vectors.embedded
     (result_dir / "results.json").write_text(json.dumps(summary, indent=2))
     errored = {k: v["trials_errored"] for k, v in per_task.items() if v["trials_errored"]}
     if errored:
@@ -303,7 +404,43 @@ def run(
         "eval_seconds": summary["eval_seconds"],
         "system2_calls": summary["system2_calls"],
         "system2_seconds": summary["system2_seconds"],
+        **{k: summary[k] for k in ("system2_container_seconds", "texts_embedded") if k in summary},
     }
+
+
+def _remote_system2(function_id: str) -> Any:
+    """Qwen's tick in its own Modal container, checked to run this code's prompts and parser.
+
+    The function (``modal_e5.system2_tick``) belongs to the running app that
+    launched this evaluation, so it is found by its ID. The first call, with
+    no episodes, starts Qwen's container while the games launch, and returns
+    the fingerprint of the graph code there (``graphs.live.code_fingerprint``),
+    which must match this side's: the same prompts, parser and assembly.
+    """
+    import modal
+
+    from mcgnn.graphs.live import code_fingerprint
+
+    return _RemoteSystem2(modal.Function.from_id(function_id), code_fingerprint())
+
+
+class _RemoteSystem2:
+    """Calls into Qwen's container; remembers how long that container has been up (its cost)."""
+
+    def __init__(self, function: Any, code: str):
+        """Start Qwen's container and check its graph code (``_remote_system2``)."""
+        self.function = function
+        self.container_seconds = 0.0
+        reply = function.remote([])
+        if reply["code"] != code:
+            raise RuntimeError(f"System 2 runs other graph code ({reply['code']} != {code})")
+        self.container_seconds = float(reply["container_seconds"])
+
+    def __call__(self, data: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """One tick's answers (``graphs.live.serve``)."""
+        reply = self.function.remote(data)
+        self.container_seconds = float(reply["container_seconds"])
+        return reply["answers"]
 
 
 def main() -> None:
@@ -319,6 +456,9 @@ def main() -> None:
     config = args["config"]
     cfg = replace(EvalConfig(), **{**config, "tasks": tuple(config["tasks"])})
     result_dir = Path(args["result_dir"])
+    service = None
+    if args.get("system2_function_id"):  # E5: Qwen in its own container (module docstring)
+        service = _remote_system2(args["system2_function_id"])
     summary = run(
         cfg,
         Path(args["policy_path"]),
@@ -327,6 +467,8 @@ def main() -> None:
         result_dir,
         torch.device(args["device"]),
         args.get("hf_dir"),
+        system2_service=service,
+        graphs_dir=Path(args["graphs_dir"]) if args.get("graphs_dir") else None,
     )
     (result_dir / "summary.json").write_text(json.dumps(summary, indent=2))
 

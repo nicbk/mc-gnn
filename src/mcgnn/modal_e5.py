@@ -770,3 +770,143 @@ def e5_train(arms: str = "qwen_gcn", seed: int = 0, parallel: bool = True) -> di
         for a in names:
             report(a, fn.remote(*args[a]))
     return out
+
+
+# ---- Step 6: closed-loop evaluation (features/system2-graph/e5-evaluation.md) ---------------
+
+# The trained arms' run keys (status.md). Read from the records, not recomputed from the
+# current code, so a later code change cannot point an evaluation at a policy never trained.
+E5_TRAINED = {
+    "qwen_gcn": "de276ca181eb481ed512f48dfcc8f6bb44135cbed63a8bc6ae6d68df96223ff2",  # seed 0
+}
+E5_EVAL_TASKS = ("kill_entity:sheep", "craft_item:crafting_table", "kill_entity:zombie")
+# Qwen's container: the annotation's GPU and settings (stage 3: H100, instruct decoding,
+# JSON answers, vLLM's own attention backend). It stays up between ticks; this long idle
+# after the last call ends it once the evaluation is over.
+SYSTEM2_IDLE_S = 120
+SYSTEM2_DECODING = "instruct"
+E5_EVAL_TIMEOUT = 3 * 3600  # Qwen's answers lengthen each episode; a hard stop all the same
+_ENGINE: Any = None  # the loaded vLLM engine, kept by the warm container between ticks
+_STARTED = time.time()  # this container's start, for its cost
+
+
+@app.function(
+    image=vllm_image,
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    gpu=ANNOTATE_RES.gpu,
+    cpu=ANNOTATE_RES.cpu,
+    memory=ANNOTATE_RES.memory_mb,
+    timeout=E5_EVAL_TIMEOUT,
+    scaledown_window=SYSTEM2_IDLE_S,
+    max_containers=1,  # one engine answers every slot of the evaluation, in one batch per call
+    retries=0,
+)
+def system2_tick(data: list[dict[str, Any]]) -> dict[str, Any]:
+    """One System 2 tick for the evaluation's slots at it (``graphs.live.serve``).
+
+    The engine is the annotation's (``e5_annotate``): the pinned Qwen3.5-9B
+    from the Volume, ``SYSTEM2_DECODING``, JSON answers, vLLM's default
+    attention backend on the H100. Loaded on the first call (the coordinator
+    sends an empty one while the games launch) and kept while the container
+    is warm. Returns the answers, the graph code's fingerprint, and how long
+    this container has been up.
+    """
+    from mcgnn.graphs import live
+    from mcgnn.graphs.vllm_engine import VllmEngine
+    from mcgnn.system2 import PINNED_REVISIONS, snapshot_dir
+
+    global _ENGINE
+    if _ENGINE is None:
+        device = _device_name()
+        if ANNOTATE_RES.gpu.lower() not in device.lower():
+            raise RuntimeError(f"asked for {ANNOTATE_RES.gpu} but the device is {device}")
+        revision = PINNED_REVISIONS[SYSTEM2_MODEL]
+        weights = snapshot_dir(str(modal_app.VOLUME_ROOT / "hf-cache"), SYSTEM2_MODEL, revision)
+        if not (Path(weights) / ".complete").exists():
+            raise FileNotFoundError(f"no cached weights at {weights}")
+        started = time.time()
+        _ENGINE = VllmEngine(weights, decoding=SYSTEM2_DECODING)
+        print("LOADED", round(time.time() - started, 1), "s on", device, flush=True)
+    out = live.serve(_ENGINE, data)
+    out["container_seconds"] = round(time.time() - _STARTED, 1)
+    return out
+
+
+def system2_settings() -> dict[str, Any]:
+    """What decides Qwen's answers at evaluation (part of the evaluation's key)."""
+    from mcgnn.graphs.live import code_fingerprint
+    from mcgnn.graphs.vllm_engine import DECODINGS
+    from mcgnn.system2 import PINNED_REVISIONS
+
+    return {
+        "model": SYSTEM2_MODEL,
+        "revision": PINNED_REVISIONS[SYSTEM2_MODEL],
+        "vllm": VLLM_VERSION,
+        "decoding": SYSTEM2_DECODING,
+        "decoding_settings": asdict(DECODINGS[SYSTEM2_DECODING]),
+        "graph_code": code_fingerprint(),
+        "resources": {
+            "gpu": ANNOTATE_RES.gpu,
+            "cpu": ANNOTATE_RES.cpu,
+            "memory_mb": ANNOTATE_RES.memory_mb,
+            "idle_seconds": SYSTEM2_IDLE_S,
+        },
+    }
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=modal_app.COORD_RES.cpu,
+    memory=modal_app.COORD_RES.memory_mb,
+    nonpreemptible=modal_app.COORD_RES.nonpreemptible,
+    timeout=E5_EVAL_TIMEOUT + 600,
+    retries=0,
+)
+def e5_evaluate(
+    arm: str = "qwen_gcn",
+    tasks: str = ",".join(E5_EVAL_TASKS),
+    trials: int = 30,
+    workers: int = 8,
+    videos: int = 6,
+    minutes: int = E5_EVAL_TIMEOUT // 60,
+) -> dict[str, Any]:
+    """Closed-loop evaluation of a trained arm with Qwen's live graphs; cached by key.
+
+    ``minutes``: the evaluation's hard stop (at most ``E5_EVAL_TIMEOUT``); Qwen's
+    container stops ``SYSTEM2_IDLE_S`` after its last call, so a stopped or
+    hung evaluation does not keep it billing.
+
+    The E4 evaluation stage (``modal_app.evaluate``: the same tasks, worlds,
+    trial seeds, caps and success checks) with System 2 answering in
+    ``system2_tick``. Prints ``EVALUATED`` with each task's successes.
+
+        uv run modal run --detach src/mcgnn/modal_e5.py::e5_evaluate --arm qwen_gcn
+    """
+    from mcgnn.configs.evaluate import EvalConfig
+
+    cfg = EvalConfig(
+        tasks=tuple(t.strip() for t in tasks.split(",") if t.strip()),
+        trials=trials,
+        workers=workers,
+        videos_per_task=videos,
+        system2=SYSTEM2_MODEL,
+        system2_prompt="graph",
+    )
+    limit = min(minutes * 60, E5_EVAL_TIMEOUT)
+    fn = modal_app.evaluate.with_options(timeout=limit)
+    result = fn.remote(
+        cfg,
+        E5_TRAINED[arm],
+        system2_function_id=system2_tick.object_id,
+        system2_settings=system2_settings(),
+        graphs_key=E5_GRAPHS,
+        timeout_s=limit,
+    )
+    summary = result.get("summary", result)
+    rates = {
+        task: f"{v['successes']}/{v['trials_scored']}"
+        for task, v in summary.get("per_task", {}).items()
+    }
+    print("EVALUATED", arm, json.dumps({"key": result.get("key"), "successes": rates,
+          "cost_usd_est": result.get("cost_usd_est")}), flush=True)  # fmt: skip
+    return result

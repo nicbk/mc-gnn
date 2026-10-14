@@ -151,6 +151,19 @@ decision).
 | Qwen is no longer asked for boxes (System 1 does not use them; fewer output tokens) | user, 2026-10-13 | built (belief prompt and example; the parser still accepts a box if one is written) |
 | Slot letters are available at training and at evaluation: both letter the slots with the same function (`slots.slot_closeup`) from the frame and the menu state (the recordings' `gui_open`; the simulator's menu state), so slot → patch links are built the same way in both | agent's answer to the user's question | built for annotation and rollouts; the evaluation service is not built |
 
+## Evaluation (step 6)
+
+| Decision | Source | Status |
+|---|---|---|
+| Arm C is evaluated before arms A and B are trained | user, 2026-10-14 ("before running the next arms I want to see actual evaluation performance on arm C") | built (`modal_e5.e5_evaluate`); not run |
+| The arms are evaluated in E4's evaluation stage (same tasks, worlds, trial seeds, caps, success checks); only the agent's input changes | AGENTS.md (same harness as the baseline) | built (`stages/evaluate.py`, `evaluation/agent.py`) |
+| Evaluation graphs are built by the annotation's and training's own code (images, slots, parsing, rows, `tensors.build`, `step_ticks`) | agent, following "one System 2 service" above | built (`graphs/live.py`); checked equal to training's on 29 stage-2 clips (e5-evaluation.md) |
+| Time stops while Qwen answers (the simulators wait), as E4's watch call did | agent proposal (e5-evaluation.md), awaiting the user | built |
+| Qwen runs in its own H100 container with the annotation's engine and settings; the coordinator checks both sides hold the same graph code | agent proposal, awaiting the user | built (`modal_e5.system2_tick`) |
+| Slots step in lockstep so Qwen answers every slot at a tick in one batch; a new trial waits at most 4 steps for a tick boundary | agent proposal, awaiting the user (scheduling only) | built (`stages/evaluate._Lockstep`) |
+| A text seen in training keeps its stored vector; a new one is embedded live, rounded to float16 | agent | built (`text_embedding.TextVectors`) |
+| Tasks: sheep, crafting table, zombie (held out), 30 trials each; compared with E4-min on sheep only (its stored 16/30 on the same worlds) | agent proposal (acceptance.md, E5), awaiting the user | default of `e5_evaluate` |
+
 ## Open
 
 - **Acceptance criteria for E5** (proposed in `acceptance.md`).

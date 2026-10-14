@@ -1,0 +1,314 @@
+"""E5 evaluation: System 2 live (``graphs.live``), the agent's graph input and the lockstep.
+
+The real-data check (stored stage-2 answers replayed on their clips, graphs
+compared with training's) is ``scripts/check_live_graphs.py``; these tests
+pin the same rules on synthetic episodes.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pytest
+
+from mcgnn.graphs import commands as cmd
+from mcgnn.graphs.live import (
+    CHOOSE,
+    LiveEpisode,
+    TickInput,
+    answer_tick,
+    code_fingerprint,
+    decode_answers,
+    decode_inputs,
+    encode_answers,
+    encode_inputs,
+    serve,
+    tick,
+)
+from mcgnn.graphs.prompts import first_memory, parse_belief, parse_command
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+BELIEF = (
+    '{"nodes": [{"id": "n1", "type": "task", "text": "kill sheep"}, '
+    '{"id": "n2", "type": "object", "text": "sheep"}], '
+    '"edges": [{"from": "n2", "to": "n1", "type": "target_of"}, '
+    '{"from": "vision", "to": "n2", "type": "shows"}], "memory": "MEMORY"}'
+)
+CHOICE = (
+    '{"nodes": [{"id": "c1", "type": "command", "text": "attack"}], '
+    '"edges": [{"from": "n2", "to": "c1", "type": "guides"}]}'
+)
+
+
+class _Engine:
+    """Belief answers valid except at the ticks listed; every choice is "attack"."""
+
+    def __init__(self, invalid_ticks: tuple[int, ...] = ()):
+        self.invalid_ticks = invalid_ticks
+        self.ticks = 0
+        self.memories: list[list[str]] = []
+        self.histories: list[list[list[cmd.Command]]] = []
+        self.modes: list[str] = []
+
+    def beliefs(self, images, tasks, memories):
+        self.memories.append(list(memories))
+        text = "not json" if self.ticks in self.invalid_ticks else BELIEF
+        self.ticks += 1
+        out = []
+        for i, frames in enumerate(images):
+            h, w = frames[0].shape[:2]
+            out.append(parse_belief(text.replace("MEMORY", f"memory {self.ticks}-{i}"), w, h))
+        return out
+
+    def commands(self, tasks, beliefs, images, mode, kind=None, records=None, histories=None):
+        self.modes.append(mode)
+        self.histories.append(histories)
+        return [parse_command(CHOICE, b) for b in beliefs]
+
+
+def _frame(value: int = 0) -> np.ndarray:
+    return np.full((360, 640, 3), value, dtype=np.uint8)
+
+
+def _run(episode: LiveEpisode, engine: _Engine, steps: int) -> None:
+    for s in range(steps):
+        episode.see(_frame(s), menu=False)
+        if episode.due:
+            tick(lambda inputs: answer_tick(engine, inputs), [episode])
+
+
+def test_ticks_chain_memory_and_history_and_ask_the_choose_call():
+    engine = _Engine()
+    episode = LiveEpisode("e", "Kill a sheep.", period=5)
+    _run(episode, engine, 12)  # ticks at steps 0, 5, 10
+    assert [r["step"] for r in episode.rows] == [0, 5, 10]
+    assert [m[0] for m in engine.memories] == [first_memory("Kill a sheep."), "memory 1-0",
+                                               "memory 2-0"]  # fmt: skip
+    attack = [cmd.Command("attack")]
+    assert engine.histories == [[[]], [[attack]], [[attack, attack]]]
+    assert engine.modes == [CHOOSE] * 3
+    # The choice is stored where training keeps the footage commands.
+    assert episode.rows[0]["written_phrases"] == ["attack"]
+    assert episode.rows[1]["frame_steps"] == [1, 3, 5]  # the last second's frames, evenly
+    # Each step reads its tick's graph; the window is the last steps.
+    assert episode.graph_ticks(16).tolist() == [0] * 5 + [1] * 5 + [2] * 2
+    assert episode.graph_ticks(4).tolist() == [1, 1, 2, 2]
+
+
+def test_history_shows_at_most_three_ticks():
+    engine = _Engine()
+    episode = LiveEpisode("e", "Kill a sheep.", period=5)
+    _run(episode, engine, 26)  # 6 ticks
+    assert [len(h[0]) for h in engine.histories] == [0, 1, 2, 3, 3, 3]
+
+
+def test_an_invalid_belief_keeps_the_memory_and_holds_the_last_graph():
+    engine = _Engine(invalid_ticks=(1,))
+    episode = LiveEpisode("e", "Kill a sheep.", period=5)
+    _run(episode, engine, 12)
+    assert [m[0] for m in engine.memories][1:] == ["memory 1-0", "memory 1-0"]
+    assert [r["belief_valid"] for r in episode.rows] == [True, False, True]
+    assert episode.graph_ticks(16).tolist() == [0] * 10 + [2] * 2
+
+
+def test_only_the_last_second_of_frames_is_kept():
+    episode = LiveEpisode("e", "Kill a sheep.", period=5)
+    for s in range(12):
+        episode.see(_frame(s), menu=s % 2 == 0)
+    assert sorted(episode.frames) == [7, 8, 9, 10, 11]
+    assert episode.menus[8] is True
+
+
+def test_episodes_ticked_together_answer_in_one_batch_each():
+    engine = _Engine()
+    a, b = LiveEpisode("a", "Kill a sheep.", 5), LiveEpisode("b", "Make a crafting table.", 5)
+    for s in range(6):
+        for e in (a, b):
+            e.see(_frame(s), menu=False)
+        due = [e for e in (a, b) if e.due]
+        if due:
+            tick(lambda inputs: answer_tick(engine, inputs), due)
+    assert [len(m) for m in engine.memories] == [2, 2]  # one belief batch of both per tick
+    assert engine.memories[1] == ["memory 1-0", "memory 1-1"]  # each keeps its own memory
+    assert a.task != b.task
+    assert len(a.rows) == len(b.rows) == 2
+
+
+def test_a_tick_crosses_the_process_boundary_unchanged():
+    rng = np.random.default_rng(0)
+    images = [rng.integers(0, 256, (360, 640, 3), dtype=np.uint8) for _ in range(4)]
+    inputs = [TickInput("Kill a sheep.", "m", images, ["A", "B"], [[cmd.Command("attack")], []])]
+    back = decode_inputs(encode_inputs(inputs))[0]
+    assert all(np.array_equal(x, y) for x, y in zip(back.images, images, strict=True))
+    assert (back.task, back.memory, back.lettered, back.history) == (
+        "Kill a sheep.", "m", ["A", "B"], [[cmd.Command("attack")], []]
+    )  # fmt: skip
+    answers = answer_tick(_Engine(), inputs)
+    again = decode_answers(encode_answers(answers))
+    for (b1, c1), (b2, c2) in zip(answers, again, strict=True):
+        assert b1.graph.to_json() == b2.graph.to_json()
+        assert (b1.memory, b1.valid, b1.text) == (b2.memory, b2.valid, b2.text)
+        assert c1.graph.to_json() == c2.graph.to_json()
+        assert c1.valid == c2.valid
+    served = serve(_Engine(), encode_inputs(inputs))
+    assert served["code"] == code_fingerprint()
+    assert len(served["answers"]) == 1
+    assert serve(_Engine(), [])["answers"] == []
+
+
+def test_lockstep_aligns_new_slots_to_ticks():
+    from mcgnn.stages.evaluate import _Lockstep
+
+    lock = _Lockstep(period=5)
+    assert lock.ready({0: "f"}) == [0]  # nothing stepping: start at once
+    for _ in range(2):
+        assert lock.ready({0: "f"}) == [0]
+    assert lock.ready({1: "f"}) == []  # slot 0 has not sent its frame: wait
+    assert lock.ready({0: "f", 1: "f"}) == [0]  # round 3: slot 1 waits for a tick boundary
+    assert lock.ready({0: "f", 1: "f"}) == [0]  # round 4
+    assert lock.ready({0: "f", 1: "f"}) == [0, 1]  # round 5: a tick for both
+    lock.stop(0)
+    lock.stop(1)
+    assert lock.ready({2: "f"}) == [2]  # nothing stepping again: start at once
+
+
+@pytest.mark.slow
+def test_agent_reads_the_held_graph_as_training_would(tmp_path: Path, monkeypatch):
+    """The E5 agent gives the policy, at each step, the graphs training would give a
+    window ending at that step: the same table, ticks and text vectors."""
+    pytest.importorskip("minestudio", exc_type=ImportError)
+    from dataclasses import asdict
+
+    import torch
+
+    import mcgnn.evaluation.agent as agent_module
+    from mcgnn.evaluation.live_graphs import LiveGraphs
+    from mcgnn.graphs.batch import collate
+    from mcgnn.graphs.tensors import build, step_ticks
+    from mcgnn.policy import Policy, PolicyConfig
+    from mcgnn.qwen_fusion import to_device
+    from mcgnn.text_embedding import DIM, TextVectors
+
+    cfg = PolicyConfig(n_tasks=1, feature_dim=8, d_model=16, heads=2, fusion="qwen_gcn")
+    torch.save({"policy": Policy(cfg).state_dict(), "config": asdict(cfg), "vocab": ["<none>"],
+                "window_steps": 4}, tmp_path / "policy.pt")  # fmt: skip
+
+    class _Encoder:
+        def __init__(self, name, device):
+            self.gen = torch.Generator().manual_seed(0)
+
+        def patch_tokens(self, frames):
+            return torch.randn(len(frames), 576, 8, generator=self.gen)
+
+    def embed(texts):
+        return np.stack([np.random.default_rng(len(t)).standard_normal(DIM) for t in texts])
+
+    monkeypatch.setattr(agent_module, "FrozenEncoder", _Encoder)
+    engine = _Engine()
+    vectors = TextVectors(["sheep"], np.ones((1, DIM), dtype=np.float16), embedder=embed)
+    live = LiveGraphs(lambda i: answer_tick(engine, i), vectors, 5, torch.device("cpu"))
+    agent = agent_module.Agent(tmp_path / "policy.pt", "stub", torch.device("cpu"), 1.0,
+                               live=live)  # fmt: skip
+    seen = []
+    forward = agent.policy.forward
+
+    def spy(features, task_ids, *args, graph=None, **kwargs):
+        seen.append((features.shape[1], int(task_ids[0]), graph))
+        return forward(features, task_ids, *args, graph=graph, **kwargs)
+
+    agent.policy.forward = spy
+    agent.start(0, "kill_entity:zombie", sampling_seed=1)  # held out of training: allowed
+    for s in range(7):
+        agent.act({0: _frame(s)}, {0: False})
+    assert agent.pointer_calls == 2  # steps 0 and 5
+    assert engine.ticks == 2
+    episode = live.episodes[0]
+    table = build(episode.rows)
+    texts = torch.from_numpy(vectors(table.texts))
+    for step, (width, task, graph) in enumerate(seen):
+        assert task == 0  # no task token
+        expected_ticks = step_ticks(table, episode.episode_id, 7, 5)[: step + 1][-width:]
+        expected = to_device(collate(table, expected_ticks[None]), texts)
+        for name in ("text", "type", "kind", "graph", "qq_index", "qq_type", "vision_node",
+                     "slot_index", "qa_index", "qa_type"):  # fmt: skip
+            assert torch.equal(getattr(graph, name), getattr(expected, name)), (step, name)
+    assert vectors.embedded == len(table.texts) - 1  # "sheep" came from training's table
+    assert agent.slots[0].step_log[6]["qwen"] == {"tick": 5}
+    with pytest.raises(ValueError, match="menu state"):
+        agent.act({0: _frame()})
+
+
+@pytest.mark.slow
+def test_evaluation_steps_slots_in_lockstep_and_logs_every_tick(tmp_path: Path, monkeypatch):
+    """The coordinator end to end with fake workers (no simulator): Qwen's ticks of slots
+    that overlap are answered in one batch, every trial's ticks are logged, each tick
+    crosses the encode/decode boundary, and the outcomes are counted."""
+    pytest.importorskip("minestudio", exc_type=ImportError)
+    import json
+    from dataclasses import asdict
+
+    import torch
+    from fakes import serve_fake_trials
+
+    import mcgnn.evaluation.agent as agent_module
+    import mcgnn.text_embedding as text_embedding
+    from mcgnn.configs.evaluate import EvalConfig
+    from mcgnn.evaluation import worker
+    from mcgnn.graphs.tensors import build
+    from mcgnn.policy import Policy, PolicyConfig
+    from mcgnn.stages import evaluate
+
+    cfg = PolicyConfig(n_tasks=1, feature_dim=8, d_model=16, heads=2, fusion="qwen_gcn")
+    torch.save({"policy": Policy(cfg).state_dict(), "config": asdict(cfg), "vocab": ["<none>"],
+                "window_steps": 4}, tmp_path / "policy.pt")  # fmt: skip
+
+    class _Encoder:
+        def __init__(self, name, device):
+            pass
+
+        def patch_tokens(self, frames):
+            return torch.zeros(len(frames), 576, 8)
+
+    class _Embedder:
+        def __call__(self, texts, batch_size=256):
+            return np.ones((len(texts), text_embedding.DIM), dtype=np.float32)
+
+    graphs = tmp_path / "graphs"
+    graphs.mkdir()
+    table = build([])
+    table.save(graphs / "graphs.npz")
+    np.save(graphs / "texts.npy", np.zeros((0, text_embedding.DIM), dtype=np.float16))
+    monkeypatch.setattr(agent_module, "FrozenEncoder", _Encoder)
+    monkeypatch.setattr(text_embedding, "Embedder", _Embedder)
+    monkeypatch.setattr(worker, "serve", serve_fake_trials)
+    engine = _Engine()
+    batches: list[int] = []
+    beliefs = engine.beliefs
+
+    def counted(images, tasks, memories):
+        batches.append(len(images))
+        return beliefs(images, tasks, memories)
+
+    engine.beliefs = counted
+    config = EvalConfig(tasks=("kill_entity:sheep",), trials=4, workers=2, videos_per_task=0,
+                        system2="qwen", system2_prompt="graph")  # fmt: skip
+    summary = evaluate.run(
+        config, tmp_path / "policy.pt", "stub", 4, tmp_path / "out", torch.device("cpu"),
+        system2_service=lambda data: serve(engine, data)["answers"], graphs_dir=graphs,
+    )  # fmt: skip
+    sheep = summary["per_task"]["kill_entity:sheep"]
+    assert (sheep["successes"], sheep["trials_scored"]) == (2, 4)  # trials 0 and 2
+    logged = [json.loads(line) for line in (tmp_path / "out" / "graphs.jsonl").open()]
+    lengths = {r["index"]: 6 + 4 * r["index"] for r in logged}
+    for r in logged:  # a tick at steps 0, 5, ... of every trial, none missing
+        assert [t["step"] for t in r["ticks"]] == list(range(0, lengths[r["index"]], 5))
+    steps = {json.loads(line)["index"]: json.loads(line)["steps"]
+             for line in (tmp_path / "out" / "steps.jsonl").open()}  # fmt: skip
+    assert {i: len(s) for i, s in steps.items()} == lengths
+    n_ticks = sum(len(r["ticks"]) for r in logged)
+    assert summary["system2_calls"] == n_ticks == sum(batches)
+    assert max(batches) == 2  # overlapping slots share batches
+    assert len(batches) < n_ticks

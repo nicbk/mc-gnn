@@ -2444,3 +2444,45 @@
   - Usage: the dashboard showed $85.34 before launch, so about $88.1 now.
     That is still below the $90 point where the $10 payment should raise
     the limit; arm C alone did not reach it.
+- **2026-10-14 (evaluation service built and checked free; quote; awaiting the
+  go-ahead):** the user asked to see arm C's evaluation before training A
+  and B. Built on the agent's design (e5-evaluation.md; its choices await
+  the user, e5-spec.md "Evaluation").
+  - **Free checks, all passed:**
+    - stage 2's answers replayed on 29 clips give training's graphs exactly
+      (145 ticks, 696 windows; planted faults are caught);
+    - live text vectors match stage 3's (cosine ≥ 0.9999999);
+    - the agent's graph input equals training's at every step;
+    - the coordinator with fake workers batches overlapping slots' ticks.
+  - **Untested until a paid run:**
+    - the simulator's `isGuiOpen` as each frame's menu state;
+    - finding Qwen's function by its ID from the evaluation script's
+      subprocess (checked first, before any episode);
+    - Qwen's latency per tick on 8 slots.
+  - **Smoke run (proposed first):** `e5_evaluate --arm qwen_gcn --trials 1
+    --workers 3 --videos 1 --minutes 30`, one trial each of sheep,
+    crafting table and zombie. **About $1–1.5** (Qwen's H100 container
+    about $4.4/h for about 12 min including the model load; the L4
+    container about $1.9/h). Hard stop 30 min (at most about $3.2).
+  - **Expected first outputs (smoke):**
+    - Qwen's container loads (LOADED, about 1–3 min); the code fingerprints
+      match;
+    - each trial's `graphs.jsonl` has a tick at steps 0, 5, …;
+    - belief answers valid on about 95% or more of ticks;
+    - choose answers valid, with commands that change with the scene (not
+      one phrase every tick);
+    - a task node in the graphs;
+    - memories that follow the episode;
+    - the crafting trial's ticks report a menu (its inventory opens at
+      reset) with lettered slots;
+    - about 5–12 s per tick;
+    - no errors or retries.
+    - Success counts at one trial each are not evidence either way.
+  - **Full arm C evaluation (after the smoke run passes):** 30 trials each
+    of the three tasks.
+    - 8 workers (E4's proven configuration): about 60–75 min, **about
+      $6.5–8**.
+    - 16 workers on a 32-core container (untested here): about 35–45 min,
+      about $4.5–5.5.
+    - The smoke run's measured tick time replaces these estimates before
+      launch.

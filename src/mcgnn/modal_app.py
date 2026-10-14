@@ -716,12 +716,26 @@ def _simulator_fingerprint() -> dict[str, str | None]:
     cpu=EVAL_RES.cpu,
     memory=EVAL_RES.memory_mb,
 )
-def evaluate(cfg: EvalConfig, train_key: str) -> dict[str, Any]:
+def evaluate(
+    cfg: EvalConfig,
+    train_key: str,
+    system2_function_id: str = "",
+    system2_settings: dict[str, Any] | None = None,
+    graphs_key: str = "",
+    timeout_s: int = EVAL_TIMEOUT_S,
+) -> dict[str, Any]:
     """Stage 4 (GPU + simulators): online success rates of a trained policy.
 
     The evaluation runs as a separate script under ``xvfb-run`` (a virtual
     display for Minecraft), wrapped in ``timeout`` because ``xvfb-run`` can
     hang when its child crashes. Its output streams to the Modal logs.
+
+    E5 (``cfg.system2_prompt`` "graph", launched by ``modal_e5.e5_evaluate``):
+    Qwen answers in its own container, the function ``system2_function_id``
+    of the running app; ``system2_settings`` (model, revision, decoding, graph
+    code) and ``graphs_key`` (the training text vectors) are part of the key,
+    the function's ID is not. ``timeout_s``: the run's limit (the caller sets
+    the same on this function), since Qwen's answers lengthen an episode.
     """
     import json
     import os
@@ -732,11 +746,13 @@ def evaluate(cfg: EvalConfig, train_key: str) -> dict[str, Any]:
 
     # The simulator is an input too: its version and game engine decide what
     # the policy sees and how actions act, so both are part of the key.
+    inputs: dict[str, Any] = {"config": cfg, "simulator": _simulator_fingerprint()}
+    if cfg.system2_prompt == "graph":
+        if not (system2_function_id and system2_settings and graphs_key):
+            raise ValueError("Qwen's graphs need the System 2 function, settings and graph table")
+        inputs |= {"system2": system2_settings, "graphs": graphs_key}
     key = runs.cache_key(
-        "evaluate",
-        {"config": cfg, "simulator": _simulator_fingerprint()},
-        runs.stage_code_hash("mcgnn.stages.evaluate"),
-        train_key,
+        "evaluate", inputs, runs.stage_code_hash("mcgnn.stages.evaluate"), train_key
     )
     out = _result_dir(key)
     if (existing := runs.read_record(out)) is not None:
@@ -760,11 +776,13 @@ def evaluate(cfg: EvalConfig, train_key: str) -> dict[str, Any]:
         "result_dir": str(out),
         "device": "cuda",
         "hf_dir": str(VOLUME_ROOT / "hf-cache"),  # System 2 weights cached by the E2 probe
+        "system2_function_id": system2_function_id,
+        "graphs_dir": str(VOLUME_ROOT / "e5" / "graphs" / graphs_key) if graphs_key else "",
     }
     args_path = out / "args.json"
     args_path.write_text(json.dumps(args, indent=2))
     command = [
-        "timeout", str(EVAL_TIMEOUT_S - 600),
+        "timeout", str(timeout_s - 600),
         "xvfb-run", "-a", "-s", "-screen 0 1024x768x24",
         sys.executable, "-u", "-X", "faulthandler", "-m", "mcgnn.stages.evaluate", str(args_path),
     ]  # fmt: skip
@@ -787,7 +805,18 @@ def evaluate(cfg: EvalConfig, train_key: str) -> dict[str, Any]:
         raise RuntimeError(f"evaluation script exited with {returncode}; see the logs")
     summary = json.loads((out / "summary.json").read_text())
     summary["encoder"] = args["encoder"]
-    return _finish(key, "evaluate", cfg, train_key, started, summary, EVAL_RES, attempts)
+    extra_cost = 0.0
+    if system2_settings is not None:  # Qwen's container is billed beside this one
+        summary |= {"system2": system2_settings, "graphs": graphs_key}
+        busy = float(summary.get("system2_container_seconds") or 0.0)
+        res = system2_settings["resources"]
+        extra_cost = costs.estimate_cost(
+            busy + res["idle_seconds"], res["gpu"], res["cpu"], res["memory_mb"] / 1024
+        )
+        summary["system2_cost_usd_est"] = round(extra_cost, 4)
+    return _finish(
+        key, "evaluate", cfg, train_key, started, summary, EVAL_RES, attempts, extra_cost
+    )
 
 
 def _gate_train_key(encoder: str) -> str:

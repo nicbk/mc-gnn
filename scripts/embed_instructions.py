@@ -21,28 +21,17 @@ import base64
 from pathlib import Path
 
 import numpy as np
-import torch
-import torch.nn.functional as F
-from transformers import AutoModel, AutoTokenizer
 
 from mcgnn.instructions import PHRASES
+from mcgnn.text_embedding import MODEL, REVISION, embed
 
 OUT = Path(__file__).resolve().parents[1] / "src" / "mcgnn" / "instruction_embeddings.py"
-
-MODEL = "Qwen/Qwen3-Embedding-0.6B"
-REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"  # main on 2026-10-12
 
 
 def main() -> None:
     """Embed every phrase except the empty one and save the table."""
-    tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=REVISION, padding_side="left")
-    model = AutoModel.from_pretrained(MODEL, revision=REVISION, dtype=torch.float32).eval()
     texts = list(PHRASES[1:])
-    batch = tokenizer(texts, padding=True, truncation=True, max_length=64, return_tensors="pt")
-    with torch.inference_mode():
-        hidden = model(**batch).last_hidden_state  # (N, T, 1024)
-    # Left padding puts every sequence's last token at the last position.
-    vectors = F.normalize(hidden[:, -1], p=2, dim=1).numpy()
+    vectors = embed(texts)  # (N, 1024) unit vectors (mcgnn.text_embedding)
     table = np.zeros((len(PHRASES), vectors.shape[1]), dtype=np.float32)
     table[1:] = vectors
     data = base64.b64encode(table.astype("<f2").tobytes()).decode()

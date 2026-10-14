@@ -2004,3 +2004,7 @@
       the line format.
   - Tests: 243 pass (the venv's numpy had been bumped to 2.2.6, which
     breaks the installed opencv 4.8; restored to 1.26.4, environment only).
+- **2026-10-14 (line-format stage-2 run launched; user go-ahead; about $0.6,
+  hard stop 45 min ≈ $3.3):** app `ap-nuGWjPQ1947Cnbsl5mcQJ1`, 03:28 UTC,
+  `e5_speed_check --sample-key def228664e801284 --answer-format lines` at
+  `ed3a0be`. Expected outputs and stop conditions: the entry above.

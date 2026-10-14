@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from mcgnn.graphs import commands as cmd
+from mcgnn.graphs.lines import read_lines, write_lines
 from mcgnn.graphs.schema import (
     ACTION,
     BELIEF_EDGES,
@@ -74,16 +75,32 @@ def first_memory(task: str) -> str:
 BELIEF_PREFIX = '{"nodes": ['
 COMMAND_PREFIX = "{"
 
+# How Qwen writes its graphs (user, 2026-10-14): "json", the default and the preserved
+# baseline, or "lines" (``mcgnn.graphs.lines``), an option that must show no regression
+# against JSON on the same clips before anything uses it. The format sets how answers are
+# asked for, prefilled and read, and how the belief graph is shown to the command call;
+# everything else in the prompts is the same, and both are read by the same parser.
+ANSWER_FORMATS = ("json", "lines")
+LINES_PREFIX = "NODES\n"
+PREFIXES = {  # format → (belief call's prefix, command call's prefix)
+    "json": (BELIEF_PREFIX, COMMAND_PREFIX),
+    "lines": (LINES_PREFIX, LINES_PREFIX),
+}
+
 _TYPES_TEXT = """\
 - "task": a piece of the overall goal (e.g. "obtain", "wool")
 - "subgoal": what you are doing now (e.g. "kill", "find", "craft")
 - "object": a thing in the world or in a menu that matters for the task (e.g. "sheep", \
-"oak planks"). If it is on a lettered slot of the close-up, give "slot": its letters \
-(e.g. "C"). Only an item in the hotbar or an open menu is on a slot, never a thing in \
+"oak planks"). If it is on a lettered slot of the close-up, {slot_how}. Only an item in \
+the hotbar or an open menu is on a slot, never a thing in \
 the world. A slot is never a node of its own: it is the "slot" of the object on it.
 - "property": a quality of an object or a subgoal (e.g. "close", "hurt", "done")
 - "location": where an object is (e.g. "left", "behind", "out of view")
 - "event": something that just happened (e.g. "left the view", "was hit")"""
+SLOT_HOW = {
+    "json": 'give "slot": its letters (e.g. "C")',
+    "lines": 'end its line with "| slot" and its letters (e.g. "| slot C")',
+}
 
 # The schema is soft (user, 2026-10-13): the listed types keep graphs consistent, and Qwen
 # may name its own type where none fits; System 1 embeds type words like node text.
@@ -153,14 +170,37 @@ collected), your plan, where important things went when they left the view, and 
 directions you have already looked in. The memory is about the game only: never copy these \
 instructions into it.
 
-Reply with one JSON object and nothing else, for example:
-{{"nodes": [{{"id": "n1", "type": "task", "text": "mine"}}, {{"id": "n2", "type": \
-"subgoal", "text": "reach"}}, {{"id": "n3", "type": "object", "text": "iron ore"}}, \
-{{"id": "n4", "type": "location", "text": "ahead"}}], "edges": [{{"from": "n1", "to": \
-"n2", "type": "has_part"}}, {{"from": "n2", "to": "n3", "type": "targets"}}, {{"from": \
-"n4", "to": "n3", "type": "location_of"}}, {{"from": "vision", "to": "n3", "type": \
-"shows"}}, {{"from": "n4", "to": "action", "type": "informs"}}], "memory": "Task: mine \
-iron ore. Iron ore ahead in the cave wall. Already looked left and right."}}"""
+{reply}"""
+
+# The belief call's example answer, the same graph in either format.
+BELIEF_EXAMPLE = {
+    "nodes": [
+        {"id": "n1", "type": "task", "text": "mine"},
+        {"id": "n2", "type": "subgoal", "text": "reach"},
+        {"id": "n3", "type": "object", "text": "iron ore"},
+        {"id": "n4", "type": "location", "text": "ahead"},
+    ],
+    "edges": [
+        {"from": "n1", "to": "n2", "type": "has_part"},
+        {"from": "n2", "to": "n3", "type": "targets"},
+        {"from": "n4", "to": "n3", "type": "location_of"},
+        {"from": "vision", "to": "n3", "type": "shows"},
+        {"from": "n4", "to": "action", "type": "informs"},
+    ],
+    "memory": (
+        "Task: mine iron ore. Iron ore ahead in the cave wall. Already looked left and right."
+    ),
+}
+LINES_LAYOUT = (
+    "a line NODES, then one line per node (id | type | text, and | slot with its letters for "
+    "an object on a slot); a line EDGES, then one line per edge (from | type | to)"
+)
+BELIEF_REPLY = {
+    "json": "Reply with one JSON object and nothing else, for example:\n"
+    + json.dumps(BELIEF_EXAMPLE),
+    "lines": f"Reply in exactly this form and nothing else: {LINES_LAYOUT}; a line MEMORY, then "
+    "your memory. For example:\n" + write_lines(BELIEF_EXAMPLE),
+}
 
 COMMAND_PROMPT = """These are first-person screenshots from Minecraft (Java Edition), \
 oldest first, spread over about a second. {frames}{record}
@@ -177,15 +217,14 @@ Use as many commands as needed (e.g. turning and walking together), or none.
 
 Each command is a "command" node with its "direction" and "manner" nodes, joined by \
 "direction_of" and "manner_of" edges (from the argument to the command). List every \
-direction and manner node in "nodes" before an edge uses it, and use only the directions \
+direction and manner node in {nodes_section} before an edge uses it, and use only the directions \
 and manners listed above (a manner is "slow" or "fast"; leave it out otherwise). Only the \
 commands listed with directions or manners take them. Link your beliefs into each command \
 node with edges from a belief node to the command:
 {links}
 If neither fits, write your own edge type: a word or two.
 
-Reply with one JSON object and nothing else, for example:
-{example}"""
+{reply}"""
 
 # What the frames show, and what is asked, per mode (the only differences between them).
 COMMAND_MODES = {
@@ -252,6 +291,13 @@ COMMAND_EXAMPLE = (
     '"type": "direction", "text": "right"}], "edges": [{"from": "c2", "to": "c1", '
     '"type": "direction_of"}, {"from": "n2", "to": "c1", "type": "guides"}]}'
 )
+NODES_SECTION = {"json": '"nodes"', "lines": "NODES"}
+COMMAND_REPLY = {
+    "json": "Reply with one JSON object and nothing else, for example:\n" + COMMAND_EXAMPLE,
+    "lines": "Reply in exactly this form and nothing else: a line NODES, then one line per node "
+    "(id | type | text); a line EDGES, then one line per edge (from | type | to). For example:\n"
+    + write_lines(json.loads(COMMAND_EXAMPLE), memory=False),
+}
 
 
 def _vocabulary_text() -> str:
@@ -312,37 +358,47 @@ def _bullets(table: dict[str, str]) -> str:
     return "\n".join(f'- "{name}": {meaning}' for name, meaning in table.items())
 
 
-def belief_text(task: str, memory: str, n_images: int) -> str:
-    """The belief call's text (the images come first in the message)."""
+def belief_text(task: str, memory: str, n_images: int, answer_format: str = "json") -> str:
+    """The belief call's text (the images come first in the message), in ``ANSWER_FORMATS``."""
     return BELIEF_PROMPT.format(
         n=n_images,
         task=task,
         memory=memory,
         max_words=MAX_TEXT_WORDS,
-        types=_TYPES_TEXT,
+        types=_TYPES_TEXT.format(slot_how=SLOT_HOW[answer_format]),
         controller=CONTROLLER_NOTE,
         direction=EDGE_DIRECTION,
         edges=_edge_bullets(BELIEF_EDGES),
         routing=ROUTING,
         custom=CUSTOM_TYPES,
         memory_words=MEMORY_MAX_WORDS,
+        reply=BELIEF_REPLY[answer_format],
     )
 
 
-def belief_messages(task: str, memory: str, n_images: int) -> list[dict[str, Any]]:
+def belief_messages(
+    task: str, memory: str, n_images: int, answer_format: str = "json"
+) -> list[dict[str, Any]]:
     """Chat messages of the belief call: ``n_images`` image slots, then the text."""
     content: list[dict[str, Any]] = [{"type": "image"} for _ in range(n_images)]
-    content.append({"type": "text", "text": belief_text(task, memory, n_images)})
+    text = belief_text(task, memory, n_images, answer_format)
+    content.append({"type": "text", "text": text})
     return [{"role": "user", "content": content}]
 
 
-def _beliefs_for_prompt(beliefs: Graph) -> str:
-    """The belief graph as compact JSON (ids, types, texts, slots; boxes left out)."""
+def _beliefs_for_prompt(beliefs: Graph, answer_format: str = "json") -> str:
+    """The belief graph in the answer format (ids, types, texts, slots; boxes left out).
+
+    JSON: one compact object. Lines: the NODES and EDGES sections, so the
+    command call reads its beliefs in the form it writes its answer.
+    """
     nodes = [
         {"id": n.id, "type": n.type, "text": n.text, **({"slot": n.slot} if n.slot else {})}
         for n in beliefs.nodes
     ]
     edges = [{"from": a, "to": b, "type": t} for a, b, t in beliefs.edges]
+    if answer_format == "lines":
+        return write_lines({"nodes": nodes, "edges": edges}, memory=False)
     return json.dumps({"nodes": nodes, "edges": edges})
 
 
@@ -353,6 +409,7 @@ def command_text(
     n_images: int,
     record: list[cmd.Command] | None = None,
     history: list[list[cmd.Command]] | None = None,
+    answer_format: str = "json",
 ) -> str:
     """The command call's text, for ``mode`` in ``COMMAND_MODES`` (images come first).
 
@@ -379,12 +436,13 @@ def command_text(
         record=record_text,
         controller=CONTROLLER_NOTE,
         task=task,
-        beliefs=_beliefs_for_prompt(beliefs),
+        beliefs=_beliefs_for_prompt(beliefs, answer_format),
         history=history_text(history or []),
         ask=ask,
         vocabulary=_vocabulary_text(),
         links=links,
-        example=COMMAND_EXAMPLE,
+        nodes_section=NODES_SECTION[answer_format],
+        reply=COMMAND_REPLY[answer_format],
     )
 
 
@@ -395,10 +453,11 @@ def command_messages(
     n_images: int,
     record: list[cmd.Command] | None = None,
     history: list[list[cmd.Command]] | None = None,
+    answer_format: str = "json",
 ) -> list[dict[str, Any]]:
     """Chat messages of the command call: ``n_images`` image slots, then the text."""
     content: list[dict[str, Any]] = [{"type": "image"} for _ in range(n_images)]
-    text = command_text(task, beliefs, mode, n_images, record, history)
+    text = command_text(task, beliefs, mode, n_images, record, history, answer_format)
     content.append({"type": "text", "text": text})
     return [{"role": "user", "content": content}]
 
@@ -413,17 +472,31 @@ class BeliefAnswer:
     text: str  # the raw answer, prefix included
 
 
-def parse_belief(text: str, width: int, height: int) -> BeliefAnswer:
-    """Parse a belief answer (``BELIEF_PREFIX`` + generated text); never raises.
+def read_answer(text: str, answer_format: str = "json") -> dict[str, Any]:
+    """The raw answer object of either format; the one place the formats differ in reading.
+
+    Raises:
+        ValueError, TypeError: the text is not an answer in this format.
+    """
+    if answer_format == "lines":
+        return read_lines(text)
+    return first_json_object(text)
+
+
+NOT_AN_ANSWER = {"json": "not one JSON object", "lines": "no NODES line"}
+
+
+def parse_belief(text: str, width: int, height: int, answer_format: str = "json") -> BeliefAnswer:
+    """Parse a belief answer (the format's prefix + generated text); never raises.
 
     Nodes must have belief types; edges must have belief edge types. An
     invalid answer gives an empty graph; an invalid answer or one without a
     memory gives ``memory`` None, so the memory chain is never wiped.
     """
     try:
-        obj = first_json_object(text)
+        obj = read_answer(text, answer_format)
     except (ValueError, TypeError):
-        return BeliefAnswer(Graph(problems=["not one JSON object"]), None, False, text)
+        return BeliefAnswer(Graph(problems=[NOT_AN_ANSWER[answer_format]]), None, False, text)
     raw_nodes, raw_edges, taken = controller_aliases(obj.get("nodes"), obj.get("edges"))
     nodes, problems = parse_nodes(raw_nodes, BELIEF_TYPES, width, height, custom=True)
     graph = Graph(nodes)
@@ -451,8 +524,8 @@ class CommandAnswer:
     text: str
 
 
-def parse_command(text: str, beliefs: Graph) -> CommandAnswer:
-    """Parse a command answer (``COMMAND_PREFIX`` + generated text); never raises.
+def parse_command(text: str, beliefs: Graph, answer_format: str = "json") -> CommandAnswer:
+    """Parse a command answer (the format's prefix + generated text); never raises.
 
     Keeps Qwen's command subgraph only where it spells valid commands, so the
     stored graph and ``commands.parse_command_graph`` always agree:
@@ -470,9 +543,9 @@ def parse_command(text: str, beliefs: Graph) -> CommandAnswer:
     dropped and listed in ``problems``.
     """
     try:
-        obj = first_json_object(text)
+        obj = read_answer(text, answer_format)
     except (ValueError, TypeError):
-        return CommandAnswer(Graph(problems=["not one JSON object"]), False, text)
+        return CommandAnswer(Graph(problems=[NOT_AN_ANSWER[answer_format]]), False, text)
     nodes, problems = parse_nodes(obj.get("nodes"), COMMAND_TYPES, 0, 0, known_ids=beliefs.ids())
     off = [n for n in nodes if n.text not in cmd.TYPE_VOCABULARY[n.type]]
     problems += [f"node {n.id}: {n.text!r} is not a {n.type} in the vocabulary" for n in off]

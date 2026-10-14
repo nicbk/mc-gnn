@@ -1933,3 +1933,66 @@
     a full pass about $10–11 instead of about $18.
   - **Still waiting on the user:** the project's new cost cap (estimate
     $100–135); E5's acceptance criteria.
+- **2026-10-14 (cost cap; line format built and checked free; nothing launched):**
+  - **Cost cap:** the user approved it ("I approve the cost cap"); recorded
+    as $135, the top of the agent's estimate of $100–135 (DESIGN.md,
+    "Compute"; the figure is the agent's reading). Spend so far about $51.5.
+  - **Speed-ups by behaviour:** as classed in the entry above; nothing
+    changed.
+  - **Line format, built as an option** (`graphs/lines.py`,
+    `prompts.ANSWER_FORMATS`, `answer_format` on `VllmEngine`,
+    `e5_annotate` and `e5_speed_check`, in the cache key). JSON stays the
+    default: its prompts and prefixes are **byte-identical** to before
+    (hashes of every prompt kind compared before and after the change). The
+    two formats differ only in the slot sentence, the reply paragraph with
+    its example, "nodes" vs NODES, and how the command call is shown its
+    beliefs (lines in the line format); a test masks those pieces and
+    asserts the rest equal. Both are read by the same parser: the line
+    reader only builds the raw object JSON would give.
+  - **Free reader-equivalence check** on the speed check's stored answers
+    (`dc53f78a9c49fbdc`): each JSON answer written as lines and read back.
+    **4,045 of 4,045** answers that were valid JSON (1,989 belief, 2,056
+    footage) give the same nodes, edges, memory and problem notes (notes
+    differ only in printing a missing field as `''` instead of `None`).
+    The 75 answers that were not valid JSON have nothing to convert.
+  - **Re-reading runs** (`graphs/reparse.py`): rows rebuilt from their raw
+    answers with the current parser; identical on rows made by the current
+    code (145 rows, and the end-to-end test), and on the speed check it
+    changes only the 149 footage graphs that gain the routing kept since
+    `7f8bee6`. Stage 3's gate can use it on stage 2's answers.
+  - **Checks fixed before the comparison run** (`stages/format_comparison.py`,
+    `scripts/compare_answer_formats.py`; agent's tolerances, awaiting
+    review): every stage-2 gate level passes; belief and footage nodes and
+    edges per tick within 10% of the JSON run either way; vision, action,
+    readout and slot-link edges per tick, ticks with a vision edge and slots
+    named per tick within the difference between two JSON runs of the same
+    clips (floored at 0.02 for shares, 0.05 for means); validity and each
+    footage-tracking channel at most 0.02 lower. Baseline: the speed check
+    (`dc53f78a9c49fbdc`); the noise from stage 2's run of the same sample.
+  - **The two JSON runs, re-read** (speed check / stage 2): belief nodes
+    6.33 / 6.31, belief edges 9.46 / 9.45, footage nodes 3.54 / 3.53,
+    footage edges 4.17 / 4.09, vision edges 3.88 / 3.89, action edges
+    1.02 / 1.02, readout 2.99 / 3.03, slot links 1.28 / 1.22, ticks with
+    vision 0.962 / 0.960, slots named 1.24 / 1.17; valid 0.966 / 0.958 and
+    0.998 / 0.999; tracking 0.871–0.975 / 0.871–0.968, differing by at
+    most 0.015 per channel. Both pass the gate.
+  - **Proposed paid run** (needs the user's go-ahead): `e5_speed_check
+    --sample-key def228664e801284 --answer-format lines`, one H100.
+    - **Cost:** about $0.6 (186 s load plus about 300 s annotating at
+      about 43% of JSON's output tokens; JSON's was $0.93); hard stop 45
+      min (about $3.3).
+    - **Expected:** model load by about 4 min; `BATCH belief` lines with
+      `out_mean` about 150–250 (JSON: about 400) and `BATCH footage`
+      about 70–110 (JSON: about 240); `truncated` near 0; the run's gate
+      passes.
+    - **Stop if:** `out_mean` near JSON's (Qwen answering in JSON or
+      restating), many truncated answers, no model load by 12 min, or a
+      traceback.
+    - **Afterwards (free):** `scripts/compare_answer_formats.py` against
+      the speed check, with stage 2 for the noise; the same 30 random ticks
+      (`review_graphs.py --random 30 --seed 0`, which now draws from rows
+      sorted by clip and step, since the runs store rows in different
+      orders) rendered from both runs for the user. Only if every check passes does the full annotation use
+      the line format.
+  - Tests: 243 pass (the venv's numpy had been bumped to 2.2.6, which
+    breaks the installed opencv 4.8; restored to 1.26.4, environment only).

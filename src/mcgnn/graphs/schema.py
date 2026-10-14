@@ -308,7 +308,7 @@ def controller_aliases(raw_nodes: Any, raw_edges: Any) -> tuple[Any, Any, list[s
                 continue
         kept.append(item)
     if isinstance(raw_edges, list) and alias:
-        spelled = [_spelled_out(e) if isinstance(e, dict) else e for e in raw_edges]
+        spelled = [spelled_out(e) if isinstance(e, dict) else e for e in raw_edges]
         raw_edges = [
             {**e, **{k: alias.get(e[k], e[k]) for k in ("from", "to") if k in e}}
             if isinstance(e, dict)
@@ -353,7 +353,7 @@ def parse_edges(
         if not isinstance(item, dict):
             problems.append("an edge is not an object")
             continue
-        item = _spelled_out(item)
+        item = spelled_out(item)
         a, b, t = item.get("from"), item.get("to"), item.get("type")
         if a not in ids or b not in ids:
             problems.append(f"edge {a!r} -> {b!r}: unknown node")
@@ -389,7 +389,7 @@ def parse_edges(
     return edges, problems
 
 
-def _spelled_out(item: dict[str, Any]) -> dict[str, Any]:
+def spelled_out(item: dict[str, Any]) -> dict[str, Any]:
     """An edge written ``{"from": a, "<type>": b}``, read as ``{"from": a, "to": b, "type": ...}``.
 
     Qwen writes this compact form in some answers (stage 1, 2026-10-13: 120

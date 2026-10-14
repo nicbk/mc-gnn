@@ -213,6 +213,10 @@ def test_sample_then_annotate_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
     assert "choose" not in result["calls"]
     assert result["calls"]["footage_3"]["calls"] == 9  # the 3-frame comparison, kept apart
     assert set(quality["tracking"]) == {"written", "written_3"}
+    # Re-reading the stored raw answers with the same parser gives the same rows.
+    from mcgnn.graphs.reparse import reparse_row
+
+    assert [reparse_row(r, width=64, height=36) for r in rows] == rows
     assert "chosen" not in rows[0]
     assert rows[0]["written_3_phrases"] == rows[0]["written_phrases"]
     assert rows[0]["commands"]["written_3"] == rows[0]["commands"]["written"]

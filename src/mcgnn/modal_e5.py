@@ -144,10 +144,13 @@ def e5_annotate(
     compare_frames: tuple[int, ...] = (),
     shard: int = 0,
     n_shards: int = 1,
+    answer_format: str = "json",
 ) -> dict[str, Any]:
     """Annotate a sample with Qwen's graphs on vLLM (``mcgnn.stages.graph_annotate``).
 
     ``decoding``: a key of ``mcgnn.graphs.vllm_engine.DECODINGS``.
+    ``answer_format``: how Qwen writes its graphs (``mcgnn.graphs.prompts.ANSWER_FORMATS``):
+    "json", the default and preserved baseline, or "lines", under comparison.
     ``compare_frames``: extra footage calls with these frame counts, for
     comparison. ``shard`` of ``n_shards``: this GPU's share of the clips
     (every ``n_shards``-th), so several GPUs annotate one sample in
@@ -165,6 +168,7 @@ def e5_annotate(
         "engine_code": runs.stage_code_hash("mcgnn.graphs.vllm_engine"),
         "decoding": decoding, "decoding_settings": asdict(DECODINGS[decoding]),
         "compare_frames": list(compare_frames), "shard": shard, "n_shards": n_shards,
+        "answer_format": answer_format,
     }  # fmt: skip
     key = runs.cache_key(
         "e5_annotate", config, runs.stage_code_hash("mcgnn.stages.graph_annotate"), sample_key
@@ -176,7 +180,7 @@ def e5_annotate(
     if not (Path(weights) / ".complete").exists():  # cached by the E2 probe
         raise FileNotFoundError(f"no cached weights at {weights}")
     started = time.time()
-    engine = VllmEngine(weights, decoding=decoding)
+    engine = VllmEngine(weights, decoding=decoding, answer_format=answer_format)
     loaded = time.time() - started
     print("LOADED", round(loaded, 1), "s", flush=True)
     summary = graph_annotate.run(
@@ -191,7 +195,7 @@ def e5_annotate(
     runs.write_record(out, {"stage": "e5_annotate", "config": config, "sample": sample_key,
                             "summary": summary})  # fmt: skip
     modal_app.volume.commit()
-    return {"key": key, "decoding": decoding, **summary}
+    return {"key": key, "decoding": decoding, "answer_format": answer_format, **summary}
 
 
 @app.function(
@@ -349,7 +353,9 @@ def e5_stage2(seed: int = 0, decoding: str = "instruct") -> dict[str, Any]:
     timeout=60 * 60,
     retries=0,
 )
-def e5_speed_check(sample_key: str, decoding: str = "instruct") -> dict[str, Any]:
+def e5_speed_check(
+    sample_key: str, decoding: str = "instruct", answer_format: str = "json"
+) -> dict[str, Any]:
     """Annotate one sample on one GPU and print its measured rate and gate (no other work).
 
     For costing the full annotation from a measured rate (``seconds_per_tick``,
@@ -357,10 +363,13 @@ def e5_speed_check(sample_key: str, decoding: str = "instruct") -> dict[str, Any
     ``e5_stage2``, so a detached launch runs the annotation to the end.
 
         uv run modal run --detach src/mcgnn/modal_e5.py::e5_speed_check --sample-key <key>
+
+    ``answer_format`` "lines" annotates the same sample in the line format, for the
+    comparison against the JSON run (e5-spec.md, "Data and staged generation").
     """
     from mcgnn.stages import graph_gate
 
-    annotated = e5_annotate.remote(sample_key, 5, decoding)
+    annotated = e5_annotate.remote(sample_key, 5, decoding, answer_format=answer_format)
     print("ANNOTATE", json.dumps(annotated), flush=True)
     gate = graph_gate.check(annotated["quality"])
     print("GATE", json.dumps(gate), flush=True)

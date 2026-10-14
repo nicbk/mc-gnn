@@ -74,10 +74,12 @@ def fake_vllm(monkeypatch):
     monkeypatch.setitem(sys.modules, "vllm", module)
 
 
-def _engine(decoding: str, generations: list[_Done]) -> ve.VllmEngine:
+def _engine(decoding: str, generations: list[_Done], answer_format: str = "json") -> ve.VllmEngine:
     """A VllmEngine without a model: the fakes stand in for what __post_init__ loads."""
     engine = object.__new__(ve.VllmEngine)
     engine.decoding = decoding
+    engine.answer_format = answer_format
+    engine.belief_prefix, engine.command_prefix = prompts.PREFIXES[answer_format]
     engine.stats = {}
     engine.settings = ve.DECODINGS[decoding]
     engine.processor = _Processor()
@@ -214,3 +216,22 @@ def test_ask_sends_its_images_and_the_text_without_a_prefix():
     assert len(request["multi_modal_data"]["image"]) == 1
     assert request["prompt"].endswith("Read the codes.<|im_start|>assistant\n" + ve.THINK_OFF)
     assert engine.llm.params["max_tokens"] == 50
+
+
+def test_the_lines_format_prefills_asks_and_reads_lines():
+    body = "n1 | subgoal | kill\nEDGES\nvision | shows | n1\nMEMORY\nseen a sheep"
+    engine = _engine("instruct", [_Done(body, [6] * 10)], answer_format="lines")
+    answer = _beliefs(engine)
+    assert answer.valid
+    assert answer.text == prompts.LINES_PREFIX + body
+    assert engine.llm.requests[0]["prompt"].endswith(prompts.LINES_PREFIX)
+    assert "Reply in exactly this form" in engine.llm.requests[0]["prompt"]
+    assert answer.graph.edges == [("vision", "n1", "shows")]
+    assert answer.memory == "seen a sheep"
+
+    engine = _engine("instruct", [_Done("c1 | command | attack\nEDGES\nn1 | guides | c1", [6])],
+                     answer_format="lines")  # fmt: skip
+    frames = [np.zeros((36, 64, 3), dtype=np.uint8)] * 3
+    out = engine.commands(["Kill a sheep."], [answer.graph], [frames], "footage")[0]
+    assert [n.text for n in out.graph.nodes] == ["attack"]
+    assert "n1 | subgoal | kill" in engine.llm.requests[0]["prompt"]  # beliefs shown as lines

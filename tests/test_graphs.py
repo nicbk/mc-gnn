@@ -304,23 +304,22 @@ def test_commands_refuse_arguments_their_head_does_not_take():
 
 
 def test_every_prompt_example_parses_cleanly():
-    """The examples in the prompts are what Qwen copies the format from."""
-    belief_example = (
-        prompts.BELIEF_PROMPT.split("for example:\n")[1].replace("{{", "{").replace("}}", "}")
-    )
-    belief_example = belief_example.replace("\\\n", "")
-    answer = prompts.parse_belief(belief_example, 640, 360)
-    assert answer.valid
-    assert answer.graph.problems == []
-    assert len(answer.graph.nodes) == 4
-    assert len(answer.graph.edges) == 5  # three among its nodes, and the two routing edges
-    assert ("vision", "n3", "shows") in answer.graph.edges
-    assert ("n4", "action", "informs") in answer.graph.edges
-    assert "bbox_2d" not in prompts.BELIEF_PROMPT  # no boxes asked for (user, 2026-10-13)
+    """The examples in the prompts are what Qwen copies the format from (in each format)."""
     beliefs = Graph([Node("n2", "object", "sheep")])
-    example = prompts.parse_command(prompts.COMMAND_EXAMPLE, beliefs)
-    assert example.graph.problems == []
-    assert cmd.parse_command_graph(example.graph)[0] == [cmd.Command("turn camera", ("right",))]
+    for fmt in prompts.ANSWER_FORMATS:
+        belief_example = prompts.belief_text("Kill a sheep.", "m", 3, fmt).split("xample:\n")[1]
+        answer = prompts.parse_belief(belief_example, 640, 360, fmt)
+        assert answer.valid
+        assert answer.graph.problems == []
+        assert len(answer.graph.nodes) == 4
+        assert len(answer.graph.edges) == 5  # three among its nodes, and the two routing edges
+        assert ("vision", "n3", "shows") in answer.graph.edges
+        assert ("n4", "action", "informs") in answer.graph.edges
+        assert "bbox_2d" not in prompts.belief_text("Kill a sheep.", "m", 3, fmt)  # no boxes
+        text = prompts.command_text("Kill a sheep.", beliefs, "footage", 6, answer_format=fmt)
+        example = prompts.parse_command(text.split("xample:\n")[-1], beliefs, fmt)
+        assert example.graph.problems == []
+        assert cmd.parse_command_graph(example.graph)[0] == [cmd.Command("turn camera", ("right",))]
 
 
 def test_prompts_render_with_their_inputs():

@@ -24,7 +24,10 @@ features/system2-graph/e5-design.md ("Staged generation").
 ``sample_dir`` is the sample stage's output: ``clips/<clip_id>.npz`` holds a
 clip's ``frames`` ``(n_steps, H, W, 3)`` uint8. ``--random N`` (stage 2)
 renders only N ticks drawn at random (``--seed``, default 0), each clip's
-drawn ticks on its own sheet.
+drawn ticks on its own sheet. The draw is made from the rows sorted by clip
+and step, so two runs of the same sample give the same ticks whatever order
+their batches stored them in (since 2026-10-14; stage 2's sheets were drawn
+from the stored order).
 """
 
 from __future__ import annotations
@@ -185,6 +188,7 @@ def main() -> None:
 
     rows = [json.loads(line) for line in Path(args.records).read_text().splitlines()]
     if args.random:
+        rows.sort(key=lambda r: (r["clip_id"], r["step"]))
         rows = random.Random(args.seed).sample(rows, min(args.random, len(rows)))
     by_clip: dict[str, list[dict]] = defaultdict(list)
     for row in rows:

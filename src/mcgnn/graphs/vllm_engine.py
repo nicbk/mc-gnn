@@ -132,6 +132,9 @@ class VllmEngine:
     Args:
         model_dir: a local snapshot of the pinned revision.
         decoding: a key of ``DECODINGS``.
+        answer_format: how Qwen writes its graphs, one of ``prompts.ANSWER_FORMATS``
+            ("json", the default and preserved baseline; "lines", an option
+            under comparison).
         max_model_len: prompt plus answer tokens per call, before the
             decoding's ``think_tokens`` are added.
         gpu_memory_utilization: vLLM's share of the GPU.
@@ -139,6 +142,7 @@ class VllmEngine:
 
     model_dir: str
     decoding: str = "greedy"
+    answer_format: str = "json"
     max_model_len: int = 6144
     gpu_memory_utilization: float = 0.90
     stats: dict[str, CallStats] = field(default_factory=dict)
@@ -152,6 +156,9 @@ class VllmEngine:
         from vllm import LLM
 
         self.settings = DECODINGS[self.decoding]
+        if self.answer_format not in prompts.ANSWER_FORMATS:
+            raise ValueError(f"unknown answer format {self.answer_format!r}")
+        self.belief_prefix, self.command_prefix = prompts.PREFIXES[self.answer_format]
         self.processor = AutoProcessor.from_pretrained(self.model_dir)
         self.think_end_id = self.processor.tokenizer.convert_tokens_to_ids(THINK_END)
         self.llm = LLM(
@@ -246,17 +253,16 @@ class VllmEngine:
 
         requests = []
         for frames, task, memory in zip(images, tasks, memories, strict=True):
-            text = self.render(
-                prompts.belief_messages(task, memory, len(frames)), prompts.BELIEF_PREFIX
-            )
+            messages = prompts.belief_messages(task, memory, len(frames), self.answer_format)
+            text = self.render(messages, self.belief_prefix)
             pil = [Image.fromarray(f) for f in frames]
             requests.append({"prompt": text, "multi_modal_data": {"image": pil}})
         answers = self._generate("belief", requests, BELIEF_MAX_TOKENS)
-        prefix = self._prefix(prompts.BELIEF_PREFIX)
+        prefix = self._prefix(self.belief_prefix)
         out = []
         for frames, (answer, raw) in zip(images, answers, strict=True):
             h, w = frames[0].shape[:2]  # a game frame: a menu close-up may come last
-            parsed = prompts.parse_belief(prefix + answer, w, h)
+            parsed = prompts.parse_belief(prefix + answer, w, h, self.answer_format)
             out.append(dataclasses.replace(parsed, text=prefix + raw))
         return out
 
@@ -284,14 +290,18 @@ class VllmEngine:
         for task, belief, frames, record, history in zip(
             tasks, beliefs, images, per_clip, earlier, strict=True
         ):
-            messages = prompts.command_messages(task, belief, mode, len(frames), record, history)
-            text = self.render(messages, prompts.COMMAND_PREFIX)
+            messages = prompts.command_messages(
+                task, belief, mode, len(frames), record, history, self.answer_format
+            )
+            text = self.render(messages, self.command_prefix)
             pil = [Image.fromarray(f) for f in frames]
             requests.append({"prompt": text, "multi_modal_data": {"image": pil}})
         answers = self._generate(kind or mode, requests, COMMAND_MAX_TOKENS)
-        prefix = self._prefix(prompts.COMMAND_PREFIX)
+        prefix = self._prefix(self.command_prefix)
         return [
-            dataclasses.replace(prompts.parse_command(prefix + a, b), text=prefix + raw)
+            dataclasses.replace(
+                prompts.parse_command(prefix + a, b, self.answer_format), text=prefix + raw
+            )
             for (a, raw), b in zip(answers, beliefs, strict=True)
         ]
 

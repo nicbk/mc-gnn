@@ -872,6 +872,7 @@ def e5_evaluate(
     max_steps: int = 0,
     vary_worlds: bool = True,
     history_ticks: int = 3,
+    train_key: str = "",
 ) -> dict[str, Any]:
     """Closed-loop evaluation of a trained arm with Qwen's live graphs; cached by key.
 
@@ -882,6 +883,8 @@ def e5_evaluate(
     user, 2026-10-14), the same worlds for every arm.
     ``history_ticks``: earlier choices shown to the choose call (0: none, the
     ablation without command history; ``EvalConfig.system2_history_ticks``).
+    ``train_key``: the trained policy's run key (``e5_train`` prints it), for
+    an arm not yet listed in ``E5_TRAINED``; else the arm's listed key.
     ``minutes``: the evaluation's hard stop (at most ``E5_EVAL_TIMEOUT``); Qwen's
     container stops ``SYSTEM2_IDLE_S`` after its last call, so a stopped or
     hung evaluation does not keep it billing.
@@ -909,7 +912,7 @@ def e5_evaluate(
     fn = modal_app.evaluate.with_options(timeout=limit)
     result = fn.remote(
         cfg,
-        E5_TRAINED[arm],
+        train_key or E5_TRAINED[arm],
         system2_function_id=system2_tick.object_id,
         system2_settings=system2_settings(),
         graphs_key=E5_GRAPHS,

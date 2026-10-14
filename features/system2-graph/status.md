@@ -2094,4 +2094,28 @@
     default is built with exactly the same arguments as before (test).
     FlashInfer's Gated DeltaNet prefill ran in the B200's profiling pass
     without compiling. Relaunched with the same command and expectations.
+- **2026-10-14 (B200 paired test result; app `ap-ge8eYQUs7a4YS0aWPfRHfe`,
+  04:00–04:09 UTC, stopped; annotations `9f388e8728272e58`):**
+  - **Cost** about $1.02 (Modal's estimate; 137 s load, 410 s annotating)
+    plus about $0.2 for the failed first launch and cents for the
+    coordinators; spend so far about $53.7.
+  - **Speed:** FlashAttention 4 on the B200; generation 336 s against
+    497 s on the H100 (paired batches about 64 s against about 99 s for the
+    same tick's two batches on the H100), but `gpu_busy` 0.82 (H100 0.96):
+    with the faster GPU, the 4 CPU cores preparing ticks became the wait.
+    **0.199 s per tick** (H100 sequential 0.251).
+  - **Cost of the full annotation, projected from this run:** $19.23 at the
+    measured rate plus $1.57 for six model loads = **$20.80 on 6 B200s**
+    (about 30 min), plus about $1.2 of CPU for the full sample: **about
+    $22, against about $17.9 on H100s**. A B200 container costs 1.52× an
+    H100's per second (with the same CPU and memory), and the run was only
+    1.26× faster per tick. **Not cheaper: not adopted.** Paired calls and
+    the B200 were changed together, so this run does not say what paired
+    calls alone would save on an H100.
+  - **Quality:** the gate passes; 18 of 19 comparison checks pass. The one
+    outside its bound: vision edges per tick 3.97 against 3.88 (allowed
+    3.83–3.93; the two JSON runs differed by 0.01, so the floor of 0.05
+    set the bound), i.e. 2% more vision routing. Belief answers valid
+    0.951 (JSON 0.966 / 0.958; allowed ≥ 0.946); tracking within 0.02 of
+    JSON on every action.
 

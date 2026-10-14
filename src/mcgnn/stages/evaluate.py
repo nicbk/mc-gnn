@@ -71,6 +71,16 @@ def trial_seed(eval_seed: int, event_key: str, index: int) -> int:
     return int.from_bytes(digest[:4], "big")
 
 
+def world_seed(eval_seed: int, event_key: str, index: int) -> int:
+    """A trial's own Minecraft world (``EvalConfig.vary_worlds``): the same for every policy.
+
+    Hashed like ``trial_seed`` but separately, so the world and the trial's
+    other draws do not share a number. Below 2**63, a Minecraft seed (Java long).
+    """
+    digest = hashlib.sha256(f"world:{eval_seed}:{event_key}:{index}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") >> 1
+
+
 def _trials(cfg: EvalConfig, video_dir: Path) -> list[worker.Trial]:
     """Every trial to run, interleaving tasks so a cut-short run covers all of them."""
     trials: list[worker.Trial] = []
@@ -85,6 +95,7 @@ def _trials(cfg: EvalConfig, video_dir: Path) -> list[worker.Trial]:
                     seed=trial_seed(cfg.seed, event_key, index),
                     max_steps=cfg.max_steps_override or TASKS[event_key].max_steps,
                     video_path=str(video) if video else None,
+                    world_seed=world_seed(cfg.seed, event_key, index) if cfg.vary_worlds else None,
                 )
             )
     return trials

@@ -501,3 +501,17 @@ def test_watch_note_cannot_lock_in_for_any_arm(tmp_path: Path, monkeypatch):
         agent.act({0: np.zeros((360, 640, 3), dtype=np.uint8)})
     # Never seen, so every exit claim is stale: the note never reaches the next call.
     assert [m[0] for m in watcher.memories] == [NO_MEMORY] * 4
+
+
+def test_varied_worlds_differ_per_trial_and_match_across_policies(tmp_path: Path):
+    """Each trial gets its own world, the same for every policy; the default keeps the
+    task's fixed world (the published protocol)."""
+    fixed = _trials(EvalConfig(trials=3), tmp_path)
+    assert {t.world_seed for t in fixed} == {None}
+    varied = _trials(EvalConfig(trials=30, vary_worlds=True), tmp_path)
+    seeds = [t.world_seed for t in varied]
+    assert len(set(seeds)) == len(seeds)
+    assert all(s is not None and 0 <= s < 2**63 for s in seeds)
+    assert seeds == [t.world_seed for t in _trials(EvalConfig(trials=30, vary_worlds=True),
+                                                    tmp_path)]  # fmt: skip
+    assert {t.world_seed for t in varied}.isdisjoint({t.seed for t in varied})

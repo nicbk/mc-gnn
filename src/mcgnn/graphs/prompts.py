@@ -231,13 +231,15 @@ If neither fits, write your own edge type: a word or two.
 # never moved closer). Choose call only, so evaluation-only: the footage call that wrote the
 # training commands, and the belief call, are unchanged. No distances are given (E5 feeds
 # Qwen no geometry rules); the mining sentence keeps this from contradicting the history's
-# "mining a block until it breaks" (agent's wording).
+# "mining a block until it breaks" (agent's wording). Second smoke run: the first wording
+# ("make sure you are close enough") left "attack" on 29 of 30 sheep ticks, Qwen judging the
+# sheep within reach; the user asked to get even closer than seems close enough.
 CHOOSE_REACH = (
-    " Before you attack or use something in the world, make sure you are close enough to "
-    "reach it; if you are not, move closer first. If you attacked or used something over the "
-    "last seconds and it did not work, you were too far away: move closer before trying again. "
-    "Mining a block is different: it takes several seconds of attacking, so keep attacking a "
-    "block that is cracking."
+    " Before you attack or use something in the world, get even closer to it than seems close "
+    "enough: being only just within reach is often not enough, so move closer first. If you "
+    "attacked or used something over the last seconds and it did not work, you were too far "
+    "away: move closer before trying again. Mining a block is different: it takes several "
+    "seconds of attacking, so keep attacking a block that is cracking."
 )
 # What the frames show, and what is asked, per mode (the only differences between them).
 COMMAND_MODES = {

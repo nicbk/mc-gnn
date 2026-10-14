@@ -2571,3 +2571,22 @@
     errors.
   - **Usage:** about $90.3 by the dashboard's reckoning, past the $90 point
     where the $10 payment should raise the limit.
+- **2026-10-14 (stronger reach wording; each trial in its own world; built,
+  free, not run):** the user's two changes after the second smoke run.
+  - **Reach:** the choose call is now told to get even closer than seems
+    close enough (choose call only; about the same length).
+  - **Worlds:** previously all 30 trials of a task started on the same
+    terrain. Every trial launches a fresh game with the task's fixed world
+    seed, as JARVIS-VLA's released evaluator does, so MineStudio's
+    fast-reset teleport (only on a second reset of one game) never runs;
+    the trials differed only in the mob's offset (x ±2, z 3–10 blocks) and
+    the sampling.
+    - Now each trial has its own world seed, the same for every arm (paired
+      comparisons hold).
+    - No extra time or cost expected: a fresh game is launched per trial
+      either way. The plains-spawn search may vary per world; to be
+      measured.
+    - E4-min's 16/30 was on the fixed world; comparing with it needs E4-min
+      re-run on these worlds (sheep, 30 trials, about $0.9 at the earlier
+      rate).
+  - 318 tests pass.

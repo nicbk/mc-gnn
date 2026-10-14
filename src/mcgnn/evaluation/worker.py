@@ -45,6 +45,7 @@ class Trial:
     seed: int  # seeds Python's and NumPy's global generators in this worker
     max_steps: int  # tick budget: the task's published cap, except in free dry runs
     video_path: str | None  # write an MP4 of the trial here, if set
+    world_seed: int | None = None  # this trial's own world; None: the task's fixed one
 
 
 @dataclass(frozen=True)
@@ -61,7 +62,7 @@ class TrialResult:
     error: str | None = None
 
 
-def _make_sim(spec: TaskSpec) -> Any:
+def _make_sim(spec: TaskSpec, world_seed: int | None = None) -> Any:
     """Build the simulator and callbacks for ``spec`` as JARVIS-VLA's evaluate.py does."""
     from minestudio.simulator import MinecraftSim
     from minestudio.simulator.callbacks import (
@@ -103,7 +104,7 @@ def _make_sim(spec: TaskSpec) -> Any:
         callbacks.append(SummonMobsCallback([asdict(mob) for mob in spec.mobs]))
     return MinecraftSim(
         action_type="env",
-        seed=spec.world_seed,
+        seed=spec.world_seed if world_seed is None else world_seed,
         obs_size=OBS_SIZE,
         render_size=OBS_SIZE,
         preferred_spawn_biome=spec.preferred_spawn_biome,
@@ -162,7 +163,7 @@ def _run_trial(trial: Trial, conn: Connection, ticks_per_step: int) -> TrialResu
     random.seed(trial.seed)
     np.random.seed(trial.seed)  # noqa: NPY002 -- MineStudio draws from the legacy global
     started = time.time()
-    sim = _make_sim(spec)
+    sim = _make_sim(spec, trial.world_seed)
     video = _Video(trial.video_path) if trial.video_path else None
     try:
         sim.np_random = np.random.default_rng(trial.seed)

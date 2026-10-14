@@ -2081,4 +2081,7 @@
     - **Afterwards (free):** `scripts/compare_answer_formats.py` with
       `--candidate-format json` against the speed check (stage 2 for the
       noise); the projection on 3, 4 and 6 B200s.
+- **2026-10-14 (B200 paired test run launched; user go-ahead; about $1, hard
+  stop 45 min ≈ $4.8):** app `ap-r34jueSCqBkV1YKQGjnD6D`, 03:56 UTC, at
+  `900efa1`. Expected outputs and stop conditions: the entry above.
 

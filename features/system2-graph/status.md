@@ -2646,3 +2646,32 @@
     - the choose calls show no history;
     - whether "attack" still repeats tick after tick without the history,
       and whether the agent follows a fleeing sheep.
+- **2026-10-14 (ablation smoke run result: no command history; about $1.03
+  recorded):** key `4aa59aa5…`, 515 s. Same worlds and seeds as the third
+  run; the only change is the choose call's history (and its paragraph).
+  Not stopped by the usage limit.
+  - **Outcomes (one trial each):**
+
+    | Task | Third run (history) | Ablation (no history) |
+    |---|---|---|
+    | sheep | no kill by 600 | killed at tick 72 |
+    | zombie | killed at 173 | killed at 137 |
+    | crafting | not made by 600 | not made by 600 |
+
+  - **Choices:**
+    - Sheep: turn and walk, walk and attack, attack, attack, then dead.
+      The third run began almost the same (walk on its first 3 ticks), but
+      there the sheep fled after the hits and the agent dug into a wall.
+    - Zombie: "walk forward; attack" on 3 of 7 ticks.
+    - Crafting: varied (hotbar selections, cursor moves, clicks, opening
+      the inventory).
+  - **Belief validity on crafting fell** to 22 of 30 (third run 28 of 30),
+    though the belief prompt does not depend on the history. The
+    trajectories, so the frames Qwen saw, differ between runs. One trial;
+    watch it in the full run.
+  - **Reading:** one trial per task. Removing the history changes every
+    choose prompt, so Qwen's answers and the trajectory differ from the
+    first tick, and a sheep kill in one world cannot be credited to the
+    ablation. A 30-trial run of each setting on the same worlds is the
+    comparison that can.
+  - **Usage:** about $92.4 by the recorded estimates, at the $92.50 limit.

@@ -2526,3 +2526,22 @@
     - These are System 2's choices, the same for every arm.
   - **Cost:** 509 s; Qwen's container 488 s, about $0.74; the evaluation
     container about $0.27. Spend about $89.1 by the dashboard's reckoning.
+- **2026-10-14 (second smoke run: reach guidance and 30 s episodes; user's
+  request):**
+  - **Changes.**
+    - The choose call is told to get close enough before attacking or
+      using something, and that a failed attempt means it was too far
+      (`prompts.CHOOSE_REACH`; choose call only).
+    - Episodes get 600 game ticks (30 s); success within each task's
+      published cap (sheep and zombie 300, crafting 400) is still reported
+      from the same trials.
+  - **Same worlds and seeds** as the first smoke run, so the two compare
+    trial by trial. Within the published caps the prompt is the only
+    change; beyond them, the longer budget adds.
+  - **About $1.2–1.6** (episodes up to 30 Qwen ticks); hard stop 30 min.
+  - **Expected:**
+    - plumbing as before;
+    - on sheep, the choose call moves toward the sheep (walk, jump) before
+      or between attacks, instead of "attack" on nearly every tick;
+    - on crafting, the trial can reach taking the table out;
+    - the zombie trial still approaches and hits.

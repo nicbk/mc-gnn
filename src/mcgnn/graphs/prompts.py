@@ -226,6 +226,19 @@ If neither fits, write your own edge type: a word or two.
 
 {reply}"""
 
+# Reach before acting (user, 2026-10-14, after the first evaluation smoke run: the choose call
+# picked "attack" on 14 of 15 sheep ticks while the sheep stood out of reach on a ledge, and
+# never moved closer). Choose call only, so evaluation-only: the footage call that wrote the
+# training commands, and the belief call, are unchanged. No distances are given (E5 feeds
+# Qwen no geometry rules); the mining sentence keeps this from contradicting the history's
+# "mining a block until it breaks" (agent's wording).
+CHOOSE_REACH = (
+    " Before you attack or use something in the world, make sure you are close enough to "
+    "reach it; if you are not, move closer first. If you attacked or used something over the "
+    "last seconds and it did not work, you were too far away: move closer before trying again. "
+    "Mining a block is different: it takes several seconds of attacking, so keep attacking a "
+    "block that is cracking."
+)
 # What the frames show, and what is asked, per mode (the only differences between them).
 COMMAND_MODES = {
     "footage": (
@@ -237,9 +250,11 @@ COMMAND_MODES = {
         "The last screenshot is now; a lettered close-up of its hotbar, or of the open menu, "
         "follows.",
         "Choose what to do over the next second: give every action you will take, as the game "
-        "would record it (turning, walking, jumping, sprinting, attacking, clicking and so on).",
+        "would record it (turning, walking, jumping, sprinting, attacking, clicking and so on)."
+        + CHOOSE_REACH,
     ),
 }
+
 
 # Footage mode with the game's record (user, 2026-10-13): the commands' facts come from the
 # labels, their wording and links from Qwen, who also writes them at evaluation.

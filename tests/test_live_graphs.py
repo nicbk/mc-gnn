@@ -312,3 +312,14 @@ def test_evaluation_steps_slots_in_lockstep_and_logs_every_tick(tmp_path: Path, 
     assert summary["system2_calls"] == n_ticks == sum(batches)
     assert max(batches) == 2  # overlapping slots share batches
     assert len(batches) < n_ticks
+
+
+def test_the_reach_guidance_is_in_the_choose_call_only():
+    """Evaluation-only guidance must not reach the calls that wrote the training graphs."""
+    from mcgnn.graphs.prompts import CHOOSE_REACH, belief_text, command_text
+    from mcgnn.graphs.schema import Graph
+
+    beliefs = Graph([], [], [])
+    assert CHOOSE_REACH in command_text("Kill a sheep.", beliefs, "choose", 4)
+    assert CHOOSE_REACH not in command_text("Kill a sheep.", beliefs, "footage", 6, [])
+    assert CHOOSE_REACH.strip() not in belief_text("Kill a sheep.", "m", 4)

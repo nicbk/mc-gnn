@@ -869,9 +869,13 @@ def e5_evaluate(
     workers: int = 8,
     videos: int = 6,
     minutes: int = E5_EVAL_TIMEOUT // 60,
+    max_steps: int = 0,
 ) -> dict[str, Any]:
     """Closed-loop evaluation of a trained arm with Qwen's live graphs; cached by key.
 
+    ``max_steps``: a longer episode budget in game ticks for every task (0: each
+    task's published cap); successes within the published cap are still
+    reported from the same trials (``EvalConfig.max_steps_override``).
     ``minutes``: the evaluation's hard stop (at most ``E5_EVAL_TIMEOUT``); Qwen's
     container stops ``SYSTEM2_IDLE_S`` after its last call, so a stopped or
     hung evaluation does not keep it billing.
@@ -891,6 +895,7 @@ def e5_evaluate(
         videos_per_task=videos,
         system2=SYSTEM2_MODEL,
         system2_prompt="graph",
+        max_steps_override=max_steps or None,
     )
     limit = min(minutes * 60, E5_EVAL_TIMEOUT)
     fn = modal_app.evaluate.with_options(timeout=limit)

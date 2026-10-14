@@ -2545,3 +2545,29 @@
       or between attacks, instead of "attack" on nearly every tick;
     - on crafting, the trial can reach taking the table out;
     - the zombie trial still approaches and hits.
+- **2026-10-14 (second smoke run result; about $1.20 recorded):** key
+  `79b3c1b8…`, 613 s; Qwen's container about $0.87. Same worlds as the
+  first run.
+  - **Outcomes (one trial each):**
+    - zombie killed at tick 107 (106 before);
+    - sheep not killed by 600 ticks (none by 300);
+    - crafting table not made by 600 (none by 400).
+  - **The reach guidance did not change Qwen's sheep choices:** "attack" on
+    29 of 30 ticks (14 of 15 before). Its beliefs place the sheep "in
+    center view", ready to swing, so Qwen judges it within reach. The
+    guidance is followed in letter; the distance judgement is what fails.
+    - In the video the agent does leave the ledge and follows the sheep
+      down the hill (steps 300–600) and comes close (a hit at about 450),
+      but it does not kill it.
+    - System 1's forward share rose at those moments with no "walk" from
+      Qwen.
+  - **Crafting differed from run 1:**
+    - Qwen's choose answers now vary (cursor moves, clicks, hotbar
+      selections, and once it closed and reopened the inventory).
+    - The planks never reached the grid this time (run 1 placed them).
+    - The choose prompt changed, so Qwen's answers, and the trajectory,
+      differ from run 1's; run 1's near success was one trajectory.
+  - **Validity:** belief 66 of 66, choose 66 of 66; no answer cut off; no
+    errors.
+  - **Usage:** about $90.3 by the dashboard's reckoning, past the $90 point
+    where the $10 payment should raise the limit.

@@ -1811,3 +1811,12 @@
   - **Next:** a speed check on stage 2's sample (one GPU, one chunk of
     412 clips) to measure the real rate before stage 3 is costed.
   - Tests: 215 pass.
+- **2026-10-14 (speed check launched; user go-ahead; about $0.7, hard stop
+  45 min ≈ $3.3):** `e5_annotate` on stage 2's sample `def228664e801284`
+  (412 clips, one chunk), instruct.
+  - **Expected:** `gpu_busy` ≥ 0.9; `seconds_per_tick` about 0.2 (stage 2:
+    0.44); belief and footage per-call seconds near the throughput check's
+    (0.08–0.1); the gate passes on the fresh answers (with the bare-walk
+    rule).
+  - **Stop if:** no model load by 12 min, an OOM (one chunk of about
+    9,900 frames, about 7 GB, in 32 GB), or a traceback.

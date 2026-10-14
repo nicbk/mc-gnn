@@ -112,13 +112,20 @@ def _make_sim(spec: TaskSpec) -> Any:
 
 
 class _Video:
-    """H.264 MP4 writer for 640x360 RGB frames (PyAV's bundled libx264)."""
+    """H.264 MP4 writer for 640x360 RGB frames (PyAV's bundled libx264).
+
+    Baseline profile, with the index at the start of the file (``faststart``),
+    so the videos play in browsers and chat viewers: the default High-profile
+    file with its index at the end did not load there (2026-10-14).
+    """
 
     def __init__(self, path: str):
         import av
 
-        self.container = av.open(path, mode="w")
-        self.stream = self.container.add_stream("libx264", rate=VIDEO_FPS)
+        self.container = av.open(path, mode="w", options={"movflags": "+faststart"})
+        self.stream = self.container.add_stream(
+            "libx264", rate=VIDEO_FPS, options={"profile": "baseline"}
+        )
         self.stream.width, self.stream.height = OBS_SIZE
         self.stream.pix_fmt = "yuv420p"
 

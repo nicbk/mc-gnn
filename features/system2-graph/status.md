@@ -2392,4 +2392,31 @@
     previous graph in training, as at evaluation).
   - Graph sizes per tick: 6.15 belief nodes, 9.07 edges, 3.57 footage
     nodes, 3.59 vision links (stage 2: 6.33, 9.46, 3.54, 3.88).
+- **2026-10-14 (System 1 training built; quote; awaiting the go-ahead):**
+  - **Launch:** `modal_e5.e5_train --arms <list>` trains each arm on one
+    H100 with E4's T3 recipe (12 epochs, warmup 100, joint camera head,
+    seed 0), Qwen's graph table `d0ad0ece0b1d4f53`, the base, supplement
+    and window extractions, zombie clips held out of training and
+    validation (`TrainConfig.exclude_events`), no task token. Cached by key
+    (`modal_app.train`, the graph table in the upstream); resumes from its
+    last epoch if stopped. 240 GB containers: all features (about 190 GB)
+    are held in memory; Modal publishes no maximum and refuses an
+    over-limit request at creation (free).
+  - **Modal's usage limit** (user's dashboard: $85.34 of $92.50; "next
+    payment at $10 in charges — your limit auto-raises after"): Modal's
+    budget docs say a spend limit stops workloads that would add
+    out-of-pocket charges, and do not say whether running jobs stop at the
+    usage limit. The $10 payment falls at $90 of usage, below the limit.
+    Procedure: run arm C (the cheapest) first, check on the dashboard that
+    the limit rose, then A and B.
+  - **Quote** (H100 with 8 cores and 240 GB: about $6.25/h; epoch times
+    scaled from E4's T3 on the H100, 94 s training plus 17 s validation,
+    by the arms' measured cost against E4's on the A100 in the dry run: C
+    about 0.75×, B about 1.4×, A about 1.9×; plus about 8 min loading):
+    **C about 31 min, $3.2; B about 40 min, $4.2; A about 52 min, $5.4;
+    about $12.8 for the three.** Hard stop: training's 1 h timeout per run
+    (the run resumes if relaunched).
+  - **Expected:** `EPOCH` lines with the validation loss falling over the
+    first epochs (E4's T3 reached about 6.2); `n_held_out` = every zombie
+    clip (about 305 training plus their validation clips); no out-of-memory.
 

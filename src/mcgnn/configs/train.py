@@ -44,3 +44,6 @@ class TrainConfig:
     action_instructions: bool = False  # T3: a second slot, "Attack." / "Walk forward."
     # Fraction of training clips used (by a hash of the clip id): learning-curve arms.
     train_fraction: float = 1.0
+    # Events whose clips are held out of training and validation entirely (E5: zombie,
+    # the held-out mob; user, 2026-10-14), so a held-out test in the simulator is unseen.
+    exclude_events: tuple[str, ...] = ()

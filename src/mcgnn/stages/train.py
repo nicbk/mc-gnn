@@ -509,6 +509,8 @@ def run(
     vocab = ["<none>", *sorted(set(events))]
     task_of = {e: i for i, e in enumerate(vocab)}
     task_ids = np.array([task_of.get(e, 0) for e in data.events], dtype=np.int64)
+    held_out = np.array([e in cfg.exclude_events for e in data.events], dtype=bool)
+    usable &= ~held_out
     train_clips = np.nonzero(~data.is_val & usable)[0]
     if cfg.train_fraction < 1.0:  # the learning-curve arms: a fixed subset of clips
         keep = np.array([_unit_hash(data.clip_ids[c]) < cfg.train_fraction for c in train_clips])
@@ -675,6 +677,7 @@ def run(
         "per_target_event_val": per_event,
         "n_train": len(train_clips),
         "n_val": len(val_clips),
+        "n_held_out": int(held_out.sum()),
         "data": data_card(data.events, data.clip_steps, train_clips, val_clips),
         "n_params": sum(p.numel() for p in policy.parameters()),
         "load_seconds": load_seconds,

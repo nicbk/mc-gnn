@@ -152,17 +152,30 @@ def test_e5_arms_train_on_annotated_clips_only_without_a_task_token(tmp_path: Pa
 
     feats = tmp_path / "extract"
     write_shards(feats, tokens=PATCHES)  # the real patch grid: Qwen's slot links index it
+    held = "kill_entity:zombie"  # held out of training and validation (E5's held-out mob)
+    shard = sorted((feats / "shards").glob("*.labels.npz"))[0]
+    with np.load(shard) as z:
+        arrays = {k: z[k] for k in z.files}
+    arrays["events"] = arrays["events"].astype("<U32")
+    arrays["events"][1] = held  # one training clip becomes a zombie kill
+    np.savez(shard, **arrays)
     data = stage.load([(feats, feats)])
     graphs = _graphs(tmp_path, data.clip_ids, unannotated=data.clip_ids[0])
     cfg = TrainConfig(
-        epochs=1, batch_size=2, micro_batch=1, warmup_steps=1, window_steps=4, fusion=arm
-    )
+        epochs=1, batch_size=2, micro_batch=1, warmup_steps=1, window_steps=4, fusion=arm,
+        exclude_events=(held,),
+    )  # fmt: skip
     out = tmp_path / "train"
     out.mkdir()
     metrics = stage.run(cfg, [(feats, feats)], out, torch.device("cpu"), graphs=graphs)
     assert np.isfinite(metrics["best_val_loss"])
-    n_train = int((~data.is_val).sum())
-    assert metrics["n_train"] == n_train - 1  # the unannotated training clip is left out
+    unannotated = {data.clip_ids[0]}
+    expected = [
+        c for c, e, v in zip(data.clip_ids, data.events, data.is_val, strict=True)
+        if not v and e != held and c not in unannotated
+    ]  # fmt: skip
+    assert metrics["n_train"] == len(expected)
+    assert metrics["n_held_out"] == data.events.count(held) == 1
     saved = torch.load(out / "policy.pt")
     assert saved["config"]["fusion"] == arm
     assert saved["vocab"] == ["<none>"]  # no task token: the task comes from Qwen's nodes

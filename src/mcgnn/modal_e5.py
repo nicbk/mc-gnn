@@ -696,3 +696,74 @@ def e5_stage3(period: int = 5, decoding: str = "instruct") -> dict[str, Any]:
                "graphs": graphs["key"], "cost_usd_est": round(total, 2)}  # fmt: skip
     print("STAGE3", json.dumps(summary), flush=True)
     return summary
+
+
+# System 1 training (e5-plan.md, step 5). The recipe is E4's T3 (modal_s2.e4_config: 12
+# epochs, warmup 100, joint camera head, seed 0) with the graph arm in place of E4's
+# targets and instructions, so E5 against E4-min changes what reads the graph only.
+E5_GRAPHS = "d0ad0ece0b1d4f53"  # stage 3's graph table (status.md, 2026-10-14)
+E5_HELD_OUT = ("kill_entity:zombie",)  # the held-out mob (user, 2026-10-14)
+E5_TRAIN_RES = Resources(cpu=8.0, memory_mb=240 * 1024, gpu="H100")  # every feature in memory:
+# the clips' 164 GB and the windows' 26 GB, with room to spare (training's default is 200 GB)
+
+
+def e5_config(arm: str, seed: int = 0) -> Any:
+    """The training config of one E5 arm (``qwen_fusion.QWEN_ARMS``)."""
+    from mcgnn.configs.train import TrainConfig
+    from mcgnn.modal_app import HEADS_TRAIN
+    from mcgnn.modal_s2 import E4_EPOCHS
+
+    return TrainConfig(
+        **{**HEADS_TRAIN, "epochs": E4_EPOCHS}, camera_head="joint", fusion=arm, seed=seed,
+        exclude_events=E5_HELD_OUT,
+    )  # fmt: skip
+
+
+def _e5_extracts() -> tuple[str, ...]:
+    from mcgnn.modal_s2 import window_data_keys
+
+    return tuple(_sources()["extracts"]) + tuple(window_data_keys()["extracts"])
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=modal_app.COORD_RES.cpu,
+    memory=modal_app.COORD_RES.memory_mb,
+    nonpreemptible=modal_app.COORD_RES.nonpreemptible,
+    timeout=4 * 3600,
+    retries=0,
+)
+def e5_train(arms: str = "qwen_gcn", seed: int = 0, parallel: bool = True) -> dict[str, Any]:
+    """Train E5's arms (comma-separated, in order) on one H100 each; cached by key.
+
+    ``parallel``: all at once, else one after another in the given order (to
+    watch the workspace's usage limit between runs). A run that stops resumes
+    from its last epoch when launched again (``stages.train``).
+
+        uv run modal run --detach src/mcgnn/modal_e5.py::e5_train --arms qwen_gcn
+    """
+    from mcgnn.qwen_fusion import QWEN_ARMS
+
+    names = [a.strip() for a in arms.split(",") if a.strip()]
+    unknown = [a for a in names if a not in QWEN_ARMS]
+    if unknown:
+        raise ValueError(f"unknown arms {unknown}; choose from {QWEN_ARMS}")
+    extracts = _e5_extracts()
+    fn = modal_app.train.with_options(gpu=E5_TRAIN_RES.gpu, memory=E5_TRAIN_RES.memory_mb)
+    out: dict[str, Any] = {}
+
+    def report(arm: str, result: dict[str, Any]) -> None:
+        keep = ("key", "best_val_loss", "n_train", "n_val", "n_held_out", "train_seconds",
+                "load_seconds", "cost_usd_est")  # fmt: skip
+        out[arm] = {k: result.get(k, result.get("summary", {}).get(k)) for k in keep}
+        print("TRAINED", arm, json.dumps(out[arm]), flush=True)
+
+    args = {a: (e5_config(a, seed), extracts, (), E5_GRAPHS, E5_TRAIN_RES) for a in names}
+    if parallel:
+        calls = {a: fn.spawn(*args[a]) for a in names}
+        for a in names:
+            report(a, calls[a].get())
+    else:
+        for a in names:
+            report(a, fn.remote(*args[a]))
+    return out

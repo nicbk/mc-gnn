@@ -551,20 +551,31 @@ def extract(cfg: FeatureConfig, pack_key: str) -> dict[str, Any]:
 
 
 def train_key(
-    cfg: TrainConfig, extract_keys: tuple[str, ...], targets_keys: tuple[str, ...] = ()
+    cfg: TrainConfig,
+    extract_keys: tuple[str, ...],
+    targets_keys: tuple[str, ...] = (),
+    graphs_key: str = "",
 ) -> str:
-    """The cache key of ``train(cfg, extract_keys, targets_keys)``, from the current code."""
-    upstream = _train_upstream(extract_keys, targets_keys)
+    """The cache key of ``train(cfg, extract_keys, targets_keys, graphs_key)``."""
+    upstream = _train_upstream(extract_keys, targets_keys, graphs_key)
     return runs.cache_key("train", cfg, runs.stage_code_hash("mcgnn.stages.train"), upstream)
 
 
-def _train_upstream(extract_keys: tuple[str, ...], targets_keys: tuple[str, ...]) -> str:
-    """The training run's upstream, as recorded: the extract keys, then any targets keys."""
+def _train_upstream(
+    extract_keys: tuple[str, ...], targets_keys: tuple[str, ...], graphs_key: str = ""
+) -> str:
+    """The training run's upstream, as recorded: extract keys, then targets, then graphs.
+
+    The targets keys and the graph table (E5) are added only when given, so
+    earlier keys are unchanged.
+    """
     if targets_keys and len(targets_keys) != len(extract_keys):
         raise ValueError("give one targets key per extract key")
     upstream = "+".join(extract_keys)
     if targets_keys:
         upstream += "|targets:" + "+".join(targets_keys)
+    if graphs_key:
+        upstream += "|graphs:" + graphs_key
     return upstream
 
 
@@ -579,7 +590,11 @@ def _train_upstream(extract_keys: tuple[str, ...], targets_keys: tuple[str, ...]
     memory=TRAIN_RES.memory_mb,
 )
 def train(
-    cfg: TrainConfig, extract_keys: tuple[str, ...], targets_keys: tuple[str, ...] = ()
+    cfg: TrainConfig,
+    extract_keys: tuple[str, ...],
+    targets_keys: tuple[str, ...] = (),
+    graphs_key: str = "",
+    res: Resources = TRAIN_RES,
 ) -> dict[str, Any]:
     """Stage 3 (GPU): train the behavioural-cloning policy on one or more extract results.
 
@@ -589,13 +604,17 @@ def train(
     ``targets_keys``, one per extract result in the same order, gives the
     grounded targets the fusion arms read (features/system2-graph); they are
     part of the key only when given, so earlier keys are unchanged.
+    ``graphs_key``: E5's arms: the graph table and text vectors Qwen's graphs
+    are read from (``modal_e5.e5_graphs``, under ``e5/graphs/<key>``).
+    ``res``: the resources the caller requested with ``with_options`` (for
+    the cost estimate; the defaults are this function's own).
     """
     import torch
 
     from mcgnn.stages import train as stage
 
-    upstream = _train_upstream(extract_keys, targets_keys)
-    key = train_key(cfg, extract_keys, targets_keys)
+    upstream = _train_upstream(extract_keys, targets_keys, graphs_key)
+    key = train_key(cfg, extract_keys, targets_keys, graphs_key)
     out = _result_dir(key)
     if (existing := runs.read_record(out)) is not None:
         return existing
@@ -623,9 +642,15 @@ def train(
         sources = [(*src, _result_dir(t)) for src, t in zip(sources, targets_keys, strict=True)]
     # Committed every epoch: a preempted run restarts on the same input and
     # resumes from work/state.pt instead of from scratch.
-    summary = stage.run(cfg, sources, out, torch.device(TRAIN_DEVICE), commit=volume.commit)
+    graphs = None
+    if graphs_key:
+        table = VOLUME_ROOT / "e5" / "graphs" / graphs_key
+        graphs = (table / "graphs.npz", table / "texts.npy")
+    summary = stage.run(
+        cfg, sources, out, torch.device(TRAIN_DEVICE), commit=volume.commit, graphs=graphs
+    )
     summary = {**summary, "encoder": encoder, "ticks_per_step": ticks, "extract_keys": extract_keys}
-    return _finish(key, "train", cfg, upstream, started, summary, TRAIN_RES, attempts)
+    return _finish(key, "train", cfg, upstream, started, summary, res, attempts)
 
 
 @app.function(

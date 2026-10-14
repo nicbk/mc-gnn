@@ -47,12 +47,34 @@ BULK = 192  # requests per batch in the throughput check
 ARGUMENT_EDGES = ("direction_of", "manner_of")  # in a command subgraph; every other edge is a link
 
 
-CHUNK = 100  # clips annotated together: one batch per call per tick, frames of these in memory
+# Clips annotated together are one batch per call per tick, and their frames are held in
+# memory: chunks are cut by frames, not clips. 12,000 frames (640×360×3 bytes each) are
+# about 8.3 GB of the annotation container's 32 GB, and about 500 recorded 4.8 s clips (or
+# 80 windows of 30 s): batches large enough for vLLM's throughput (stage 2 at 100 clips:
+# belief 0.17 s per call against 0.084 s in batches of 192).
+CHUNK_FRAMES = 12_000
 
 
 def clip_ids(sample_dir: Path) -> list[str]:
     """The sample's clip ids, in its order."""
     return [m["clip_id"] for m in json.loads((sample_dir / "sample.json").read_text())["clips"]]
+
+
+def chunks(sample_dir: Path, ids: list[str], max_frames: int = CHUNK_FRAMES) -> list[list[str]]:
+    """``ids`` cut, in order, into chunks of at most ``max_frames`` frames (one clip at least)."""
+    steps = {
+        m["clip_id"]: int(m["n_steps"])
+        for m in json.loads((sample_dir / "sample.json").read_text())["clips"]
+    }
+    out: list[list[str]] = []
+    frames = 0
+    for cid in ids:
+        if not out or frames + steps[cid] > max_frames:
+            out.append([])
+            frames = 0
+        out[-1].append(cid)
+        frames += steps[cid]
+    return out
 
 
 def load_clips(sample_dir: Path, only: list[str] | None = None) -> list[ClipInput]:
@@ -423,29 +445,42 @@ def run(
     engine: VllmEngine,
     period: int,
     compare_frames: tuple[int, ...] = (),
+    shard: int = 0,
+    n_shards: int = 1,
+    max_frames: int = CHUNK_FRAMES,
 ) -> dict[str, Any]:
-    """Annotate the sample, then measure bulk throughput; return the summary.
+    """Annotate the sample (or shard ``shard`` of ``n_shards``), then measure throughput.
 
     ``compare_frames``: footage calls with these other frame counts too, for
-    comparison (``annotate_clips``).
+    comparison (``annotate_clips``). A shard takes every ``n_shards``-th clip,
+    so shards on several GPUs share the work evenly. Returns the summary, with
+    the annotation's wall seconds per tick and the share of them the engine
+    was generating (``gpu_busy``; the rest is preparation the GPU waited on).
     """
     started = time.time()
-    ids = clip_ids(sample_dir)
+    ids = clip_ids(sample_dir)[shard::n_shards]
     rows: list[dict[str, Any]] = []
-    for at in range(0, len(ids), CHUNK):  # a chunk's frames are released before the next
-        clips = load_clips(sample_dir, ids[at : at + CHUNK])
+    done = 0
+    for chunk in chunks(sample_dir, ids, max_frames):  # a chunk's frames are freed before the next
+        clips = load_clips(sample_dir, chunk)
         rows += [r.to_json() for r in annotate_clips(clips, engine, period, compare_frames)]
-        print("CHUNK", at + len(clips), "of", len(ids), "clips", flush=True)
+        done += len(clips)
+        print("CHUNK", done, "of", len(ids), "clips", flush=True)
+    annotate_seconds = time.time() - started
     out_dir.mkdir(parents=True, exist_ok=True)
     with (out_dir / "records.jsonl").open("w") as f:
         for row in rows:
             f.write(json.dumps(row) + "\n")
     annotated = engine.stats_dict()
+    generating = sum(v["seconds"] for v in annotated.values())
     engine.stats.clear()
-    throughput(engine, load_clips(sample_dir, ids[:CHUNK]), period)
+    throughput(engine, load_clips(sample_dir, ids[:BULK]), period)
     return {
         "quality": summarise(rows),
         "calls": annotated,
         "bulk": engine.stats_dict(),
+        "annotate_seconds": round(annotate_seconds, 1),
+        "seconds_per_tick": round(annotate_seconds / max(len(rows), 1), 4),
+        "gpu_busy": round(generating / max(annotate_seconds, 1e-9), 3),
         "seconds": round(time.time() - started, 1),
     }

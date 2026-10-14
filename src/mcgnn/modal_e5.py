@@ -142,12 +142,18 @@ def e5_annotate(
     period: int = 5,
     decoding: str = "greedy",
     compare_frames: tuple[int, ...] = (),
+    shard: int = 0,
+    n_shards: int = 1,
 ) -> dict[str, Any]:
     """Annotate a sample with Qwen's graphs on vLLM (``mcgnn.stages.graph_annotate``).
 
     ``decoding``: a key of ``mcgnn.graphs.vllm_engine.DECODINGS``.
     ``compare_frames``: extra footage calls with these frame counts, for
-    comparison. Both are part of the key.
+    comparison. ``shard`` of ``n_shards``: this GPU's share of the clips
+    (every ``n_shards``-th), so several GPUs annotate one sample in
+    parallel. All are part of the key.
+
+        uv run modal run src/mcgnn/modal_e5.py::e5_annotate --sample-key <key> --decoding instruct
     """
     from mcgnn.graphs.vllm_engine import DECODINGS, VllmEngine
     from mcgnn.stages import graph_annotate
@@ -158,7 +164,7 @@ def e5_annotate(
         "model": SYSTEM2_MODEL, "revision": revision, "vllm": VLLM_VERSION, "period": period,
         "engine_code": runs.stage_code_hash("mcgnn.graphs.vllm_engine"),
         "decoding": decoding, "decoding_settings": asdict(DECODINGS[decoding]),
-        "compare_frames": list(compare_frames),
+        "compare_frames": list(compare_frames), "shard": shard, "n_shards": n_shards,
     }  # fmt: skip
     key = runs.cache_key(
         "e5_annotate", config, runs.stage_code_hash("mcgnn.stages.graph_annotate"), sample_key
@@ -174,8 +180,9 @@ def e5_annotate(
     loaded = time.time() - started
     print("LOADED", round(loaded, 1), "s", flush=True)
     summary = graph_annotate.run(
-        OUT_ROOT / "samples" / sample_key, out, engine, period, tuple(compare_frames)
-    )
+        OUT_ROOT / "samples" / sample_key, out, engine, period, tuple(compare_frames),
+        shard, n_shards,
+    )  # fmt: skip
     seconds = time.time() - started
     summary["load_seconds"] = round(loaded, 1)
     summary["cost_usd_est"] = costs.estimate_cost(

@@ -1013,3 +1013,66 @@ def test_a_walk_without_a_direction_is_read_as_walk_forward():
     commands, _ = cmd.parse_command_graph(answer.graph)
     assert sorted(c.phrase() for c in commands) == ["walk back", "walk forward"]  # c2 keeps back
     assert any("read as" in p for p in answer.graph.problems)
+
+
+def test_ticks_prepared_ahead_equal_ticks_prepared_one_by_one():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from mcgnn.graphs.annotate import _prefetched, _prepare_tick
+
+    def clip(name: str, n: int, menu_from: int) -> ClipInput:
+        def frame_at(step):
+            return _menu_frame() if step >= menu_from else np.full((360, 640, 3), step, np.uint8)
+
+        return ClipInput(
+            name, "Make a crafting table.", n, frame_at, lambda s: s >= menu_from, None
+        )
+
+    clips = [clip("a", 24, 6), clip("b", 12, 99), clip("c", 18, 0)]
+    scales = {c.clip_id: 1.0 for c in clips}
+    with ThreadPoolExecutor(1) as pool:  # ticks in order, so the scale chain is the same
+        serial = [_prepare_tick(clips, k * 5, 5, scales, pool) for k in range(5)]
+    ahead = [tick for _, tick in _prefetched(clips, 5, 5)]
+    for s, a in zip(serial, ahead, strict=True):
+        assert [c.clip_id for c in s.active] == [c.clip_id for c in a.active]
+        assert s.past_steps == a.past_steps
+        assert s.future_steps == a.future_steps
+        assert s.menus == a.menus
+        assert [[x.label for x in sl] for sl in s.slots] == [
+            [x.label for x in sl] for sl in a.slots
+        ]
+        for p, q in zip(s.past + s.future, a.past + a.future, strict=True):
+            assert all(np.array_equal(x, y) for x, y in zip(p, q, strict=True))
+
+
+def test_an_error_while_preparing_ahead_reaches_the_caller():
+    from mcgnn.graphs.annotate import _prefetched
+
+    def frame_at(step):
+        if step >= 11:  # tick 1's footage reaches step 10; tick 2's needs 11
+            raise OSError("clip file unreadable")
+        return np.zeros((360, 640, 3), np.uint8)
+
+    clip = ClipInput("x", "Kill a sheep.", 24, frame_at, lambda s: False, None)
+    seen: list[int] = []
+
+    def consume() -> None:
+        seen.extend(k for k, _ in _prefetched([clip], 5, 5))
+
+    with pytest.raises(OSError, match="unreadable"):
+        consume()
+    assert seen == [0, 1]  # the ticks before the failing one were delivered first
+
+
+def test_chunks_are_cut_by_frames_and_shards_split_clips_evenly(tmp_path):
+    from mcgnn.stages.graph_annotate import chunks
+
+    meta = [{"clip_id": f"c{i}", "n_steps": 24 if i % 4 else 150} for i in range(10)]
+    (tmp_path / "sample.json").write_text(json.dumps({"clips": meta}))
+    ids = [m["clip_id"] for m in meta]
+    cut = chunks(tmp_path, ids, max_frames=200)
+    assert [c for chunk in cut for c in chunk] == ids  # every clip once, in order
+    sizes = {m["clip_id"]: m["n_steps"] for m in meta}
+    assert all(sum(sizes[c] for c in chunk) <= 200 or len(chunk) == 1 for chunk in cut)
+    shards = [ids[s::3] for s in range(3)]
+    assert sorted(c for shard in shards for c in shard) == sorted(ids)

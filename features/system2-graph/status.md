@@ -1794,3 +1794,20 @@
     the old parse, so stage 3's gate check must re-parse stage 2's stored
     answers with the current parser (the raw answers are kept for this).
   - Tests: 212 pass.
+- **2026-10-14 (annotation speed-ups; built, free; not launched):**
+  - **Preparation ahead of the GPU** (`annotate._prefetched`): a background
+    thread prepares the next 2 ticks (frames, slots, close-ups) on 4
+    worker threads while the engine answers the current one. Inputs never
+    depend on the model's answers, so they are unchanged (tested against
+    serial preparation; an error in the thread reaches the caller).
+    Measured locally on 29 stage-2 clips: 100 ms per clip-tick serially,
+    32 ms with 4 workers.
+  - **Larger batches:** chunks cut by frames (`CHUNK_FRAMES` 12,000, about
+    8.3 GB): about 500 recorded clips per batch instead of 100.
+  - **Several GPUs:** `e5_annotate(shard, n_shards)` annotates every
+    n-th clip, part of the cache key, for parallel GPUs on one sample.
+  - **Measured in the summary:** `seconds_per_tick` (wall) and `gpu_busy`
+    (share of the annotation the engine was generating).
+  - **Next:** a speed check on stage 2's sample (one GPU, one chunk of
+    412 clips) to measure the real rate before stage 3 is costed.
+  - Tests: 215 pass.

@@ -39,6 +39,9 @@ chain stays in order.
 
 from __future__ import annotations
 
+import queue
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -50,7 +53,7 @@ from mcgnn.graphs.schema import keep_shown_slots
 from mcgnn.graphs.slots import Slot, hud_scale, slot_closeup
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     import numpy.typing as npt
 
@@ -224,6 +227,106 @@ class TickRecord:
         return row
 
 
+@dataclass
+class _TickInputs:
+    """Everything a tick's calls need that the model does not produce (prepared ahead)."""
+
+    active: list[ClipInput]
+    past_steps: list[list[int]]
+    future_steps: list[list[int]]
+    past: list[list[npt.NDArray[np.uint8]]]  # per clip: the belief call's frames, then close-up
+    future: list[list[npt.NDArray[np.uint8]]]  # per clip: the footage call's frames
+    slots: list[list[Slot]]
+    menus: list[bool]
+
+
+PREP_WORKERS = 4  # clips prepared in parallel (the annotation container's CPU cores)
+PREFETCH_TICKS = 2  # ticks prepared ahead of the one the model is answering
+
+
+def _prepare_tick(
+    clips: list[ClipInput], step: int, period: int, scales: dict[str, float], pool: Any
+) -> _TickInputs:
+    """A tick's images for every clip still running at ``step``; updates ``scales``.
+
+    Each clip's work (decoding its frames on first use, finding slots,
+    drawing the close-up) runs on ``pool``; a clip's scale is only read and
+    written by its own task, and ticks are prepared in order, so the
+    per-clip chain of hotbar scales is the same as preparing serially.
+    """
+    active = [c for c in clips if step < c.n_steps]
+    past_steps = [watch_frame_steps(step, period) for _ in active]
+    future_steps = [future_frame_steps(step, period, c.n_steps) for c in active]
+
+    def one(i: int) -> tuple[list[npt.NDArray[np.uint8]], list[Slot], float, bool, list]:
+        clip, steps = active[i], past_steps[i]
+        if max(steps) > step:  # the causal calls never see a frame after the tick
+            raise AssertionError(f"{clip.clip_id}: frame after step {step} requested")
+        # frames, then the lettered close-up (menu or hotbar)
+        images, lettered, scale = causal_images(clip, steps, scales[clip.clip_id])
+        future = [clip.frame_at(s) for s in future_steps[i]]  # footage: frames only
+        return images, lettered, scale, clip.menu_open(steps[-1]), future
+
+    results = list(pool.map(one, range(len(active))))  # in clip order
+    for clip, (_, _, scale, _, _) in zip(active, results, strict=True):
+        scales[clip.clip_id] = scale
+    return _TickInputs(
+        active,
+        past_steps,
+        future_steps,
+        [r[0] for r in results],
+        [r[4] for r in results],
+        [r[1] for r in results],
+        [r[3] for r in results],
+    )
+
+
+def _prefetched(
+    clips: list[ClipInput], period: int, n_ticks: int
+) -> Iterator[tuple[int, _TickInputs]]:
+    """``(k, inputs)`` for ticks ``0 … n_ticks - 1``, prepared ``PREFETCH_TICKS`` ahead.
+
+    A background thread prepares the next ticks while the caller has the
+    model answer the current one (stage 2: the GPU waited on this CPU work
+    about 28% of the time). Inputs depend only on frames, never on the
+    model's answers, so preparing ahead changes nothing in them. An
+    exception in the thread is raised here, at the tick it belongs to.
+    """
+    scales = {c.clip_id: 1.0 for c in clips}  # the hotbar's GUI scale, measured as frames come
+    ready: queue.Queue[tuple[int, _TickInputs | BaseException]] = queue.Queue(PREFETCH_TICKS)
+    stop = threading.Event()
+
+    def produce() -> None:
+        with ThreadPoolExecutor(PREP_WORKERS) as pool:
+            for k in range(n_ticks):
+                if stop.is_set():
+                    return
+                try:
+                    item: _TickInputs | BaseException = _prepare_tick(
+                        clips, k * period, period, scales, pool
+                    )
+                except BaseException as error:  # handed to the consumer, then stop
+                    ready.put((k, error))
+                    return
+                ready.put((k, item))
+
+    thread = threading.Thread(target=produce, daemon=True)
+    thread.start()
+    try:
+        for _ in range(n_ticks):
+            k, item = ready.get()
+            if isinstance(item, BaseException):
+                raise item
+            yield k, item
+    finally:
+        stop.set()
+        while thread.is_alive():  # unblock a producer waiting on a full queue
+            try:
+                ready.get_nowait()
+            except queue.Empty:
+                thread.join(timeout=0.1)
+
+
 def annotate_clips(
     clips: list[ClipInput],
     engine: Engine,
@@ -232,39 +335,26 @@ def annotate_clips(
 ) -> list[TickRecord]:
     """Annotate every tick of every clip, in lockstep; records in tick order.
 
+    The images of upcoming ticks are prepared in the background
+    (``_prefetched``) while the engine answers the current tick.
     ``compare_frames``: extra footage calls with these frame counts, stored
     on each record for comparison only (never the training commands).
     """
     memories = {c.clip_id: first_memory(c.task) for c in clips}
-    scales = {c.clip_id: 1.0 for c in clips}  # the hotbar's GUI scale, measured as frames come
     records: list[TickRecord] = []
     n_ticks = max((c.n_steps + period - 1) // period for c in clips) if clips else 0
-    for k in range(n_ticks):
+    for k, tick in _prefetched(clips, period, n_ticks):
         step = k * period
-        active = [c for c in clips if step < c.n_steps]
-        past_steps = [watch_frame_steps(step, period) for _ in active]
-        future_steps = [future_frame_steps(step, period, c.n_steps) for c in active]
-        past, future, slots, menus = [], [], [], []
-        for clip, steps, ahead in zip(active, past_steps, future_steps, strict=True):
-            if max(steps) > step:  # the causal calls never see a frame after the tick
-                raise AssertionError(f"{clip.clip_id}: frame after step {step} requested")
-            # frames, then the lettered close-up (menu or hotbar)
-            images, lettered, scales[clip.clip_id] = causal_images(
-                clip, steps, scales[clip.clip_id]
-            )
-            past.append(images)
-            slots.append(lettered)
-            menus.append(clip.menu_open(steps[-1]))
-            future.append([clip.frame_at(s) for s in ahead])  # footage: frames only
+        active = tick.active
         tasks = [c.task for c in active]
         memory_in = [memories[c.clip_id] for c in active]
-        beliefs = engine.beliefs(past, tasks, memory_in)
-        for belief, lettered in zip(beliefs, slots, strict=True):
+        beliefs = engine.beliefs(tick.past, tasks, memory_in)
+        for belief, lettered in zip(beliefs, tick.slots, strict=True):
             keep_shown_slots(belief.graph, {s.label for s in lettered})
         graphs = [b.graph for b in beliefs]
         # The footage call gets the labels as the game's record (user, 2026-10-13).
         game_records = [c.labels.ticks[k] if c.labels is not None else None for c in active]
-        written = engine.commands(tasks, graphs, future, "footage", records=game_records)
+        written = engine.commands(tasks, graphs, tick.future, "footage", records=game_records)
         compared: dict[int, list[CommandAnswer]] = {}
         for n in compare_frames:
             fewer = [
@@ -286,14 +376,14 @@ def annotate_clips(
                     clip.source,
                     clip.task,
                     step,
-                    past_steps[i],
-                    future_steps[i],
+                    tick.past_steps[i],
+                    tick.future_steps[i],
                     memory_in[i],
                     beliefs[i],
                     written[i],
                     clip.labels.ticks[k] if clip.labels is not None else None,
-                    slots[i],
-                    menus[i],
+                    tick.slots[i],
+                    tick.menus[i],
                     {n: answers[i] for n, answers in compared.items()},
                 )
             )

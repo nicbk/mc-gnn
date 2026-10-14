@@ -2604,3 +2604,31 @@
       the fixed worlds' 70–100 s);
     - on sheep, "walk" or "jump" chosen before or between attacks, not
       "attack" on nearly every tick.
+- **2026-10-14 (third smoke run result; about $1.14 recorded):** key
+  `ef05346e…`, 575 s. New wording ("get even closer than seems close
+  enough"); each trial in its own world (new worlds, so no trial-by-trial
+  comparison with runs 1–2).
+  - **Varied worlds work:** all three launched and ran; trial times (zombie
+    178 s, sheep 388 s, crafting 399 s) are in line with the fixed world's,
+    so there is no visible launch cost.
+  - **Outcomes (one trial each):**
+    - zombie killed at tick 173 (within the published 300);
+    - sheep not killed by 600;
+    - crafting table not made by 600.
+  - **Qwen's choices now include moving closer:**
+    - on zombie, "walk forward" on 4 of 9 ticks, between attacks (run 2: 1
+      of 6);
+    - on sheep, "walk forward" with or before attack on the first 3 ticks
+      and 3 later ticks (run 2: 1 of 30).
+  - **Sheep video:** the agent walked up to the sheep and hit it repeatedly
+    (it flashes red at steps 40–65, the first hits in any smoke run). The
+    sheep fled to the right at about step 70. The agent did not follow:
+    Qwen kept "attack" ("has been hit, continue hitting"), and System 1 dug
+    into the dirt wall in front for the rest of the episode.
+    - Several hits without a kill (a sheep has 8 health; a full diamond-sword
+      hit does 7) suggests attacks landing with the attack cooldown not
+      recharged (attack held every tick). Not verified.
+  - **Crafting:** the planks were not placed. Qwen's memory named an "iron
+    ingot in slot S" that the inventory did not hold (a misread).
+  - **Validity:** belief 67 of 69, choose 69 of 69; no errors.
+  - **Usage:** about $91.4 against the $92.50 limit (user).

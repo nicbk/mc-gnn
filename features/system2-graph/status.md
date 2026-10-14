@@ -2490,3 +2490,39 @@
   $1–1.5, at most about $3.2):** 19:43 UTC at `04187ed`, `e5_evaluate
   --arm qwen_gcn --trials 1 --workers 3 --videos 1 --minutes 30`. Expected
   outputs are in the entry above.
+- **2026-10-14 (E5 evaluation smoke run result; app
+  `ap-Z6Zwvh827O5o5fJS5CWyns`, about $1.02 recorded):** key `5682dfdd…`,
+  arm C, one trial per task, 3 workers.
+  - **Plumbing, against the expected outputs: all met.**
+    - Qwen loaded in 152 s; the evaluation script found its container by ID
+      and the code fingerprints matched.
+    - A tick every 5 steps in every trial; the slots were batched together
+      (belief batches of 3).
+    - Belief answers valid 40 of 41; choose answers valid 40 of 41 (one cut
+      off at 1,000 tokens, its graph too long).
+    - A task node on 40 of 41 ticks.
+    - The crafting trial reports a menu on all 20 ticks with 45–46 slots
+      lettered: the simulator's `isGuiOpen` arrives.
+    - Ticks took about 5–7 s at batch 3 (belief about 3 s, choose 2–4 s).
+    - No errors or retries. Starting inventories as specified (diamond
+      sword; 24 oak planks).
+    - 10 strings were new to training's text table.
+  - **Outcomes (one trial each, not evidence):**
+    - Zombie (held out) killed at tick 106: the agent turned, approached
+      and hit (video).
+    - Sheep not killed by 300.
+    - Crafting table not made by 400: planks were placed in the grid, but
+      the table was not taken.
+  - **Behaviour to watch (expected output not met on sheep):** the choose
+    call picked "attack" on 14 of 15 sheep ticks. The sheep stood on a
+    ledge 2–3 blocks up (video). Qwen never chose to walk or jump toward it,
+    and its memory stalled ("still alive, I have not swung yet").
+    - This is the stage-1 pattern ("attack" nearly every second) that the
+      history wording was meant to curb.
+    - On the zombie, "attack" was right (it was close).
+    - On crafting, mostly "click" with one cursor move.
+    - Tick 0 of the sheep trial named a "stone sword in slot I" (it was a
+      diamond sword in A); corrected from tick 5.
+    - These are System 2's choices, the same for every arm.
+  - **Cost:** 509 s; Qwen's container 488 s, about $0.74; the evaluation
+    container about $0.27. Spend about $89.1 by the dashboard's reckoning.

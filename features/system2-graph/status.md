@@ -1876,3 +1876,23 @@
     answers pass the gate (footage links lost 16.5% → 7.1%). Tests: 235.
   - **Cost:** the user requires the full annotation to be inexpensive,
     since it may run more than once (now about $18 per pass).
+- **2026-10-14 (regression check of the speed-ups; user request; free):**
+  - **Where the dropped footage routing came from:** the routing build
+    (`5f34004`) let the belief parser accept "vision" and "action" as edge
+    ends but not the footage-call parser, so the footage call's routing
+    edges were dropped from the start; the speed-ups (`5f23fa1`) touched
+    only the annotation loop, the stage runner and the Modal entry point,
+    not the parsers, prompts, schema or assembly. Fixed in `7f8bee6`.
+  - **Check:** the annotation run before the speed-ups (`f043d7a`), after
+    them (`5f23fa1`) and at HEAD (`7f8bee6`), each from its own checkout,
+    on 29 real stage-2 clips with a deterministic fake engine answering
+    from a hash of every input it receives (images, task, memory, belief
+    graph, game record). Before and after the speed-ups: **identical**
+    records (145). At HEAD the only difference is the intended one: the
+    footage graph's vision → command edge is kept (145 rows); belief
+    graphs, memories, slots and commands are unchanged.
+  - **Audit** of deletions in the graph code since the routing build:
+    `assemble.py` unchanged, `legibility.py` unchanged since written; the
+    only removed definitions are the old `load_clips(sample_dir)` (now
+    with an optional clip list) and `train_against_eval` (removed with
+    the evaluation-time choice, the user's decision of 2026-10-13).

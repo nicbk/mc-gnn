@@ -1747,3 +1747,37 @@
     rates; `kill_targets_on_slots` around 13% of ticks.
   - **Stop if:** no model load by 12 min, an OOM or traceback, the first
     belief batch mostly cut off or invalid, or the sample job past 25 min.
+- **2026-10-13 (stage 2 result; app `ap-KhBRTVTdQmJlEOKcflmCma`, 23:27–23:57
+  UTC, stopped; sample `def228664e801284`, annotations `af9d7fc6ae1a2c18`):**
+  - **Cost** about $1.55: annotation $1.45 (Modal's estimate, 1,046 s
+    with a 142 s load), sample $0.05 (598 s on CPU), coordinator cents.
+    Spend so far about $50.5. My estimate was $1.2: the annotation ran at
+    0.44 s per tick (estimated 0.25), with the GPU busy 72% of the time
+    (CPU image preparation between batches) and batches of 100 slower per
+    call than the throughput check's 192 (belief 0.17 against 0.084 s,
+    footage 0.146 against 0.095 s). At this path's rate the full
+    annotation would cost about $27; the projection printed ($10.90)
+    assumes the throughput check's rate.
+  - **Gate: FAILED** on 2 of 13 levels (stage 3 stays blocked):
+    footage follows forward 0.849 (≥ 0.85) and recorded directions lost
+    10.2% (149 of 1,461; ≤ 8%). Passed: belief valid 0.958, footage valid
+    0.999, camera left/right 0.919, up/down 0.918, attack 0.871, use 0.898,
+    jump 0.953, inventory 0.968, belief edges lost 1.1%, footage links lost
+    15.0% (at its bound), vision edges on 96% of ticks.
+  - **One cause for both failures:** the footage call writes "walk" without
+    its direction: 121 of the 149 lost directions are bare "walk" (turn
+    camera 20 of 692, move cursor 8 of 224), and 109 of the misses on the
+    forward channel are a bare "walk" where the player walked forward. In
+    42 such ticks the answer has no format problem at all: Qwen takes
+    "walk" to mean forward. Stage 1's clips showed 5.4% lost; on held-out
+    clips it is 10.2%.
+  - **Tracked:** mobs given a slot 157 of 2,060 ticks (7.6%); slot nodes
+    595; controller nodes declared 389 (read correctly); 15 slots named
+    that were not shown.
+  - **Recorded against simulator** (same task): sheep 300 recorded ticks
+    against 30 rollout ticks, crafting table 200 against 30; validity
+    0.97/1.0 and 0.955/0.967; median 6 nodes in each but the crafting
+    rollouts' 6 against 7; node-type shares within a few points (rollouts:
+    slightly more "slot" nodes on sheep, more locations on crafting).
+  - **Review:** 30 random ticks rendered (`--random 30`, seed 0) for the
+    user.

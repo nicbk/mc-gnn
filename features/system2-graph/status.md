@@ -2118,4 +2118,33 @@
     set the bound), i.e. 2% more vision routing. Belief answers valid
     0.951 (JSON 0.966 / 0.958; allowed ≥ 0.946); tracking within 0.02 of
     JSON on every action.
+- **2026-10-14 (System 1 dry run, part 1: data contract on stage 2; free):**
+  - **Built:** `graphs/tensors.py` (annotation rows → assembled System 1
+    graphs packed as flat arrays with offsets; one table of distinct texts
+    for the encoder; `step_ticks`: each decision step's held graph, an
+    invalid answer holding the clip's previous valid graph as evaluation
+    does) and `graphs/batch.py` (a batch of steps → one disjoint graph with
+    global indices, as PyTorch Geometric takes; vision links expanded to
+    patch → node edges on the GPU). Tests: `tests/test_graph_tensors.py`.
+  - **Checked against the extraction's own labels** (the 12 shards'
+    `labels.npz`, downloaded, 0.4 MB each): all 400 recorded stage-2
+    clips are in the extraction, none is a validation clip, and each
+    clip's ticks are exactly its steps 0, 5, … below its step count (22
+    or 24). 9,596 decision steps map to a graph; 35 (0.4%) have none, the
+    clip's first answer being invalid.
+  - **Sizes:** 2,060 ticks → 20,331 nodes (9.9 per tick), 18,293 edges
+    among them, 7,721 vision links, 12,053 action links (5,951 of them the
+    readout fallback, 4,080 command heads, 2,000 Qwen's own), 2,552 slot
+    links; 2,044 distinct texts to embed. A batch of 64 windows × 16 steps
+    collates in 0.056 s (10,076 nodes; 2.15 M patch → node edges, built on
+    the GPU).
+  - **Quality notes:** 598 nodes (3%) have the type "slot" although the
+    prompt says a slot is never a node; kept as written (soft schema).
+  - **Correction:** the extraction holds **1,371 validation clips** (of
+    11,534), not about 650: annotating them adds about 6,900 ticks, about
+    $2.4 at the H100 rate.
+  - **Not yet done:** the text encoder over the table, and the overfit of
+    one batch with the real DINOv3 features, which needs System 1's graph
+    module (plan step 5) and a small Modal job (features stay on the
+    volume).
 

@@ -116,7 +116,8 @@ decision).
 | Stage 2: 300–500 clips; statistics against thresholds, 30 random graphs reviewed, recorded clips against simulator frames | user (the plan) | built (`graph_sample.STAGE2_GROUPS`: about 400 clips stage 1 did not use, and 12 rollouts from two other runs; `modal_e5.e5_stage2`; `scripts/review_graphs.py --random 30`); not run |
 | The stage-2 gate: pass levels fixed before stage 2 runs; stage 3 refuses to start unless stage 2's summary passes them all | AGENTS.md rule; the levels are the agent's, awaiting review | built (`stages/graph_gate.py`); stage 3's refusal is built with stage 3 |
 | Stage 3: full annotation, cached per clip, resumable, starting only if stage 2's record passes | user (the plan) | not built |
-| Clip length: keep GameWAM's 4.8 s event clips and add a few hundred 30 s windows from the raw VPT segments, for multi-step tasks where memory and subgoals matter | user (option 3 of e5-design.md, "Window length") | not built |
+| Clip length: keep GameWAM's 4.8 s event clips and add a few hundred 30 s windows from the raw VPT segments, for multi-step tasks where memory and subgoals matter | user (option 3 of e5-design.md, "Window length") | cutter built and verified (`data/vpt_windows`); the stage choosing and storing the windows not built |
+| A window is 600 frames in GameWAM's frame space (idle frames skipped, as GameWAM's converter does), ending where the GameWAM clip ends; written in GameWAM's own format so pack, extract and labels take it unchanged | agent's interpretation of "30 s", awaiting the user | built; checked against GameWAM's own files on 17 clips (exact actions and state; frames within re-encode noise) |
 | Every training run records the quantity of data and what it covers (clips, decision steps and hours, by event family and event, training and validation), next to its training time, GPU and cost, so architectures and prior approaches are compared at a known amount of data and compute | user | built (`mcgnn/data_card.py`, in the train stage's metrics) |
 
 ## System 1 (not built)
@@ -202,6 +203,11 @@ or the measure.
   ≥ 0.98, each action channel ≥ 0.85, recorded directions lost ≤ 8%,
   belief edges lost ≤ 2%, footage links lost ≤ 15%, vision edges on ≥ 90%
   of ticks). Mobs given a slot are tracked, not gated (user).
+- **Windows** (`data/vpt_windows`): ids `7xx-w30-<episode>` (the source
+  clip's episode index); video re-encoded with libx264 CRF 18 (as
+  GameWAM); a window shorter than 600 frames where the segment starts
+  sooner; GameWAM's event-key list and VPT's cursor sprite vendored with
+  their sources and licences (Apache-2.0, MIT).
 - **Engine:** per-call token limits (belief 1200, commands 1000, thinking
   +3000); one sampling seed (0) for every request; model length 6144;
   bfloat16.

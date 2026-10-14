@@ -1843,3 +1843,24 @@
     edges belong to the belief call), 365 are argument or command ids
     never declared, 13 other. Without the controller-node edges the loss
     is 7.7%.
+- **2026-10-14 (30 s window cutter; built by a subagent, reviewed; free):**
+  - `mcgnn.data.vpt_windows` cuts a window from a raw VPT 7.x segment
+    (streamed by byte ranges) ending at a GameWAM clip, converts the
+    per-tick JSONL to GameWAM's 22-value action and 6-value state with
+    GameWAM's own rules (from its code, github.com/yunncheng/GameWAM,
+    Apache-2.0), skips idle frames as GameWAM's converter does, draws the
+    menu cursor as VPT does, and writes GameWAM's parquet and MP4 format.
+  - **Checked against GameWAM's own files** (`scripts/check_vpt_windows.py`):
+    the subagent's 15 clips from 13 players, and 2 more chosen by the
+    orchestrator that the subagent never used (7xx-012345, 7xx-064000):
+    actions, state, validity and padding exactly equal on all 17; frames
+    within re-encode noise (mean absolute difference 0.9–3.1 per 255,
+    clearly worse one frame off, so aligned); the extract stage's
+    `_decode_clip` gives equal buttons, camera and menu flags.
+  - Download per window: median 34 MB (6–83), 7–98 s on CPU; no segment
+    missing among the 17.
+  - **Proposal awaiting the user:** "30 s" read as 600 frames in GameWAM's
+    frame space (e5-design.md, "Window length").
+  - **Not built:** the stage that chooses the few hundred clips, cuts their
+    windows (assets must ship to Modal: the default packaging may copy
+    only .py files) and adds them to the packs. Tests: 234 pass.

@@ -385,6 +385,19 @@ whether longer recordings could be used.
      tasks (crafting chains, obsidian) where memory and subgoals matter
      (a few dollars).
 
+**Window cutting (built 2026-10-14; one interpretation awaits the user).**
+GameWAM's clips are not contiguous raw frames: its converter
+(github.com/yunncheng/GameWAM, `--skip_null_actions --win_len 96 --bias 8`)
+drops idle frames (no key, button or mouse movement for 3 frames) before
+cutting, so a clip's 96 frames span more raw frames. A window that must end
+in GameWAM's clip therefore lives in the same frame space.
+**Proposal (agent's reading of "30 s", awaiting the user):** a window is the
+600 kept frames ending where the GameWAM clip ends (607–802 raw frames in
+the checks, idle frames skipped), its start trimmed so its decision steps
+fall on the clip's, and shorter when the segment starts sooner (one check
+gave 144 frames). The cutter (`mcgnn.data.vpt_windows`) writes GameWAM's own
+parquet and MP4 format, so pack, extract and labels take windows unchanged.
+
 ## Full annotation: cost estimate (2026-10-13)
 
 From stage 1's greedy run (H100, batches of 192; status.md):

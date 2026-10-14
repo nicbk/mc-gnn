@@ -1896,3 +1896,40 @@
     only removed definitions are the old `load_clips(sample_dir)` (now
     with an optional clip list) and `train_against_eval` (removed with
     the evaluation-time choice, the user's decision of 2026-10-13).
+- **2026-10-14 (user instructions before compacting; nothing launched):**
+  - **Speed-ups by behaviour** (the user: mark which do not change
+    functionality):
+    - *Behaviour-preserving, no quality test needed:* preparing ticks ahead
+      in a background thread on a worker pool (`annotate._prefetched`;
+      inputs proven identical to serial preparation, and the whole
+      annotation identical before and after on 29 real clips with a
+      deterministic engine); sharding clips across GPUs (`e5_annotate`
+      `shard`/`n_shards`: each clip annotated exactly as alone); the
+      per-clip compressed storage and lazy loading.
+    - *Same behaviour in distribution, not bit for bit:* batches cut by
+      frames (about 500 clips instead of 100). The prompts and settings
+      are unchanged, but vLLM's numerics can differ slightly with batch
+      composition, so sampled answers are not token-identical across batch
+      sizes; the speed check's gate and statistics matched stage 2's within
+      run-to-run noise.
+    - *Behaviour-changing:* the compact answer format (what Qwen writes).
+  - **Plan for the compact format (user):** keep the JSON format as the
+    preserved baseline; add the compact format beside it as an option
+    (part of the cache key, JSON stays the default); then:
+    1. free: convert the speed check's 2,060 stored belief and 2,060 footage
+       answers mechanically to lines and read them with the new reader:
+       every graph must equal the JSON reader's;
+    2. paid (about $0.5, needs the user's go-ahead): annotate the same 412
+       stage-2 clips (sample `def228664e801284`) in the compact format and
+       compare with the JSON run `dc53f78a9c49fbdc`, with criteria written
+       down before launch (every gate level passes; nodes and edges per tick
+       within about 10%; routing and slot naming within the noise seen
+       between stage 2 and the speed check; footage tracking per channel
+       within 0.02; 30 random ticks side by side for the user);
+    3. only if it passes does the full annotation use it.
+  - **Field format:** pipe-separated lines (`n1 | subgoal | kill sheep`,
+    `n1 | targets | n2`, sections NODES / EDGES / MEMORY): 43% of JSON's
+    output tokens on 300 real answers (belief 403 → 190, footage 237 → 83);
+    a full pass about $10–11 instead of about $18.
+  - **Still waiting on the user:** the project's new cost cap (estimate
+    $100–135); E5's acceptance criteria.

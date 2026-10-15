@@ -720,7 +720,11 @@ E5_GRAPH_LAYERS = {"qwen_dense": 4, "qwen_transformer": 4, "qwen_gcn": 4}
 # The graph tables of the structure tests' views (graphs.views; user, 2026-10-15), built from
 # stage 3's annotation (the same rows as E5_GRAPHS) by ``e5_train`` on first need. Listed
 # here once built (status.md), so evaluation reads the table its arm was trained on.
-E5_VIEW_GRAPHS: dict[str, str] = {"full": E5_GRAPHS}
+E5_VIEW_GRAPHS: dict[str, str] = {
+    "full": E5_GRAPHS,
+    "phrases": "ede6dd585fab039a",
+    "commands": "fb5c795a928f7381",
+}
 
 
 def split_arm(spec: str) -> tuple[str, str]:

@@ -2891,3 +2891,36 @@
     parameter count.
   - Its evaluation launched automatically at 04:49 UTC (app
     `ap-xJDVU1Z3uCn4uTbveT0ku7`).
+- **2026-10-15 (arm A's full evaluation; A against B on the same 90
+  worlds):** app `ap-xJDVU1Z3uCn4uTbveT0ku7`, key `ff72c14a…`, 91 min,
+  about $9.70 recorded.
+  - Run health: no errors, retries or tick errors.
+  - The traceback at the end is vLLM's shutdown when the app stopped (as
+    in every run).
+  - **Within 600 ticks (Wilson 95%; paired exact McNemar on the same
+    worlds):**
+
+    | Task | A (plain transformer) | B (graph transformer) | only A / only B | p |
+    |---|---|---|---|---|
+    | sheep | 12/30 (0.25–0.58) | 17/30 (0.39–0.73) | 4 / 9 | 0.27 |
+    | zombie (held out) | 7/30 (0.12–0.41) | 15/30 (0.33–0.67) | 3 / 11 | 0.057 |
+    | crafting table | 0/30 (0–0.11) | 1/30 (0.01–0.17) | 0 / 1 | 1.0 |
+    | all three | 19/90 | 33/90 | 7 / 21 | 0.013 |
+
+  - **Within the published caps:**
+    - sheep A 8/30 against B 15/30 (2 / 9, p = 0.065);
+    - zombie A 7/30 against B 8/30 (4 / 5, p = 1.0);
+    - crafting 0 against 0.
+  - **Reading:**
+    - B, with Qwen's graph structure, beat A, a plain transformer with the
+      same parameters over the same nodes, on every task. B succeeded on
+      21 worlds where A failed; the reverse happened on 7.
+    - The per-task differences are not significant at 0.05 on their own;
+      pooled over the three tasks they are (p = 0.013). The pooled test
+      was not fixed in advance.
+    - B's zombie advantage comes after tick 300; within the cap the two
+      are level.
+    - One training seed per arm and one evaluation. acceptance.md's
+      structure claim asks for a margin beyond the spread over at least 2
+      seeds, so this is preliminary evidence for structure, not the claim.
+  - **Spend:** about $128.4 by the recorded estimates, of the $135 cap.

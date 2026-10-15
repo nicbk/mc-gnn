@@ -2875,3 +2875,19 @@
   - **Budget:** about $115.5 spent by the recorded estimates; about $130
     after these two runs, against the $135 cap. Arm C at 4 rounds and its
     evaluation (about $14) would not fit without raising the cap.
+- **2026-10-15 (arm A trained, parameter-matched to B; about $3.20):** key
+  `2a143a4f…`.
+  - Data as before: 10,119 training clips, 1,390 validation, 325 zombie
+    clips held out.
+  - Time: load 159 s; training 1,676 s (about 140 s per epoch, half of B's
+    at 4 rounds).
+  - Validation loss by epoch: 6.74, 6.51, 6.38, 6.36, 6.23, 6.21, 6.11,
+    6.05, 6.01, 6.03, 5.97, 5.94 (best 5.938 at the last epoch, still
+    falling).
+  - Best validation losses so far: B at 4 rounds 5.577, B at 2 rounds
+    5.690, C at 2 rounds 5.722.
+  - Leaky (validation graphs carry hindsight commands), so not evidence of
+    the better policy. A fits the same graphs less well at the same
+    parameter count.
+  - Its evaluation launched automatically at 04:49 UTC (app
+    `ap-xJDVU1Z3uCn4uTbveT0ku7`).

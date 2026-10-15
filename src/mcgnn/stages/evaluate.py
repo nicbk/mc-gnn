@@ -164,9 +164,15 @@ def _live_graphs(cfg: EvalConfig, service: Any, graphs_dir: Path, device: torch.
     def answer(inputs: list[live.TickInput]) -> list[Any]:
         return live.decode_answers(service(live.encode_inputs(inputs)))
 
+    # The view of Qwen's graphs the policy was trained on (``PolicyConfig.graph_view``); the
+    # training table of that view seeds the text vectors (a phrase of the "phrases" view
+    # gets exactly its trained vector; an unseen one is embedded the same way).
     table = GraphTable.load(graphs_dir / "graphs.npz")
     vectors = TextVectors(table.texts, np.load(graphs_dir / "texts.npy"))
-    return LiveGraphs(answer, vectors, cfg.system2_period_steps, device, cfg.system2_history_ticks)
+    return LiveGraphs(
+        answer, vectors, cfg.system2_period_steps, device, cfg.system2_history_ticks,
+        view=table.view,
+    )  # fmt: skip
 
 
 def run(

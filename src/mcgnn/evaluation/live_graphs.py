@@ -53,12 +53,18 @@ class LiveGraphs:
         period: int,
         device: torch.device,
         history_ticks: int = HISTORY_TICKS,
+        view: str = "full",
     ):
-        """``answer``: Qwen's tick (module docstring); ``vectors``: the run's text vectors."""
+        """``answer``: Qwen's tick (module docstring); ``vectors``: the run's text vectors.
+
+        ``view``: the part of each graph the policy reads (``graphs.views``), the
+        one it was trained on (``PolicyConfig.graph_view``; the agent checks).
+        """
         self.answer = answer
         self.vectors = vectors
         self.period = period
         self.history_ticks = history_ticks  # the choose call's history (``LiveEpisode``)
+        self.view = view
         self.device = device
         self.episodes: dict[int, LiveEpisode] = {}
         self._texts: dict[int, torch.Tensor] = {}  # per slot: its table's text vectors
@@ -69,8 +75,9 @@ class LiveGraphs:
     def start(self, slot: int, event_key: str, episode_id: str) -> None:
         """A new episode in ``slot``: Qwen starts from the first memory."""
         self.episodes[slot] = LiveEpisode(
-            episode_id, task_sentence(event_key), self.period, self.history_ticks
-        )
+            episode_id, task_sentence(event_key), self.period, self.history_ticks,
+            view=self.view,
+        )  # fmt: skip
         self._texts.pop(slot, None)
 
     def observe(

@@ -197,6 +197,9 @@ class Agent:
         self.qwen = self.cfg.fusion in QWEN_ARMS
         if self.qwen != (live is not None):
             raise ValueError(f"fusion {self.cfg.fusion!r} and live graphs {live} do not fit")
+        if live is not None and live.view != self.cfg.graph_view:
+            raise ValueError(f"live graphs give the {live.view!r} view, the checkpoint was "
+                             f"trained on {self.cfg.graph_view!r}")  # fmt: skip
         if self.qwen and pointer is not None:
             raise ValueError("an E5 checkpoint reads Qwen's graphs, not a pointer's targets")
         self.live = live

@@ -37,6 +37,7 @@ import numpy.typing as npt
 from mcgnn.graphs.assemble import assemble
 from mcgnn.graphs.schema import Graph
 from mcgnn.graphs.slots import Slot
+from mcgnn.graphs.views import view as graph_view
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -85,6 +86,7 @@ class GraphTable:
     slot_node: Int
     slot_patch_ptr: Int
     slot_patches: Int
+    view: str = "full"  # the part of each tick's graph packed (``graphs.views``)
 
     @cached_property
     def clip_rows(self) -> dict[str, list[int]]:
@@ -129,6 +131,7 @@ class GraphTable:
             values: dict[str, Any] = {name: z[name] for name in z.files}
         values["texts"] = [str(t) for t in values["texts"]]
         values["clip_ids"] = [str(c) for c in values["clip_ids"]]
+        values["view"] = str(values.get("view", "full"))  # tables saved before views: full
         return cls(**values)
 
 
@@ -142,11 +145,12 @@ class _Texts:
         return self.index.setdefault(text, len(self.index))
 
 
-def build(rows: Iterable[dict[str, Any]]) -> GraphTable:
+def build(rows: Iterable[dict[str, Any]], view: str = "full") -> GraphTable:
     """Assemble and pack annotation rows (``TickRecord.to_json``), sorted by (clip, step).
 
     The footage subgraph is the training commands (``row["written"]``); the
-    slots are the tick's own (``row["slots"]``, frame pixels).
+    slots are the tick's own (``row["slots"]``, frame pixels). ``view``: which
+    part of each tick's graph System 1 reads (``graphs.views.GRAPH_VIEWS``).
     """
     ordered = sorted(rows, key=lambda r: (r["clip_id"], r["step"]))
     texts = _Texts()
@@ -160,7 +164,9 @@ def build(rows: Iterable[dict[str, Any]]) -> GraphTable:
     ptrs: dict[str, list[int]] = {k: [0] for k in ("node", "edge", "vision", "action", "slot")}
     slot_patch_ptr = [0]
     for row in ordered:
-        beliefs, commands = Graph.from_json(row["belief"]), Graph.from_json(row["written"])
+        beliefs, commands = graph_view(
+            Graph.from_json(row["belief"]), Graph.from_json(row["written"]), view
+        )
         slots = [Slot(label, x, y, size) for label, x, y, size in row["slots"]]
         g = assemble(beliefs, commands, slots, FRAME_WIDTH, FRAME_HEIGHT)
         n_beliefs = len(beliefs.nodes)
@@ -202,6 +208,7 @@ def build(rows: Iterable[dict[str, Any]]) -> GraphTable:
         slot_node=ints(out["slot_node"]),
         slot_patch_ptr=ints(slot_patch_ptr),
         slot_patches=ints(out["slot_patches"]),
+        view=view,
     )
 
 

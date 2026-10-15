@@ -2924,3 +2924,27 @@
       structure claim asks for a margin beyond the spread over at least 2
       seeds, so this is preliminary evidence for structure, not the claim.
   - **Spend:** about $128.4 by the recorded estimates, of the $135 cap.
+- **2026-10-15 (structure tests built; free check on stage 3's data):**
+  - **Design:** e5-spec.md, "Structure tests".
+    - Test 1 is `qwen_dense:phrases`; test 2 is
+      `qwen_transformer:commands`.
+    - Built in `graphs.views`; tested in `tests/test_graph_views.py`.
+    - 333 tests pass.
+  - **The free check:** the 8 stage-3 annotation records, re-read and
+    built locally in each view.
+    - The full view reproduces the stored table exactly: 66,653 ticks,
+      647,903 nodes, 15,022 texts.
+    - Commands view: 237,974 nodes (3.6 per tick), 37 texts.
+    - Phrases view: 131,787 nodes (2.0 per tick); 121 distinct phrases,
+      the commonest "attack" (25,886), "walk forward" (16,334), "click"
+      (11,088).
+    - 144 ticks with a valid belief graph have no command at all; in both
+      views those steps read the screen alone.
+    - 5 nodes typed "command" sit in Qwen's belief graphs; they belong to
+      the beliefs and are dropped by both views.
+    - Arm A's live evaluation chose 4,515 phrases (59 distinct), all of
+      them seen in training, so no evaluation phrase is embedded fresh.
+  - **Caution on training loss:** training's commands are the footage
+    call's (written in hindsight from the player's actions), so a
+    commands-only arm reaches a low training loss that says nothing about
+    the policy. Only the evaluation, with Qwen's live choices, counts.

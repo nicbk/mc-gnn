@@ -129,6 +129,7 @@ class LiveEpisode:
     # none, which also drops the history paragraph and its "carry a longer action through"
     # wording from the prompt (the ablation without command history, user, 2026-10-14).
     history_ticks: int = HISTORY_TICKS
+    view: str = "full"  # the part of each graph System 1 reads (``graphs.views``), as trained
     memory: str = ""
     scale: float = 1.0  # the hotbar's GUI scale, measured as frames come (as in annotation)
     steps_seen: int = 0
@@ -232,7 +233,7 @@ class LiveEpisode:
         row = record.to_json()
         commands = cmd.parse_command_graph(chosen.graph)[0]
         self.rows.append(row)
-        self.table = build(self.rows)
+        self.table = build(self.rows, self.view)
         return row, commands
 
     def graph_ticks(self, window: int) -> npt.NDArray[np.int64]:

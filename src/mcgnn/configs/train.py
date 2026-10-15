@@ -51,3 +51,5 @@ class TrainConfig:
     # B and C use 4 (user, 2026-10-15): with 2, only 34% of ticks had every patch route
     # Qwen drew reach the action (scripts/graph_reach.py; status.md, 2026-10-14).
     graph_layers: int = 2
+    # Which part of Qwen's graph E5's arm reads (PolicyConfig.graph_view; graphs.views).
+    graph_view: str = "full"

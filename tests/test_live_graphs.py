@@ -373,11 +373,11 @@ def test_a_tick_that_cannot_be_stored_is_kept_as_invalid_not_raised(monkeypatch)
     calls = {"n": 0}
     real_build = live_module.build
 
-    def flaky(rows):
+    def flaky(rows, view="full"):
         calls["n"] += 1
         if calls["n"] == 2:  # the second tick's first packing
             raise ValueError("planted")
-        return real_build(rows)
+        return real_build(rows, view)
 
     monkeypatch.setattr(live_module, "build", flaky)
     episode = LiveEpisode("e", "Kill a sheep.", period=5)

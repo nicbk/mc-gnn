@@ -502,7 +502,11 @@ def run(
     if graphs is not None:
         from mcgnn.graphs.tensors import GraphTable
 
-        usable = add_graphs(data, GraphTable.load(graphs[0]), period)
+        table = GraphTable.load(graphs[0])
+        if table.view != cfg.graph_view:
+            raise ValueError(f"graph table holds the {table.view!r} view, the arm reads "
+                             f"{cfg.graph_view!r}")  # fmt: skip
+        usable = add_graphs(data, table, period)
         texts = torch.from_numpy(np.load(graphs[1]).astype(np.float32)).to(device)
     # E5 has no task token (the task reaches the policy through Qwen's nodes).
     events = [] if qwen else [e for e, v in zip(data.events, data.is_val, strict=True) if not v]
@@ -529,6 +533,7 @@ def run(
         camera_head=cfg.camera_head,
         fusion=cfg.fusion,
         graph_layers=cfg.graph_layers,
+        graph_view=cfg.graph_view,
         max_targets=int(data.targets[0]["kind"].shape[1]) if data.targets else 3,
         instructions=cfg.instructions,
         instruction_skip=cfg.instruction_skip,

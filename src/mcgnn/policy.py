@@ -59,6 +59,9 @@ class PolicyConfig:
     fusion: str = "none"
     max_targets: int = 3
     graph_layers: int = 2
+    # E5's structure tests (mcgnn.graphs.views.GRAPH_VIEWS): which part of Qwen's graph the
+    # arm reads; "full" for arms A-C and for every checkpoint saved before the field.
+    graph_view: str = "full"
     # E4-min: a text instruction node in the graph (mcgnn.instructions); needs a fusion arm.
     instructions: bool = False
     # E4-min, second policy: the instruction's vector also goes straight to the action

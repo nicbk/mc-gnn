@@ -476,14 +476,15 @@ OVERFIT_RES = Resources(cpu=8.0, memory_mb=64 * 1024, gpu="A100-80GB")  # as tra
     timeout=30 * 60,
     retries=0,
 )
-def e5_graphs(annotation_keys: str) -> dict[str, Any]:
+def e5_graphs(annotation_keys: str, view: str = "full") -> dict[str, Any]:
     """System 1's graph table and text vectors for annotation runs, cached by key.
 
     ``annotation_keys``: comma-separated ``e5_annotate`` keys whose records are
     combined (e.g. stage 3's shards). Every row is re-read from its raw answers
     with the current parser (``graphs.reparse``), assembled and packed
-    (``graphs.tensors.build``); every distinct text is embedded once
-    (``mcgnn.text_embedding``). Writes ``graphs.npz`` and ``texts.npy``.
+    (``graphs.tensors.build``) in the ``view`` (``graphs.views``); every
+    distinct text is embedded once (``mcgnn.text_embedding``). Writes
+    ``graphs.npz`` and ``texts.npy``.
 
         uv run modal run src/mcgnn/modal_e5.py::e5_graphs --annotation-keys <key>
     """
@@ -495,9 +496,11 @@ def e5_graphs(annotation_keys: str) -> dict[str, Any]:
 
     keys = [k.strip() for k in annotation_keys.split(",") if k.strip()]
     config = {"annotations": keys, "text_model": text_embedding.MODEL,
-              "text_revision": text_embedding.REVISION}  # fmt: skip
-    code = runs.stage_code_hash("mcgnn.graphs.tensors") + runs.stage_code_hash(
-        "mcgnn.graphs.reparse"
+              "text_revision": text_embedding.REVISION, "view": view}  # fmt: skip
+    code = (
+        runs.stage_code_hash("mcgnn.graphs.tensors")
+        + runs.stage_code_hash("mcgnn.graphs.reparse")
+        + runs.stage_code_hash("mcgnn.graphs.views")
     )
     key = runs.cache_key("e5_graphs", config, code, ",".join(keys))[:16]
     out = OUT_ROOT / "graphs" / key
@@ -508,13 +511,14 @@ def e5_graphs(annotation_keys: str) -> dict[str, Any]:
     for k in keys:
         with (OUT_ROOT / "annotations" / k / "records.jsonl").open() as f:
             rows += [reparse_row(json.loads(line)) for line in f]
-    table = build(rows)
+    table = build(rows, view)
     vectors = text_embedding.embed(table.texts)
     out.mkdir(parents=True, exist_ok=True)
     table.save(out / "graphs.npz")
     np.save(out / "texts.npy", vectors.astype(np.float16))
     seconds = time.time() - started
     summary = {
+        "view": view,
         "ticks": len(table.clip_ids), "clips": len(table.clip_rows), "texts": len(table.texts),
         "nodes": len(table.node_text), "seconds": round(seconds, 1),
         "cost_usd_est": costs.estimate_cost(
@@ -713,17 +717,45 @@ E5_TRAIN_TIMEOUT = 2 * 3600  # arm A is estimated at about 52 min, near training
 # (scripts/graph_reach.py); arm A the same 4 rounds, so that it differs from B only in
 # attending to every node instead of along Qwen's edges (user, 2026-10-15).
 E5_GRAPH_LAYERS = {"qwen_dense": 4, "qwen_transformer": 4, "qwen_gcn": 4}
+# The graph tables of the structure tests' views (graphs.views; user, 2026-10-15), built from
+# stage 3's annotation (the same rows as E5_GRAPHS) by ``e5_train`` on first need. Listed
+# here once built (status.md), so evaluation reads the table its arm was trained on.
+E5_VIEW_GRAPHS: dict[str, str] = {"full": E5_GRAPHS}
 
 
-def e5_config(arm: str, seed: int = 0) -> Any:
-    """The training config of one E5 arm (``qwen_fusion.QWEN_ARMS``)."""
+def split_arm(spec: str) -> tuple[str, str]:
+    """``"qwen_dense:phrases"`` → (arm, view); a bare arm reads the full graph."""
+    from mcgnn.graphs.views import GRAPH_VIEWS
+    from mcgnn.qwen_fusion import QWEN_ARMS
+
+    arm, _, view = spec.partition(":")
+    view = view or "full"
+    if arm not in QWEN_ARMS or view not in GRAPH_VIEWS:
+        raise ValueError(f"unknown arm {spec!r}: arms {QWEN_ARMS}, views {GRAPH_VIEWS}")
+    return arm, view
+
+
+def _view_graphs(view: str) -> str:
+    """The graph table key of ``view``: listed, else built now from stage 3's annotation."""
+    if view in E5_VIEW_GRAPHS:
+        return E5_VIEW_GRAPHS[view]
+    record = runs.read_record(OUT_ROOT / "graphs" / E5_GRAPHS)
+    if record is None:
+        raise FileNotFoundError(f"no record for the full graph table {E5_GRAPHS}")
+    built = e5_graphs.remote(",".join(record["config"]["annotations"]), view)
+    print("VIEW_GRAPHS", view, json.dumps(built), flush=True)
+    return built["key"]
+
+
+def e5_config(arm: str, seed: int = 0, view: str = "full") -> Any:
+    """The training config of one E5 arm (``qwen_fusion.QWEN_ARMS``) reading ``view``."""
     from mcgnn.configs.train import TrainConfig
     from mcgnn.modal_app import HEADS_TRAIN
     from mcgnn.modal_s2 import E4_EPOCHS
 
     return TrainConfig(
         **{**HEADS_TRAIN, "epochs": E4_EPOCHS}, camera_head="joint", fusion=arm, seed=seed,
-        exclude_events=E5_HELD_OUT, graph_layers=E5_GRAPH_LAYERS[arm],
+        exclude_events=E5_HELD_OUT, graph_layers=E5_GRAPH_LAYERS[arm], graph_view=view,
     )  # fmt: skip
 
 
@@ -744,18 +776,18 @@ def _e5_extracts() -> tuple[str, ...]:
 def e5_train(arms: str = "qwen_gcn", seed: int = 0, parallel: bool = True) -> dict[str, Any]:
     """Train E5's arms (comma-separated, in order) on one H100 each; cached by key.
 
+    An arm is ``<arm>`` or ``<arm>:<view>`` (``split_arm``): ``qwen_dense:phrases``
+    is arm A's module reading the "phrases" view (``graphs.views``). A view's
+    graph table is built first if it is not listed (``_view_graphs``).
     ``parallel``: all at once, else one after another in the given order (to
     watch the workspace's usage limit between runs). A run that stops resumes
     from its last epoch when launched again (``stages.train``).
 
         uv run modal run --detach src/mcgnn/modal_e5.py::e5_train --arms qwen_gcn
     """
-    from mcgnn.qwen_fusion import QWEN_ARMS
-
     names = [a.strip() for a in arms.split(",") if a.strip()]
-    unknown = [a for a in names if a not in QWEN_ARMS]
-    if unknown:
-        raise ValueError(f"unknown arms {unknown}; choose from {QWEN_ARMS}")
+    specs = {name: split_arm(name) for name in names}  # raises on an unknown arm or view
+    graphs = {view: _view_graphs(view) for _, view in specs.values()}
     extracts = _e5_extracts()
     fn = modal_app.train.with_options(
         gpu=E5_TRAIN_RES.gpu, memory=E5_TRAIN_RES.memory_mb, timeout=E5_TRAIN_TIMEOUT
@@ -768,7 +800,10 @@ def e5_train(arms: str = "qwen_gcn", seed: int = 0, parallel: bool = True) -> di
         out[arm] = {k: result.get(k, result.get("summary", {}).get(k)) for k in keep}
         print("TRAINED", arm, json.dumps(out[arm]), flush=True)
 
-    args = {a: (e5_config(a, seed), extracts, (), E5_GRAPHS, E5_TRAIN_RES) for a in names}
+    args = {
+        name: (e5_config(arm, seed, view), extracts, (), graphs[view], E5_TRAIN_RES)
+        for name, (arm, view) in specs.items()
+    }
     if parallel:
         calls = {a: fn.spawn(*args[a]) for a in names}
         for a in names:
@@ -889,6 +924,10 @@ def e5_evaluate(
 ) -> dict[str, Any]:
     """Closed-loop evaluation of a trained arm with Qwen's live graphs; cached by key.
 
+    ``arm``: a name in ``E5_TRAINED`` (``<arm>[:<view>]@<rounds>``); its view's
+    graph table (``E5_VIEW_GRAPHS``) seeds the text vectors and sets the view
+    the live graphs are packed in.
+
     ``max_steps``: a longer episode budget in game ticks for every task (0: each
     task's published cap); successes within the published cap are still
     reported from the same trials (``EvalConfig.max_steps_override``).
@@ -931,7 +970,7 @@ def e5_evaluate(
         train_key or E5_TRAINED[arm],
         system2_function_id=system2_tick.object_id,
         system2_settings=system2_settings(),
-        graphs_key=E5_GRAPHS,
+        graphs_key=E5_VIEW_GRAPHS[split_arm(arm.partition("@")[0])[1]],
         timeout_s=limit,
     )
     summary = result.get("summary", result)

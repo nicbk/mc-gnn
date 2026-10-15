@@ -33,6 +33,9 @@ class EvalConfig:
     # prompt paragraph, an evaluation-time ablation (user, 2026-10-14).
     system2_history_ticks: int = 3
     videos_per_task: int = 6  # first trials of each task are recorded as MP4
+    # Run only these trial indices of each task (each with its usual seeds and world, and
+    # recorded), e.g. to replay one trial on video; empty = trials 0 … trials - 1.
+    trial_indices: tuple[int, ...] = ()
     # A worker silent this long (no frame, no result) is treated as hung: the
     # slowest healthy event is a fresh game launch, ~70-100 s on Modal.
     stall_seconds: int = 600

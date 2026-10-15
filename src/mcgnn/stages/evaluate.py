@@ -84,10 +84,11 @@ def world_seed(eval_seed: int, event_key: str, index: int) -> int:
 def _trials(cfg: EvalConfig, video_dir: Path) -> list[worker.Trial]:
     """Every trial to run, interleaving tasks so a cut-short run covers all of them."""
     trials: list[worker.Trial] = []
-    for index in range(cfg.trials):
+    for index in cfg.trial_indices or range(cfg.trials):
         for event_key in cfg.tasks:
             name = event_key.replace(":", "-")
-            video = video_dir / f"{name}-{index:02d}.mp4" if index < cfg.videos_per_task else None
+            recorded = index < cfg.videos_per_task or bool(cfg.trial_indices)
+            video = video_dir / f"{name}-{index:02d}.mp4" if recorded else None
             trials.append(
                 worker.Trial(
                     event_key=event_key,
@@ -470,7 +471,8 @@ def main() -> None:
     """
     args = json.loads(Path(sys.argv[1]).read_text())
     config = args["config"]
-    cfg = replace(EvalConfig(), **{**config, "tasks": tuple(config["tasks"])})
+    tuples = {k: tuple(config[k]) for k in ("tasks", "trial_indices") if k in config}
+    cfg = replace(EvalConfig(), **{**config, **tuples})
     result_dir = Path(args["result_dir"])
     service = None
     if args.get("system2_function_id"):  # E5: Qwen in its own container (module docstring)

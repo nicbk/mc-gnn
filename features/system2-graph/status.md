@@ -2823,3 +2823,18 @@
     - Crafting is near zero.
   - **Videos:** trials 0–5 of each task only (`videos_per_task` 6); the one
     crafting success (trial 14) has none.
+- **2026-10-15 (replaying the one crafting success on video; user's
+  request):** trial 14 of arm B's (4 rounds) evaluation, which was not
+  recorded (only trials 0–5 were).
+  - **Built:** `EvalConfig.trial_indices` runs chosen trials only, each with
+    its usual seeds and world and recorded (tested: the replay's seeds and
+    world equal the full run's). `e5_evaluate --indices 14`.
+  - **Videos for every trial:** `e5_evaluate` now records all 30 trials of
+    each task by default (storage only).
+  - **Command:** `e5_evaluate --arm qwen_transformer@4 --train-key <B4>
+    --tasks craft_item:crafting_table --trials 30 --workers 1 --indices 14
+    --max-steps 600 --history-ticks 0 --minutes 25`. About $0.7–1; hard
+    stop 25 min.
+  - **It may not succeed again:** alone, Qwen answers in batches of 1, not
+    up to 8, which can change its sampled answers. System 1's bf16 numerics
+    and the simulator are not bit-deterministic either.

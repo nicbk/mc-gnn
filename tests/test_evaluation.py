@@ -515,3 +515,14 @@ def test_varied_worlds_differ_per_trial_and_match_across_policies(tmp_path: Path
     assert seeds == [t.world_seed for t in _trials(EvalConfig(trials=30, vary_worlds=True),
                                                     tmp_path)]  # fmt: skip
     assert {t.world_seed for t in varied}.isdisjoint({t.seed for t in varied})
+
+
+def test_chosen_trials_keep_their_seeds_and_worlds_and_are_recorded(tmp_path: Path):
+    """A replay of trial 14 gets exactly the seeds and world trial 14 had in the full run."""
+    full = _trials(EvalConfig(trials=30, vary_worlds=True), tmp_path)
+    replay = _trials(EvalConfig(trials=30, vary_worlds=True, trial_indices=(14,)), tmp_path)
+    assert [t.index for t in replay] == [14] * len(EvalConfig().tasks)
+    for t in replay:
+        same = next(f for f in full if f.event_key == t.event_key and f.index == 14)
+        assert (t.seed, t.world_seed, t.max_steps) == (same.seed, same.world_seed, same.max_steps)
+        assert t.video_path is not None

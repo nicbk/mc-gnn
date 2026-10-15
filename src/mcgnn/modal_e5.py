@@ -878,12 +878,13 @@ def e5_evaluate(
     tasks: str = ",".join(E5_EVAL_TASKS),
     trials: int = 30,
     workers: int = 8,
-    videos: int = 6,
+    videos: int = 30,
     minutes: int = E5_EVAL_TIMEOUT // 60,
     max_steps: int = 0,
     vary_worlds: bool = True,
     history_ticks: int = 3,
     train_key: str = "",
+    indices: str = "",
 ) -> dict[str, Any]:
     """Closed-loop evaluation of a trained arm with Qwen's live graphs; cached by key.
 
@@ -894,6 +895,8 @@ def e5_evaluate(
     user, 2026-10-14), the same worlds for every arm.
     ``history_ticks``: earlier choices shown to the choose call (0: none, the
     ablation without command history; ``EvalConfig.system2_history_ticks``).
+    ``indices``: comma-separated trial indices to run alone, each recorded on
+    video (a replay of particular trials, with their usual seeds and worlds).
     ``train_key``: the trained policy's run key (``e5_train`` prints it), for
     an arm not yet listed in ``E5_TRAINED``; else the arm's listed key.
     ``minutes``: the evaluation's hard stop (at most ``E5_EVAL_TIMEOUT``); Qwen's
@@ -913,6 +916,7 @@ def e5_evaluate(
         trials=trials,
         workers=workers,
         videos_per_task=videos,
+        trial_indices=tuple(int(i) for i in indices.split(",") if i.strip()),
         system2=SYSTEM2_MODEL,
         system2_prompt="graph",
         max_steps_override=max_steps or None,

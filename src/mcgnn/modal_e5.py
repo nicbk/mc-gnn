@@ -708,6 +708,13 @@ E5_TRAIN_RES = Resources(cpu=8.0, memory_mb=240 * 1024, gpu="H100")  # every fea
 E5_TRAIN_TIMEOUT = 2 * 3600  # arm A is estimated at about 52 min, near training's own 1 h
 
 
+# Rounds of message passing per arm (user, 2026-10-15): 4 for the graph arms, the smallest
+# depth that reaches about 99% of the graphs' nodes, ticks, task nodes and patch routes
+# (scripts/graph_reach.py). Arm A (all-to-all attention, no reach limit) keeps 2 layers
+# until decided.
+E5_GRAPH_LAYERS = {"qwen_dense": 2, "qwen_transformer": 4, "qwen_gcn": 4}
+
+
 def e5_config(arm: str, seed: int = 0) -> Any:
     """The training config of one E5 arm (``qwen_fusion.QWEN_ARMS``)."""
     from mcgnn.configs.train import TrainConfig
@@ -716,7 +723,7 @@ def e5_config(arm: str, seed: int = 0) -> Any:
 
     return TrainConfig(
         **{**HEADS_TRAIN, "epochs": E4_EPOCHS}, camera_head="joint", fusion=arm, seed=seed,
-        exclude_events=E5_HELD_OUT,
+        exclude_events=E5_HELD_OUT, graph_layers=E5_GRAPH_LAYERS[arm],
     )  # fmt: skip
 
 
@@ -776,9 +783,11 @@ def e5_train(arms: str = "qwen_gcn", seed: int = 0, parallel: bool = True) -> di
 
 # The trained arms' run keys (status.md). Read from the records, not recomputed from the
 # current code, so a later code change cannot point an evaluation at a policy never trained.
+# Seed 0. The first two arms trained with 2 rounds of message passing (before
+# E5_GRAPH_LAYERS); an arm with 4 rounds is listed under its own name once trained.
 E5_TRAINED = {
-    "qwen_gcn": "de276ca181eb481ed512f48dfcc8f6bb44135cbed63a8bc6ae6d68df96223ff2",  # seed 0
-    "qwen_transformer": "78ee3723fc53c5f236f626a742b1f412e785897fa0b7d14b1524224ac015f9c8",
+    "qwen_gcn@2": "de276ca181eb481ed512f48dfcc8f6bb44135cbed63a8bc6ae6d68df96223ff2",
+    "qwen_transformer@2": "78ee3723fc53c5f236f626a742b1f412e785897fa0b7d14b1524224ac015f9c8",
 }
 E5_EVAL_TASKS = ("kill_entity:sheep", "craft_item:crafting_table", "kill_entity:zombie")
 # Qwen's container: the annotation's GPU and settings (stage 3: H100, instruct decoding,
@@ -864,7 +873,7 @@ def system2_settings() -> dict[str, Any]:
     retries=0,
 )
 def e5_evaluate(
-    arm: str = "qwen_gcn",
+    arm: str = "qwen_gcn@2",
     tasks: str = ",".join(E5_EVAL_TASKS),
     trials: int = 30,
     workers: int = 8,

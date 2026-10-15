@@ -528,6 +528,7 @@ def run(
         ticks_per_step=ticks,
         camera_head=cfg.camera_head,
         fusion=cfg.fusion,
+        graph_layers=cfg.graph_layers,
         max_targets=int(data.targets[0]["kind"].shape[1]) if data.targets else 3,
         instructions=cfg.instructions,
         instruction_skip=cfg.instruction_skip,

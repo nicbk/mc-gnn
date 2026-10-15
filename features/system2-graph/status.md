@@ -2760,3 +2760,23 @@
     but without the routing.
   - 4 rounds is the smallest depth that reaches about 99% on every measure.
   - Arm A (all-to-all attention, 2 layers) has no reach limit.
+- **2026-10-15 (4 rounds for arms B and C; built, free checks; arm B
+  training and evaluation launched on the user's request):**
+  - **Built:** `TrainConfig.graph_layers` reaches the policy; `e5_config`
+    gives B and C 4 rounds and A 2 (`E5_GRAPH_LAYERS`). The 2-round
+    checkpoints are kept as `qwen_gcn@2` and `qwen_transformer@2`.
+  - **Tests:**
+    - known answer: a node 4 hops from the action changes the action's
+      output with 4 rounds and not with 2, for B and C;
+    - the E5 training test runs at 4 rounds;
+    - 324 tests pass.
+  - **Arm B at 4 rounds:** `e5_train --arms qwen_transformer`. About
+    50 min, **about $4.5–6** (B at 2 rounds took 34 min, $3.51; the
+    graph's share of each step roughly doubles). Hard stop 2 h.
+  - **Expected:** as before (validation loss falling from about 6.6; 325
+    zombie clips held out); no out-of-memory (the graph's activations
+    roughly double).
+  - **Then its full evaluation, launched automatically when training prints
+    TRAINED:** the same settings as the attempt that crashed (30 trials per
+    task, each in its own world, no command history, 600-tick episodes, 8
+    workers). About 85–105 min, **about $9–11**; hard stop 2.5 h.

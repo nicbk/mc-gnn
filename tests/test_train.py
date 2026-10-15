@@ -163,7 +163,7 @@ def test_e5_arms_train_on_annotated_clips_only_without_a_task_token(tmp_path: Pa
     graphs = _graphs(tmp_path, data.clip_ids, unannotated=data.clip_ids[0])
     cfg = TrainConfig(
         epochs=1, batch_size=2, micro_batch=1, warmup_steps=1, window_steps=4, fusion=arm,
-        exclude_events=(held,),
+        exclude_events=(held,), graph_layers=4,
     )  # fmt: skip
     out = tmp_path / "train"
     out.mkdir()
@@ -178,6 +178,7 @@ def test_e5_arms_train_on_annotated_clips_only_without_a_task_token(tmp_path: Pa
     assert metrics["n_held_out"] == data.events.count(held) == 1
     saved = torch.load(out / "policy.pt")
     assert saved["config"]["fusion"] == arm
+    assert saved["config"]["graph_layers"] == 4  # the config's rounds reach the policy
     assert saved["vocab"] == ["<none>"]  # no task token: the task comes from Qwen's nodes
     with pytest.raises(ValueError, match="exactly for E5"):
         stage.run(

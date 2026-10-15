@@ -75,6 +75,7 @@ def overfit(
         ticks_per_step=batch["buttons"].shape[-1],
         camera_head=cfg.camera_head,
         fusion=cfg.fusion,
+        graph_layers=cfg.graph_layers,
     )
     policy = Policy(replace(pcfg, dropout=0.0)).to(device)  # no dropout: a pure fit
     opt = torch.optim.AdamW(policy.parameters(), lr=cfg.lr, weight_decay=0.0)

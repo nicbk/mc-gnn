@@ -83,3 +83,47 @@ def test_a_slice_of_graphs_equals_collating_those_steps_alone():
     part = whole.graphs(2, 4)
     for name in vars(alone):
         assert torch.equal(getattr(part, name), getattr(alone, name)), name
+
+
+def test_e5_graph_arms_train_with_four_rounds():
+    """The user's depth (2026-10-15): B and C pass messages 4 rounds; A keeps 2."""
+    pytest.importorskip("modal")
+    from mcgnn.modal_e5 import e5_config
+
+    assert e5_config("qwen_transformer").graph_layers == 4
+    assert e5_config("qwen_gcn").graph_layers == 4
+    assert e5_config("qwen_dense").graph_layers == 2
+
+
+@pytest.mark.parametrize("arm", ["qwen_transformer", "qwen_gcn"])
+def test_a_node_four_hops_out_reaches_the_action_with_four_rounds_only(arm):
+    """Known answer for the depth (user, 2026-10-15): along n3 → n2 → n1 → n0 → action,
+    n3's words change the action only when messages pass 4 rounds."""
+    from mcgnn.qwen_fusion import QwenGraph
+
+    def chain(text3: torch.Tensor) -> QwenGraph:
+        q = 4
+        text = torch.randn(q, DIM, generator=torch.Generator().manual_seed(1))
+        text[3] = text3
+        word = torch.randn(DIM, generator=torch.Generator().manual_seed(2))
+        empty = torch.zeros(0, dtype=torch.long)
+        return QwenGraph(
+            text=text, type=word.repeat(q, 1), kind=torch.zeros(q, dtype=torch.long),
+            graph=torch.zeros(q, dtype=torch.long),
+            qq_index=torch.tensor([[3, 2, 1], [2, 1, 0]]), qq_type=word.repeat(3, 1),
+            vision_node=empty, vision_type=torch.zeros(0, DIM),
+            slot_index=torch.zeros(2, 0, dtype=torch.long),
+            qa_index=torch.tensor([[0], [0]]), qa_type=word[None],
+        )  # fmt: skip
+
+    patches = torch.randn(1, 576, D, generator=torch.Generator().manual_seed(3))
+    summary = torch.randn(1, D, generator=torch.Generator().manual_seed(4))
+    a, b = torch.zeros(DIM), torch.ones(DIM)
+    for layers, reaches in ((2, False), (4, True)):
+        torch.manual_seed(0)
+        model = QwenGraphFusion(D, heads=4, layers=layers, arm=arm).eval()
+        with torch.no_grad():
+            changed = not torch.allclose(
+                model(patches, summary, chain(a)), model(patches, summary, chain(b))
+            )
+        assert changed == reaches, (layers, arm)

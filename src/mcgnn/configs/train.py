@@ -47,3 +47,7 @@ class TrainConfig:
     # Events whose clips are held out of training and validation entirely (E5: zombie,
     # the held-out mob; user, 2026-10-14), so a held-out test in the simulator is unseen.
     exclude_events: tuple[str, ...] = ()
+    # Rounds of message passing in the graph module (PolicyConfig.graph_layers). E5's arms
+    # B and C use 4 (user, 2026-10-15): with 2, only 34% of ticks had every patch route
+    # Qwen drew reach the action (scripts/graph_reach.py; status.md, 2026-10-14).
+    graph_layers: int = 2

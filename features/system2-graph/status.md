@@ -2948,3 +2948,27 @@
     call's (written in hindsight from the player's actions), so a
     commands-only arm reaches a low training loss that says nothing about
     the policy. Only the evaluation, with Qwen's live choices, counts.
+- **2026-10-15 (structure-test views audited tick by tick, before
+  training; free):** `scripts/graph_views_audit.py`.
+  - **Method:** derives each tick's expected view from the stored JSON
+    without `graphs.views`, then compares it field by field with what
+    `tensors.build` packs: nodes, kinds, edges, screen edges, action
+    edges.
+  - **Data:** all 66,653 training ticks (footage commands), and Qwen's
+    live choices in arm A's evaluation (2,307 ticks) and arm B's (2,069).
+  - **Result:** no mismatch in either view. Ticks, order and validity are
+    the same as the full view's, so each step reads the same tick as in B.
+  - **What the command subgraphs hold:**
+    - only command, direction and manner nodes, every word in the
+      vocabulary;
+    - no argument without a head, no head with two manners, no command
+      with a slot letter;
+    - 308 training ticks (4 and 1 in A's and B's evaluations) have an
+      argument shared by two heads. Each phrase gets the word; the
+      commands view keeps the one shared node.
+  - **Qwen's own screen → command edges:** in training, about 1,250
+    edges, mostly "guides" (581) and "shows" (247).
+    - B reads them with Qwen's type word.
+    - The commands view replaces them with "shows" to every head, so
+      those type words are lost there: a choice awaiting the user's
+      review.

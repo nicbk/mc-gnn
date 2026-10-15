@@ -2791,3 +2791,35 @@
     policy; it does show the deeper model fits the graphs better.
   - No out-of-memory.
   - Its evaluation launched automatically at 01:57 UTC.
+- **2026-10-15 (arm B at 4 rounds: full evaluation result; app
+  `ap-CBRIPAdr1fV99pwFLEOh3u`, about $10.15 recorded):** key `991c680a…`,
+  95 min (01:57–03:32 UTC); Qwen's container about $7.08.
+  - **Settings:** 30 trials per task, each in its own world; no command
+    history; 600-tick episodes; 8 workers.
+  - **Run health:** no errors, retries or tick errors. 277 strings were new
+    to the training text table. Validity:
+    - sheep: belief 0.972, choose 1.0;
+    - zombie: belief 0.961, choose 0.999;
+    - crafting: belief 0.952, choose 0.988.
+
+    | Task | Within 600 ticks (Wilson 95%) | Within the published cap (Wilson 95%) |
+    |---|---|---|
+    | sheep | **17/30** (0.39–0.73) | 15/30 (0.33–0.67), cap 300 |
+    | zombie (held out) | **15/30** (0.33–0.67) | 8/30 (0.14–0.44), cap 300 |
+    | crafting table | **1/30** (0.01–0.17) | 0/30 (0–0.11), cap 400 |
+
+  - **Steps to success:**
+    - sheep median 77 ticks; 15 of 17 kills within 200;
+    - zombie: 7 kills within 210 and 8 between 375 and 540;
+    - crafting: the one success at 556.
+  - **"attack" alone** was chosen on 22% of sheep ticks and 19% of zombie
+    ticks (no command history).
+  - **Reading:**
+    - One arm, one seed, one evaluation; no other arm yet on these worlds.
+    - E4-min's 16/30 sheep (within 300) was on its single fixed world, so
+      it is not comparable with this run.
+    - The zombie was never trained on: 15/30 within 600 ticks is the
+      held-out result.
+    - Crafting is near zero.
+  - **Videos:** trials 0–5 of each task only (`videos_per_task` 6); the one
+    crafting success (trial 14) has none.

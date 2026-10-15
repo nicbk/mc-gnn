@@ -710,9 +710,9 @@ E5_TRAIN_TIMEOUT = 2 * 3600  # arm A is estimated at about 52 min, near training
 
 # Rounds of message passing per arm (user, 2026-10-15): 4 for the graph arms, the smallest
 # depth that reaches about 99% of the graphs' nodes, ticks, task nodes and patch routes
-# (scripts/graph_reach.py). Arm A (all-to-all attention, no reach limit) keeps 2 layers
-# until decided.
-E5_GRAPH_LAYERS = {"qwen_dense": 2, "qwen_transformer": 4, "qwen_gcn": 4}
+# (scripts/graph_reach.py); arm A the same 4 rounds, so that it differs from B only in
+# attending to every node instead of along Qwen's edges (user, 2026-10-15).
+E5_GRAPH_LAYERS = {"qwen_dense": 4, "qwen_transformer": 4, "qwen_gcn": 4}
 
 
 def e5_config(arm: str, seed: int = 0) -> Any:

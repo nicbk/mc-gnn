@@ -22,9 +22,17 @@ edges, and the readout fallback).
 **The arms** (user, 2026-10-13: "over the same nodes"; the rest of the policy
 fixed):
 
-- ``qwen_dense`` (A): a transformer over every node of the step's graph
-  (action, Qwen's nodes, patches), all to all; edges are not used, so it
-  sees what Qwen wrote but not how Qwen connected it. The non-GNN baseline.
+- ``qwen_dense`` (A): the same rounds as B with every edge replaced by full
+  attention: the action node and every Qwen node attend to all of the
+  step's nodes (action, Qwen's nodes, patches), and Qwen's edges are not
+  used, so it sees what Qwen wrote but not how Qwen connected it (nor the
+  edge-type words, slot links or "vision" routing). The non-GNN baseline.
+  Everything else matches B (user, 2026-10-15: "all other variables/
+  architecture decisions kept equivalent to arm B other than using fully
+  connected transformer"): the rounds, width, heads, the residual,
+  LayerNorm and feed-forward of each round, patches as fixed sources, and
+  the patches' offset features (on B's patch edges; added to A's patch
+  tokens).
 - ``qwen_transformer`` (B): a graph transformer (``TransformerConv``) along
   the edges, one convolution per relation, edge features as above.
 - ``qwen_gcn`` (C): a graph convolution along the same edges with mean
@@ -137,11 +145,33 @@ class MeanConv(nn.Module):
         return out / count.clamp(min=1.0)[:, None]
 
 
+def _count(module: nn.Module) -> int:
+    return sum(p.numel() for p in module.parameters())
+
+
+def matched_ffn_width(d: int, heads: int, layers: int) -> int:
+    """Arm A's feed-forward width that gives it arm B's parameter count (within one unit).
+
+    Counts B's module and A's module at B's width, then adds the hidden units
+    the difference buys: each unit of the 2 node types' feed-forwards in each
+    round costs ``2 d + 1`` parameters. Built on the meta device (no memory).
+    """
+    with torch.device("meta"):
+        b = _count(QwenGraphFusion(d, heads, layers, "qwen_transformer"))
+        a = _count(QwenGraphFusion(d, heads, layers, "qwen_dense", ffn_width=2 * d))
+    per_unit = 2 * layers * (2 * d + 1)
+    return 2 * d + max(0, round((b - a) / per_unit))
+
+
 class QwenGraphFusion(nn.Module):
     """One step vector per graph from the router's outputs and Qwen's graph."""
 
-    def __init__(self, d: int, heads: int, layers: int, arm: str):
-        """Build the node and edge encoders and ``layers`` rounds of the arm's mixing."""
+    def __init__(self, d: int, heads: int, layers: int, arm: str, ffn_width: int | None = None):
+        """Build the node and edge encoders and ``layers`` rounds of the arm's mixing.
+
+        ``ffn_width``: the feed-forward hidden width; by default ``2 d``, and for
+        arm A the width that matches B's parameter count (``matched_ffn_width``).
+        """
         super().__init__()
         if arm not in QWEN_ARMS:
             raise ValueError(f"arm must be one of {QWEN_ARMS}, got {arm!r}")
@@ -155,33 +185,44 @@ class QwenGraphFusion(nn.Module):
         self.reads_edge = nn.Parameter(torch.zeros(d))  # the patch → action skip's type
         self.register_buffer("offsets", torch.from_numpy(offset_features()), persistent=False)
         if arm == "qwen_dense":
-            layer = nn.TransformerEncoderLayer(
-                d, heads, 4 * d, dropout=0.0, batch_first=True, norm_first=True
+            # Each round: the action and Qwen's nodes attend to all nodes (B's convolution,
+            # with every node a neighbour); then the same residual, norm and FFN as B.
+            self.attns = nn.ModuleList(
+                nn.MultiheadAttention(d, heads, batch_first=True) for _ in range(layers)
             )
-            self.dense = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)
             self.patch_type = nn.Parameter(torch.zeros(d))
             self.action_type = nn.Parameter(torch.zeros(d))
-            return
-        from torch_geometric.nn import HeteroConv, TransformerConv
+        else:
+            from torch_geometric.nn import HeteroConv, TransformerConv
 
-        warnings.filterwarnings("ignore", message="There exist node types")
+            warnings.filterwarnings("ignore", message="There exist node types")
 
-        def conv() -> nn.Module:
-            if arm == "qwen_transformer":
-                return TransformerConv((d, d), d // heads, heads=heads, edge_dim=d)
-            return MeanConv(d)
+            def conv() -> nn.Module:
+                if arm == "qwen_transformer":
+                    return TransformerConv((d, d), d // heads, heads=heads, edge_dim=d)
+                return MeanConv(d)
 
-        self.convs = nn.ModuleList(
-            HeteroConv({r: conv() for r in RELATIONS}, aggr="sum") for _ in range(layers)
-        )
+            self.convs = nn.ModuleList(
+                HeteroConv({r: conv() for r in RELATIONS}, aggr="sum") for _ in range(layers)
+            )
         self.norms = nn.ModuleList(
             nn.ModuleDict({t: nn.LayerNorm(d) for t in ("qwen", "action")}) for _ in range(layers)
         )
+        # Arm A's feed-forward layers are widened so the module has as many parameters as
+        # B's (user, 2026-10-15): B's extra parameters are its per-edge-kind attention, which a
+        # plain transformer does not have; matching capacity this way keeps A free of any
+        # edge distinction while removing parameter count as a difference between them.
+        if ffn_width is not None:
+            hidden = ffn_width
+        elif arm == "qwen_dense":
+            hidden = matched_ffn_width(d, heads, layers)
+        else:
+            hidden = 2 * d
         self.ffns = nn.ModuleList(
             nn.ModuleDict(
                 {
                     t: nn.Sequential(
-                        nn.LayerNorm(d), nn.Linear(d, 2 * d), nn.GELU(), nn.Linear(2 * d, d)
+                        nn.LayerNorm(d), nn.Linear(d, hidden), nn.GELU(), nn.Linear(hidden, d)
                     )
                     for t in ("qwen", "action")
                 }
@@ -249,7 +290,12 @@ class QwenGraphFusion(nn.Module):
     def _dense(
         self, patches: torch.Tensor, summary: torch.Tensor, graph: QwenGraph
     ) -> torch.Tensor:
-        """Arm A: all-to-all attention over [action, Qwen's nodes (padded), patches]."""
+        """Arm A: B's rounds with full attention in place of the edges; the action's output.
+
+        Queries: the action node and the step's Qwen nodes (padded per graph);
+        keys and values: those and the 576 patches, which stay fixed (sources
+        only, as in B) and carry the same offset features as B's patch edges.
+        """
         g, n_patch, d = patches.shape
         nodes = self.node_init(graph)  # (Q, d)
         counts = torch.bincount(graph.graph, minlength=g)  # (G,)
@@ -260,13 +306,17 @@ class QwenGraphFusion(nn.Module):
         qwen = nodes.new_zeros(g, width, d)
         qwen[graph.graph, rank] = nodes
         pad = torch.arange(width, device=nodes.device)[None, :] >= counts[:, None]  # (G, width)
-        tokens = torch.cat(
-            [(summary + self.action_type)[:, None], qwen, patches + self.patch_type], dim=1
-        )  # (G, 1 + width + 576, d)
-        mask = torch.cat(
-            [pad.new_zeros(g, 1), pad, pad.new_zeros(g, n_patch)], dim=1
-        )  # True = padding
-        return self.dense(tokens, src_key_padding_mask=mask)[:, 0]
+        fixed = patches + self.offset_proj(self.offsets)[None] + self.patch_type  # (G, 576, d)
+        x = {"action": (summary + self.action_type)[:, None], "qwen": qwen}  # (G, 1, d), (G, W, d)
+        mask = torch.cat([pad.new_zeros(g, 1), pad, pad.new_zeros(g, n_patch)], dim=1)
+        for attn, norms, ffns in zip(self.attns, self.norms, self.ffns, strict=True):
+            queries = torch.cat([x["action"], x["qwen"]], dim=1)  # (G, 1 + W, d)
+            keys = torch.cat([queries, fixed], dim=1)  # (G, 1 + W + 576, d)
+            out, _ = attn(queries, keys, keys, key_padding_mask=mask, need_weights=False)
+            for t, part in (("action", out[:, :1]), ("qwen", out[:, 1:])):
+                h = norms[t](x[t] + part)
+                x[t] = h + ffns[t](h)
+        return x["action"][:, 0]
 
 
 def to_device(batch: GraphBatch, texts: torch.Tensor) -> QwenGraph:

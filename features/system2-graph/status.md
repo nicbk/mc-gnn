@@ -2850,3 +2850,28 @@
     downloaded.
   - Rule kept: a paid launch needs the user's explicit go-ahead to launch,
     not a request whose only route is a paid run.
+- **2026-10-15 (arm A rebuilt to match B; training and evaluation
+  launched on the user's request):**
+  - **The design** (e5-spec.md, "Arm A is a plain transformer matched to
+    B"):
+    - A is B's rounds with full attention in place of Qwen's edges;
+    - its feed-forwards are widened so its parameters equal B's (60.50M
+      each);
+    - the earlier A design (a 2-layer encoder over all tokens, 38.4M) was
+      never trained.
+  - **Tests:**
+    - a node 4 hops along the edges reaches A's action in one round and not
+      B's;
+    - removing Qwen's edges leaves A unchanged and changes B;
+    - shared modules have equal shapes; parameter counts match;
+    - 326 tests pass.
+  - **Training:** `e5_train --arms qwen_dense`. About 30–40 min, **about
+    $3.5–4.5**: no 576-patch edge expansion, attention from about 11 query
+    nodes per step. Hard stop 2 h.
+  - **Then its evaluation, launched automatically on TRAINED:** the same
+    settings and worlds as B's (30 trials per task, each in its own world;
+    no command history; 600-tick episodes; 8 workers; every trial recorded
+    on video). About 95 min, **about $10**.
+  - **Budget:** about $115.5 spent by the recorded estimates; about $130
+    after these two runs, against the $135 cap. Arm C at 4 rounds and its
+    evaluation (about $14) would not fit without raising the cap.

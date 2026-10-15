@@ -92,7 +92,7 @@ def test_e5_graph_arms_train_with_four_rounds():
 
     assert e5_config("qwen_transformer").graph_layers == 4
     assert e5_config("qwen_gcn").graph_layers == 4
-    assert e5_config("qwen_dense").graph_layers == 2
+    assert e5_config("qwen_dense").graph_layers == 4  # A matches B (user, 2026-10-15)
 
 
 @pytest.mark.parametrize("arm", ["qwen_transformer", "qwen_gcn"])
@@ -127,3 +127,63 @@ def test_a_node_four_hops_out_reaches_the_action_with_four_rounds_only(arm):
                 model(patches, summary, chain(a)), model(patches, summary, chain(b))
             )
         assert changed == reaches, (layers, arm)
+
+
+def _chain_graph(text3: torch.Tensor, qq_index: torch.Tensor) -> object:
+    """Four Qwen nodes, node 0 → action; ``qq_index`` gives Qwen's own edges."""
+    from mcgnn.qwen_fusion import QwenGraph
+
+    q = 4
+    text = torch.randn(q, DIM, generator=torch.Generator().manual_seed(1))
+    text[3] = text3
+    word = torch.randn(DIM, generator=torch.Generator().manual_seed(2))
+    empty = torch.zeros(0, dtype=torch.long)
+    return QwenGraph(
+        text=text, type=word.repeat(q, 1), kind=torch.zeros(q, dtype=torch.long),
+        graph=torch.zeros(q, dtype=torch.long), qq_index=qq_index,
+        qq_type=word.repeat(qq_index.shape[1], 1), vision_node=empty,
+        vision_type=torch.zeros(0, DIM), slot_index=torch.zeros(2, 0, dtype=torch.long),
+        qa_index=torch.tensor([[0], [0]]), qa_type=word[None],
+    )  # fmt: skip
+
+
+def test_arm_a_differs_from_b_only_in_attending_to_every_node():
+    """The baseline's one difference (user, 2026-10-15): A reads every node in one round
+    and ignores Qwen's edges; B needs the edges and the depth. Their parameters differ only
+    in the attention (A) against the per-relation convolutions (B)."""
+    patches = torch.randn(1, 576, D, generator=torch.Generator().manual_seed(3))
+    summary = torch.randn(1, D, generator=torch.Generator().manual_seed(4))
+    chain = torch.tensor([[3, 2, 1], [2, 1, 0]])
+    none = torch.zeros(2, 0, dtype=torch.long)
+    a_text, b_text = torch.zeros(DIM), torch.ones(DIM)
+
+    def output(arm, layers, text3, edges):
+        torch.manual_seed(0)
+        model = QwenGraphFusion(D, heads=4, layers=layers, arm=arm).eval()
+        with torch.no_grad():
+            return model(patches, summary, _chain_graph(text3, edges))
+
+    # One round: node 3 (4 hops along the edges) reaches A's action, not B's.
+    assert not torch.allclose(output("qwen_dense", 1, a_text, chain),
+                              output("qwen_dense", 1, b_text, chain))  # fmt: skip
+    assert torch.allclose(output("qwen_transformer", 1, a_text, chain),
+                          output("qwen_transformer", 1, b_text, chain))  # fmt: skip
+    # Qwen's edges change B's output and leave A's unchanged.
+    assert torch.allclose(output("qwen_dense", 4, a_text, chain),
+                          output("qwen_dense", 4, a_text, none))  # fmt: skip
+    assert not torch.allclose(output("qwen_transformer", 4, a_text, chain),
+                              output("qwen_transformer", 4, a_text, none))  # fmt: skip
+    # Shared parts are the same modules, with the same shapes, in both arms; A's
+    # feed-forwards are widened so the two have the same number of parameters, and A has
+    # no per-edge-kind modules (user, 2026-10-15).
+    a = QwenGraphFusion(D, heads=4, layers=4, arm="qwen_dense")
+    b = QwenGraphFusion(D, heads=4, layers=4, arm="qwen_transformer")
+    shared = ("text_proj", "type_proj", "kind_embed", "offset_proj", "norms")
+    for name in shared:
+        sa = [p.shape for p in getattr(a, name).parameters()]
+        assert sa == [p.shape for p in getattr(b, name).parameters()], name
+    count_a = sum(p.numel() for p in a.parameters())
+    count_b = sum(p.numel() for p in b.parameters())
+    assert abs(count_a - count_b) / count_b < 0.005
+    assert not hasattr(a, "convs")
+    assert len(a.attns) == 4

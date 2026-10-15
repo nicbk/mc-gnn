@@ -2780,3 +2780,14 @@
     TRAINED:** the same settings as the attempt that crashed (30 trials per
     task, each in its own world, no command history, 600-tick episodes, 8
     workers). About 85–105 min, **about $9–11**; hard stop 2.5 h.
+- **2026-10-15 (arm B at 4 rounds trained; about $6.10):** key `1f9e2401…`.
+  - Data as before: 10,119 training clips, 1,390 validation, 325 zombie
+    clips held out.
+  - Time: load 118 s; training 3,390 s (about 280 s per epoch, 1.8× the
+    2-round run's).
+  - Validation loss by epoch: 6.51, 6.22, 6.09, 5.96, 5.85, 5.72, 5.64,
+    5.63, 5.61, 5.58, 5.58, 5.60 (best 5.577 at epoch 10; at 2 rounds,
+    5.690; C at 2 rounds, 5.722). Leaky, so not evidence of the better
+    policy; it does show the deeper model fits the graphs better.
+  - No out-of-memory.
+  - Its evaluation launched automatically at 01:57 UTC.

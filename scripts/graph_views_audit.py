@@ -43,7 +43,7 @@ def expected(row, view):
             for e in w["edges"]
             if e["from"] in text and e["to"] in text
         )
-        vision = sorted((ids.index(h["id"]), "shows") for h in heads)
+        vision = sorted(screen(w, heads, ids.index))
         reach = set(head_ids)
         changed = True
         while changed:
@@ -65,7 +65,7 @@ def expected(row, view):
             for h in heads
         ]
         edges = []
-        vision = sorted((i, "shows") for i in range(len(heads)))
+        vision = sorted(screen(w, heads, lambda i: [h["id"] for h in heads].index(i)))
         action = sorted((i, "controls") for i in range(len(heads)))
     return {
         "nodes": node_list,
@@ -74,6 +74,15 @@ def expected(row, view):
         "vision": vision,
         "action": action,
     }
+
+
+def screen(w, heads, position):
+    """Qwen's own screen edges to each head (its words), else one "shows" edge."""
+    out = []
+    for h in heads:
+        drawn = [e["type"] for e in w["edges"] if e["from"] == "vision" and e["to"] == h["id"]]
+        out += [(position(h["id"]), t) for t in drawn or ["shows"]]
+    return out
 
 
 def packed(table, t):

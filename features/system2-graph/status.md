@@ -2972,3 +2972,11 @@
     - The commands view replaces them with "shows" to every head, so
       those type words are lost there: a choice awaiting the user's
       review.
+- **2026-10-15 (user: keep Qwen's own screen edges to commands):**
+  - **The change:** in both views, a command Qwen drew a screen edge to
+    keeps that edge and its word ("guides", ...), as arm B reads it. The
+    other commands get "shows".
+  - **Checks:**
+    - a new test of the change;
+    - the audit rerun on every training and evaluation tick: no
+      mismatch.

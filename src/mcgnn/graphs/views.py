@@ -10,16 +10,20 @@ which both pack their graphs with ``build``, read the same view.
 - ``commands`` (test 2): only the command subgraph: its heads, their direction
   and manner arguments, and the argument edges. Every belief node goes, and
   with it Qwen's links from beliefs into heads and all routing through
-  beliefs. The screen reaches each head directly (an edge from ``VISION``);
-  heads reach the action as always (``assemble``: ``controls``).
+  beliefs. The screen reaches each head directly (an edge from ``VISION``):
+  by the edges Qwen drew from the screen to it, with Qwen's words, else by
+  one "shows" edge; heads reach the action as always (``assemble``:
+  ``controls``).
 - ``phrases`` (test 1): one node per command head, whose text is the head
   with its arguments ("turn left fast"), and no argument nodes; the screen
   reaches each phrase directly and each phrase reaches the action.
 
 Agent's choices (2026-10-15), awaiting the user's review:
 
-- the screen's edge to a head has the type "shows", the type Qwen's own
-  edges from the screen take (``schema.BELIEF_EDGES``);
+- a head Qwen drew no screen edge to gets one of type "shows", the type
+  Qwen's own edges from the screen take (``schema.BELIEF_EDGES``); a head it
+  did keeps Qwen's edges and words ("guides", ...), as B reads them (about
+  1% of training's heads; user, 2026-10-15);
 - only heads get the screen's edge, not their arguments ("left", "fast"),
   which reach the action through their head;
 - a phrase orders its arguments as the vocabulary does (directions in
@@ -51,7 +55,10 @@ def view(beliefs: Graph, commands: Graph, name: str) -> tuple[Graph, Graph]:
     if name == "full":
         return beliefs, commands
     heads = [n for n in commands.nodes if n.type == "command"]
-    screen = [(VISION, n.id, SCREEN_EDGE) for n in heads]
+    screen = []
+    for head in heads:
+        drawn = [(a, b, t) for a, b, t in commands.edges if a == VISION and b == head.id]
+        screen += drawn or [(VISION, head.id, SCREEN_EDGE)]
     if name == "commands":
         ids = commands.ids()
         own = [(a, b, t) for a, b, t in commands.edges if a in ids and b in ids]

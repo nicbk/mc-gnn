@@ -82,6 +82,16 @@ def test_phrases_view_merges_each_head_with_its_arguments():
     assert g["action"] == [(0, "controls"), (1, "controls")]
 
 
+def test_a_screen_edge_qwen_drew_to_a_head_keeps_its_word():
+    row = _row()
+    row["written"]["edges"].append({"from": "vision", "to": "c5", "type": "guides"})
+    assert _named(build([row], "commands"))["vision"] == [(0, "shows"), (4, "guides")]
+    assert _named(build([row], "phrases"))["vision"] == [(0, "shows"), (1, "guides")]
+    # As the full graph routes it (arm B).
+    full = _named(build([row]))
+    assert (full["nodes"].index("attack"), "guides") in full["vision"]
+
+
 def test_a_word_outside_the_vocabulary_follows_in_qwens_order():
     commands = Graph(
         [Node("c1", "command", "walk"), Node("c2", "direction", "sideways"),

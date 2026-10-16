@@ -16,7 +16,6 @@ retry would get a fresh timeout and multiply the cost.
 
 from __future__ import annotations
 
-import platform
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -24,7 +23,7 @@ from typing import Any
 
 import modal
 
-from mcgnn import costs, runs
+from mcgnn import costs, run_environment, runs
 from mcgnn.configs.evaluate import EvalConfig
 from mcgnn.configs.extract import FeatureConfig
 from mcgnn.configs.pack import PackConfig
@@ -139,32 +138,10 @@ TRAIN_RES = Resources(cpu=8.0, memory_mb=200 * 1024, gpu="A100-80GB")
 # preempted coordinator was restarted on the same input, and the restart
 # cancelled the two training runs it had started.
 COORD_RES = Resources(cpu=0.25, memory_mb=1024, nonpreemptible=True)
-# Libraries whose versions can change a result; recorded in every run record.
-RECORDED_PACKAGES = ("torch", "transformers", "huggingface_hub", "numpy", "av", "minestudio")
-
-
-def _package_version(name: str) -> str | None:
-    from importlib import metadata
-
-    try:
-        return metadata.version(name)
-    except metadata.PackageNotFoundError:
-        return None
-
-
-def _environment() -> dict[str, Any]:
-    """Library versions and hardware of the running container."""
-    versions = {name: _package_version(name) for name in RECORDED_PACKAGES}
-    env: dict[str, Any] = {"python": platform.python_version(), "packages": versions}
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            env["gpu_name"] = torch.cuda.get_device_name(0)
-            env["cuda"] = torch.version.cuda
-    except ImportError:
-        pass
-    return env
+# Shared with the Colab runner (mcgnn.colab), so both write the same environment fields.
+RECORDED_PACKAGES = run_environment.RECORDED_PACKAGES
+_package_version = run_environment.package_version
+_environment = run_environment.environment
 
 
 def _result_dir(key: str) -> Path:
@@ -698,11 +675,7 @@ EVAL_COMMIT_EVERY_S = 120
 
 def _simulator_fingerprint() -> dict[str, str | None]:
     """MineStudio's version and a hash of its game-engine jar (in the sim image)."""
-    import hashlib
-
-    jar = Path(MINESTUDIO_DIR) / "engine" / "build" / "libs" / "mcprec-6.13.jar"
-    digest = hashlib.sha256(jar.read_bytes()).hexdigest() if jar.exists() else None
-    return {"minestudio": _package_version("minestudio"), "engine_jar_sha256": digest}
+    return run_environment.simulator_fingerprint(MINESTUDIO_DIR)
 
 
 @app.function(
@@ -746,11 +719,11 @@ def evaluate(
 
     # The simulator is an input too: its version and game engine decide what
     # the policy sees and how actions act, so both are part of the key.
-    inputs: dict[str, Any] = {"config": cfg, "simulator": _simulator_fingerprint()}
-    if cfg.system2_prompt == "graph":
-        if not (system2_function_id and system2_settings and graphs_key):
-            raise ValueError("Qwen's graphs need the System 2 function, settings and graph table")
-        inputs |= {"system2": system2_settings, "graphs": graphs_key}
+    from mcgnn.stages.evaluate import key_inputs
+
+    if cfg.system2_prompt == "graph" and not system2_function_id:
+        raise ValueError("Qwen's graphs need the System 2 function")
+    inputs = key_inputs(cfg, _simulator_fingerprint(), system2_settings, graphs_key)
     key = runs.cache_key(
         "evaluate", inputs, runs.stage_code_hash("mcgnn.stages.evaluate"), train_key
     )

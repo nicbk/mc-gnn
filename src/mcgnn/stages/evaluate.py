@@ -27,9 +27,12 @@ With a tick budget longer than a task's published cap
 (``EvalConfig.max_steps_override``), each task also reports its successes
 within the published cap, counted from the same trials.
 
-Must run under a virtual display (``xvfb-run``); ``mcgnn.modal_app`` starts
-it as ``python -m mcgnn.stages.evaluate <args.json>`` so that the worker
-processes are spawned from an ordinary script (see ``main``).
+Must run under a virtual display (``xvfb-run``); ``mcgnn.modal_app`` (and
+``mcgnn.colab.run``) start it as ``python -m mcgnn.stages.evaluate <args.json>``
+so that the worker processes are spawned from an ordinary script (see ``main``).
+Qwen is either Modal's container (``system2_function_id``) or a server on the
+same machine (``system2_address``, ``mcgnn.colab.system2_server``); both answer
+with ``graphs.live.serve``.
 """
 
 from __future__ import annotations
@@ -152,6 +155,46 @@ class _Lockstep:
         return chosen
 
 
+def key_inputs(
+    cfg: EvalConfig,
+    simulator: dict[str, Any],
+    system2_settings: dict[str, Any] | None = None,
+    graphs_key: str = "",
+) -> dict[str, Any]:
+    """What an evaluation's cache key hashes, besides the stage code and the trained policy.
+
+    The config and the simulator (``run_environment.simulator_fingerprint``);
+    with Qwen's graphs, also what decides Qwen's answers (``system2_settings``:
+    model, revision, decoding, graph code, and where it ran) and the graph
+    table the text vectors come from. Shared by Modal and Colab, so the same
+    inputs on either give the same key.
+    """
+    inputs: dict[str, Any] = {"config": cfg, "simulator": simulator}
+    if cfg.system2_prompt == "graph":
+        if not (system2_settings and graphs_key):
+            raise ValueError("Qwen's graphs need the System 2 settings and the graph table")
+        inputs |= {"system2": system2_settings, "graphs": graphs_key}
+    return inputs
+
+
+def _finished_trials(result_dir: Path) -> list[worker.TrialResult]:
+    """Trials an earlier, cut-short attempt finished (``results.jsonl``), for ``resume``.
+
+    Trials are independent (each has its own seed and world), so a resumed run
+    scores the same trials as one that ran straight through. A trial is
+    counted once even if a line was written twice.
+    """
+    path = result_dir / "results.jsonl"
+    if not path.exists():
+        return []
+    done: dict[tuple[str, int], worker.TrialResult] = {}
+    for line in path.read_text().splitlines():
+        if line.strip():
+            result = worker.TrialResult(**json.loads(line))
+            done[(result.event_key, result.index)] = result
+    return list(done.values())
+
+
 def _live_graphs(cfg: EvalConfig, service: Any, graphs_dir: Path, device: torch.device) -> Any:
     """E5's ``LiveGraphs``: Qwen's tick through ``service``, text vectors from training."""
     import numpy as np
@@ -185,12 +228,16 @@ def run(
     hf_dir: str | None = None,
     system2_service: Any | None = None,
     graphs_dir: Path | None = None,
+    resume: bool = False,
 ) -> dict[str, Any]:
     """Evaluate the policy at ``policy_path``; return the summary for the run record.
 
     ``hf_dir`` holds cached model snapshots (System 2 weights), if any.
     ``system2_service`` and ``graphs_dir``: E5's Qwen and training text
     vectors (module docstring), needed when ``cfg.system2_prompt`` is "graph".
+    ``resume``: keep the trials an earlier attempt in ``result_dir`` finished
+    and run only the rest (``_finished_trials``; the Colab runner, whose
+    session can end mid-run). Off by default: a Modal attempt starts afresh.
     """
     unknown = [t for t in cfg.tasks if t not in TASKS]
     if unknown:
@@ -249,12 +296,17 @@ def run(
     step_logs = (result_dir / "steps.jsonl").open("a")
 
     queue = list(_trials(cfg, video_dir))
+    results: list[worker.TrialResult] = _finished_trials(result_dir) if resume else []
+    if results:
+        done = {(r.event_key, r.index) for r in results}
+        queue = [t for t in queue if (t.event_key, t.index) not in done]
+        print("RESUMED", len(results), "trials finished earlier,", len(queue), "to run", flush=True)
     # Frames received and not yet answered: slot -> (frame, menu open). Without
     # lockstep, every round answers all of them.
     pending: dict[int, tuple[npt.NDArray[np.uint8], bool]] = {}
-    results: list[worker.TrialResult] = []
     retried: set[tuple[str, int]] = set()
-    stream = (result_dir / "results.jsonl").open("w")  # each finished trial, as it lands
+    # Each finished trial, as it lands; appended to when resuming.
+    stream = (result_dir / "results.jsonl").open("a" if resume else "w")
     ctx = mp.get_context("spawn")  # each worker starts clean: no CUDA or JVM state copied
     conns: dict[int, Connection] = {}
     procs: dict[int, mp.process.BaseProcess] = {}
@@ -466,11 +518,51 @@ class _RemoteSystem2:
         return reply["answers"]
 
 
+def _local_system2(address: str, authkey_path: str) -> Any:
+    """Qwen's tick from a server on this machine (``mcgnn.colab.system2_server``).
+
+    Checked to run this code's prompts and parser, as ``_remote_system2``
+    checks Modal's. ``authkey_path``: the file holding the server's key.
+    """
+    from mcgnn.graphs.live import code_fingerprint
+
+    host, port = address.rsplit(":", 1)
+    return _LocalSystem2((host, int(port)), Path(authkey_path).read_bytes(), code_fingerprint())
+
+
+class _LocalSystem2:
+    """Calls into the local Qwen server; the same replies as ``_RemoteSystem2``'s."""
+
+    def __init__(self, address: tuple[str, int], authkey: bytes, code: str):
+        """Connect and check the server's graph code (``_local_system2``)."""
+        from multiprocessing.connection import Client
+
+        self.connection = Client(address, authkey=authkey)
+        self.container_seconds = 0.0
+        reply = self._call([])
+        if reply["code"] != code:
+            raise RuntimeError(f"System 2 runs other graph code ({reply['code']} != {code})")
+
+    def _call(self, data: list[dict[str, Any]]) -> dict[str, Any]:
+        self.connection.send(data)
+        reply = self.connection.recv()
+        if "error" in reply:  # the server's traceback, so the run fails here with it
+            raise RuntimeError(f"System 2 server failed:\n{reply['error']}")
+        self.container_seconds = float(reply["container_seconds"])
+        return reply
+
+    def __call__(self, data: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """One tick's answers (``graphs.live.serve``)."""
+        return self._call(data)["answers"]
+
+
 def main() -> None:
     """Script entry point: ``python -m mcgnn.stages.evaluate <args.json>``.
 
     The arguments file holds ``config`` (EvalConfig fields), ``policy_path``,
-    ``encoder``, ``ticks_per_step``, ``result_dir`` and ``device``. The
+    ``encoder``, ``ticks_per_step``, ``result_dir`` and ``device``; for E5,
+    Qwen's ``system2_function_id`` (Modal) or ``system2_address`` and
+    ``system2_authkey`` (a local server), ``graphs_dir``, and ``resume``. The
     summary is written to ``<result_dir>/summary.json``. Running as a script
     (not inside the Modal function's own process) gives the spawned workers
     an ordinary ``__main__`` to re-import.
@@ -483,6 +575,8 @@ def main() -> None:
     service = None
     if args.get("system2_function_id"):  # E5: Qwen in its own container (module docstring)
         service = _remote_system2(args["system2_function_id"])
+    elif args.get("system2_address"):  # E5 on Colab: Qwen in a server on this machine
+        service = _local_system2(args["system2_address"], args["system2_authkey"])
     summary = run(
         cfg,
         Path(args["policy_path"]),
@@ -493,6 +587,7 @@ def main() -> None:
         args.get("hf_dir"),
         system2_service=service,
         graphs_dir=Path(args["graphs_dir"]) if args.get("graphs_dir") else None,
+        resume=bool(args.get("resume", False)),
     )
     (result_dir / "summary.json").write_text(json.dumps(summary, indent=2))
 

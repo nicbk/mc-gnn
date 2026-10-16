@@ -3018,3 +3018,23 @@
     evaluation, with Qwen's live choices, decides.
   - **Spend:** about $136.6 recorded across the project. The user reports
     about $50 out of pocket before these runs.
+- **2026-10-16 (Colab evaluation runner built; user's request):**
+  `src/mcgnn/colab/` and `notebooks/e5_eval_colab.ipynb`; design in
+  e5-evaluation.md, "Running on Colab". The Modal path is unchanged.
+  - **Shared with Modal** (small refactors, behaviour unchanged):
+    - `run_environment`: the record's environment fields;
+    - `stages.evaluate.key_inputs`;
+    - `modal_e5.e5_eval_config`, `e5_graphs_key`, and `system2_settings`
+      taking resources.
+  - **Added to the evaluation script:** a local Qwen client
+    (`_LocalSystem2`) and resume (`_finished_trials`). Resume is used only
+    by Colab.
+  - **Tests:** `tests/test_colab_eval.py`, 10 tests.
+    - Client and server: code check, error propagation.
+    - Resume.
+    - Shared key inputs and config.
+    - Drive sync, GPU share, the install plan against Modal's images.
+    - The runner end to end with stubs: record fields, Drive, no repeat.
+  - 344 tests pass.
+  - **Not run on Colab yet:** the notebook's smoke run is the first real
+    test.

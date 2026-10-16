@@ -254,3 +254,46 @@ These are listed for review; they are not presented as decisions.
 4. **The loop end to end** with fake simulator workers: lockstep batches
    overlapping slots' ticks (the test fails without it), every tick is
    logged, outcomes counted.
+
+## Running on Colab (user, 2026-10-16)
+
+The user asked for a Colab runner beside the Modal path, to evaluate on their
+Colab Pro compute units instead of paid Modal time. It is built in
+`src/mcgnn/colab/` and driven by `notebooks/e5_eval_colab.ipynb`. The Modal path
+(`modal_e5.e5_evaluate`) is unchanged and still works.
+
+- **What is shared:**
+  - Both runners use the same evaluation script (`stages.evaluate`) under
+    `xvfb-run`.
+  - The same `EvalConfig` (`modal_e5.e5_eval_config`), so both play the same
+    trials, worlds and seeds.
+  - The same key inputs (`stages.evaluate.key_inputs`) and the same record
+    fields (`run_environment`).
+- **What differs:**
+  - **Qwen** runs in a local server (`colab.system2_server`) in its own
+    vLLM environment, reached through `stages.evaluate._LocalSystem2`. It
+    takes `run.qwen_share` of an A100 or H100, because the policy shares
+    the GPU.
+  - **The simulator side** runs in a Python 3.10 environment pinned to the
+    versions Modal's evaluation recorded (`colab.install.SIM_PINS`).
+  - **Results** go to Google Drive, and a cut-short session resumes from
+    its finished trials (`stages.evaluate`'s `resume`, off on Modal).
+  - **Keys:** a Colab key names the runner and the GPU, so a Colab result
+    never stands in for a Modal one.
+- **Not yet known, awaiting the first Colab run:**
+  - **Qwen's library versions:** Modal's Qwen image does not pin them, and
+    no record lists them. The Colab record lists its own
+    (`environment.system2_packages`).
+  - **The game-engine hash:** a Colab key includes the jar hash as Modal's
+    does. Whether the two hashes are equal is not checked; MineStudio 1.1.6
+    downloads one engine.
+- **Before any Colab result counts:**
+  - Run the notebook's smoke run first: one trial per task, recorded on
+    video.
+  - Watch those videos.
+  - Check the simulator side's recorded package versions against Modal's.
+- **Fewer simulators:** a Colab runtime has fewer cores than Modal's 16, so
+  it runs fewer simulators (`run.default_workers`). That changes only the
+  wall time: trials are independent, and the game waits for each answer.
+- Colab's FAQ lifts the free tier's restrictions while a paid balance is
+  positive. Sessions last at most 12 hours.

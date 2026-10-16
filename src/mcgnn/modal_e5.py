@@ -830,7 +830,9 @@ E5_TRAINED = {
     "qwen_transformer@4": "1f9e2401a15789155444b91a2d5dd7b08571c9f615de3f260c41ffc595083047",
     "qwen_dense@4": "2a143a4f26cc9e723762455fa05f8b11fe7ee22158b9a87b4c0823295dd740f5",
     "qwen_dense:phrases@4": "df3a4a01b9dfd1b894c9a8e89dda968054773a3178ff284fc3294ea5f28676d8",
-    "qwen_transformer:commands@4": "5d10ba44c1f9238ca8132b2ef4034400b65592d1cdfbbb397654cc0dd677ee20",
+    "qwen_transformer:commands@4": (
+        "5d10ba44c1f9238ca8132b2ef4034400b65592d1cdfbbb397654cc0dd677ee20"
+    ),
 }
 E5_EVAL_TASKS = ("kill_entity:sheep", "craft_item:crafting_table", "kill_entity:zombie")
 # Qwen's container: the annotation's GPU and settings (stage 3: H100, instruct decoding,
@@ -885,8 +887,12 @@ def system2_tick(data: list[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def system2_settings() -> dict[str, Any]:
-    """What decides Qwen's answers at evaluation (part of the evaluation's key)."""
+def system2_settings(resources: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What decides Qwen's answers at evaluation (part of the evaluation's key).
+
+    ``resources``: where Qwen runs; by default Modal's container
+    (``ANNOTATE_RES``). The Colab runner passes its own (``mcgnn.colab.run``).
+    """
     from mcgnn.graphs.live import code_fingerprint
     from mcgnn.graphs.vllm_engine import DECODINGS
     from mcgnn.system2 import PINNED_REVISIONS
@@ -898,13 +904,46 @@ def system2_settings() -> dict[str, Any]:
         "decoding": SYSTEM2_DECODING,
         "decoding_settings": asdict(DECODINGS[SYSTEM2_DECODING]),
         "graph_code": code_fingerprint(),
-        "resources": {
+        "resources": resources
+        or {
             "gpu": ANNOTATE_RES.gpu,
             "cpu": ANNOTATE_RES.cpu,
             "memory_mb": ANNOTATE_RES.memory_mb,
             "idle_seconds": SYSTEM2_IDLE_S,
         },
     }
+
+
+def e5_eval_config(
+    tasks: str = ",".join(E5_EVAL_TASKS),
+    trials: int = 30,
+    workers: int = 8,
+    videos: int = 30,
+    max_steps: int = 0,
+    vary_worlds: bool = True,
+    history_ticks: int = 3,
+    indices: str = "",
+) -> Any:
+    """The ``EvalConfig`` of an E5 evaluation (``e5_evaluate``'s arguments; also Colab's)."""
+    from mcgnn.configs.evaluate import EvalConfig
+
+    return EvalConfig(
+        tasks=tuple(t.strip() for t in tasks.split(",") if t.strip()),
+        trials=trials,
+        workers=workers,
+        videos_per_task=videos,
+        trial_indices=tuple(int(i) for i in indices.split(",") if i.strip()),
+        system2=SYSTEM2_MODEL,
+        system2_prompt="graph",
+        max_steps_override=max_steps or None,
+        vary_worlds=vary_worlds,
+        system2_history_ticks=history_ticks,
+    )
+
+
+def e5_graphs_key(arm: str) -> str:
+    """The graph table an ``E5_TRAINED`` arm (``<arm>[:<view>]@<rounds>``) was trained on."""
+    return E5_VIEW_GRAPHS[split_arm(arm.partition("@")[0])[1]]
 
 
 @app.function(
@@ -955,19 +994,8 @@ def e5_evaluate(
 
         uv run modal run --detach src/mcgnn/modal_e5.py::e5_evaluate --arm qwen_gcn
     """
-    from mcgnn.configs.evaluate import EvalConfig
-
-    cfg = EvalConfig(
-        tasks=tuple(t.strip() for t in tasks.split(",") if t.strip()),
-        trials=trials,
-        workers=workers,
-        videos_per_task=videos,
-        trial_indices=tuple(int(i) for i in indices.split(",") if i.strip()),
-        system2=SYSTEM2_MODEL,
-        system2_prompt="graph",
-        max_steps_override=max_steps or None,
-        vary_worlds=vary_worlds,
-        system2_history_ticks=history_ticks,
+    cfg = e5_eval_config(
+        tasks, trials, workers, videos, max_steps, vary_worlds, history_ticks, indices
     )
     limit = min(minutes * 60, E5_EVAL_TIMEOUT)
     fn = modal_app.evaluate.with_options(timeout=limit)
@@ -976,7 +1004,7 @@ def e5_evaluate(
         train_key or E5_TRAINED[arm],
         system2_function_id=system2_tick.object_id,
         system2_settings=system2_settings(),
-        graphs_key=E5_VIEW_GRAPHS[split_arm(arm.partition("@")[0])[1]],
+        graphs_key=e5_graphs_key(arm),
         timeout_s=limit,
     )
     summary = result.get("summary", result)

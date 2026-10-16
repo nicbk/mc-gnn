@@ -54,17 +54,39 @@ class CameraLookup:
         )
 
 
+@dataclass(frozen=True)
+class BCCounts:
+    """Loss denominators for one effective batch, before splitting into micro-batches.
+
+    ``button_ticks`` counts every tick. ``camera_ticks`` is a scalar int64
+    tensor on the labels' device, counting only ticks with camera movement.
+    """
+
+    button_ticks: int
+    camera_ticks: torch.Tensor
+
+    @classmethod
+    def from_batch(cls, batch: dict[str, torch.Tensor], lookup: CameraLookup) -> BCCounts:
+        """Count the labels of the whole batch once, without a device-to-host transfer."""
+        return cls(batch["buttons"].numel(), (batch["camera"] != lookup.null_joint).sum())
+
+
 def bc_terms(
     policy: Policy,
     button_logits: torch.Tensor,
     camera_out: torch.Tensor,
     batch: dict[str, torch.Tensor],
     lookup: CameraLookup,
+    *,
+    counts: BCCounts | None = None,
 ) -> dict[str, torch.Tensor]:
     """Training loss: ``loss`` = button NLL + the head's camera term.
 
     ``batch`` holds ``buttons`` and ``camera`` ``(B, S, ticks)`` int64 classes
     and ``camera_deg`` ``(B, S, ticks, 2)`` float degrees.
+    With ``counts``, each term is this micro-batch's contribution to the
+    whole batch's mean. Sum/backpropagate these contributions directly,
+    without another batch-size weight. Without it, return this batch's means.
     """
     buttons, camera = batch["buttons"], batch["camera"]
     b_nll = F.cross_entropy(button_logits.flatten(0, 2).float(), buttons.flatten())
@@ -84,6 +106,11 @@ def bc_terms(
         c_term = F.cross_entropy(logits[:, :N_BINS], bins[:, 0]) + F.cross_entropy(
             logits[:, N_BINS:], bins[:, 1]
         )
+    if counts is not None:
+        b_nll = b_nll * (buttons.numel() / counts.button_ticks)
+        # Camera movement is uneven across pieces, so window counts are not
+        # its denominator. This also preserves flow's mean over two axes.
+        c_term = c_term * (moved.sum() / counts.camera_ticks.clamp_min(1))
     return {"loss": b_nll + c_term, "button_nll": b_nll, "camera_loss": c_term}
 
 

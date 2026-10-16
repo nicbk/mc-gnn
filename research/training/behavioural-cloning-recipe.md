@@ -144,6 +144,28 @@ done):
 One file is a few minutes of a longer session, so splitting by file put
 neighbouring minutes of 68% of validation clips on the training side.
 
+**Gradient accumulation and loader failures (corrected 2026-10-15):**
+- Scope approved by Koa on 2026-10-15: correct these two training bugs;
+  keep Nicolas's existing four-round graph configuration.
+- Button loss is averaged over all ticks in the effective batch; camera
+  loss is averaged over only its moving-camera ticks. Every micro-batch
+  contributes to those same denominators (`objectives.BCCounts`), including
+  a smaller final piece or a piece with no camera movement. Training and
+  the single-batch overfit check use this rule for all three camera heads.
+  The previous window-weighted average of camera means changed the
+  objective when movement was uneven across pieces.
+- A background batch-loading exception is re-raised in the training or
+  validation loop with its original traceback. Early consumer exits cancel
+  queue writes and perform bounded cleanup, so a full queue cannot strand
+  the producer. An already-running gather cannot be forcibly interrupted.
+- These corrections change training's code hash and therefore its cache
+  key. Existing checkpoints remain available, but are results of the old
+  objective. Compare newly trained arms using the same corrected recipe.
+- Regression checks: `tests/test_objectives.py` compares full-batch and
+  accumulated losses and gradients (flow uses fixed noise and times), and
+  exercises both update loops. `tests/test_train_prefetch.py` checks ordered
+  completion, errors, and cancellation with a full queue.
+
 ## Reasoning
 
 - **These are the settings with the strongest precedent:**

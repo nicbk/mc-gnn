@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import torch
 
-from mcgnn.objectives import CameraLookup, bc_terms
+from mcgnn.objectives import BCCounts, CameraLookup, bc_terms
 from mcgnn.policy import Policy, PolicyConfig
 from mcgnn.stages.train import _gather, _slice_graph, _to_device, add_graphs, load
 
@@ -80,6 +80,7 @@ def overfit(
     policy = Policy(replace(pcfg, dropout=0.0)).to(device)  # no dropout: a pure fit
     opt = torch.optim.AdamW(policy.parameters(), lr=cfg.lr, weight_decay=0.0)
     lookup = CameraLookup.build(device)
+    counts = BCCounts.from_batch(batch, lookup)
     task = torch.zeros(windows, dtype=torch.long, device=device)
     history = []
     fit_started = time.time()
@@ -94,12 +95,11 @@ def overfit(
                     _slice_graph(batch["graph"], part, width, windows),
                 )  # fmt: skip
                 piece = {k: batch[k][part] for k in ("buttons", "camera", "camera_deg")}
-                terms = bc_terms(policy, bl, co, piece, lookup)
-            share = len(task[part]) / windows
-            (terms["loss"] * share).backward()
+                terms = bc_terms(policy, bl, co, piece, lookup, counts=counts)
+            terms["loss"].backward()
             for k in total:
                 if k in terms:
-                    total[k] += float(terms[k]) * share
+                    total[k] += float(terms[k].detach())
         torch.nn.utils.clip_grad_norm_(policy.parameters(), cfg.grad_clip)
         opt.step()
         history.append({k: round(v, 4) for k, v in total.items()})

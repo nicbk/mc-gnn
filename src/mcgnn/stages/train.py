@@ -38,6 +38,7 @@ import queue
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -50,13 +51,13 @@ from mcgnn.configs.targets import TargetConfig
 from mcgnn.data.gamewam import TARGET_EVENTS
 from mcgnn.data_card import data_card
 from mcgnn.features.quantize import dequantize
-from mcgnn.objectives import CameraLookup, bc_terms, eval_sums
+from mcgnn.objectives import BCCounts, CameraLookup, bc_terms, eval_sums
 from mcgnn.policy import Policy, PolicyConfig
 from mcgnn.qwen_fusion import QWEN_ARMS, QwenGraph, to_device
 from mcgnn.targets import batch as target_batch
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
     from mcgnn.configs.train import TrainConfig
@@ -298,21 +299,50 @@ def _gather(
     }
 
 
-def _prefetch(plan: list[tuple[Any, ...]], data: Shards, width: int):
+def _prefetch(
+    plan: list[tuple[Any, ...]], data: Shards, width: int
+) -> Generator[dict[str, Any], None, None]:
     """Gather the planned batches on a background thread, two ahead, in plan order.
 
     Each plan item is ``(clips, starts)`` or ``(clips, starts, noise)``.
+    Producer failures are raised on the consumer thread. Callers use
+    ``closing`` so an early exit also releases a producer waiting on a full
+    queue. An in-flight gather cannot be interrupted, so cleanup is bounded.
     """
-    ready: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=2)
+    ready: queue.Queue[dict[str, Any] | BaseException | None] = queue.Queue(maxsize=2)
+    cancelled = threading.Event()
+
+    def put(item: dict[str, Any] | BaseException | None) -> bool:
+        while not cancelled.is_set():
+            try:
+                ready.put(item, timeout=0.1)
+                return True
+            except queue.Full:
+                continue
+        return False
 
     def work() -> None:
-        for item in plan:
-            ready.put(_gather(data, *item[:2], width, *item[2:]))
-        ready.put(None)
+        try:
+            for item in plan:
+                if cancelled.is_set():
+                    return
+                if not put(_gather(data, *item[:2], width, *item[2:])):
+                    return
+        except BaseException as error:
+            put(error)  # include the original traceback, not just a silent end sentinel
+        else:
+            put(None)
 
-    threading.Thread(target=work, daemon=True).start()
-    while (batch := ready.get()) is not None:
-        yield batch
+    worker = threading.Thread(target=work, daemon=True, name="training-prefetch")
+    worker.start()
+    try:
+        while (batch := ready.get()) is not None:
+            if isinstance(batch, BaseException):
+                raise batch
+            yield batch
+    finally:
+        cancelled.set()
+        worker.join(timeout=1.0)
 
 
 def _to_device(
@@ -416,19 +446,22 @@ def _evaluate(
     sums |= dict.fromkeys(AIM_KEYS, 0.0)
     plan = _val_windows(data, clips, width)
     generator = torch.Generator(device=device).manual_seed(VAL_GRAPH_SEED)  # graph_random arm
-    for (batch_clips, _), raw in zip(plan, _prefetch(plan, data, width), strict=True):
-        b = _to_device(raw, device, texts)
-        task = torch.from_numpy(task_ids[batch_clips]).to(device)
-        with torch.autocast(device.type, dtype=torch.bfloat16):
-            bl, co = policy(
-                b["features"], task, b["targets"], generator, b["instruction"], b["graph"]
-            )
-        for k, v in eval_sums(policy, bl, co, b, lookup).items():
-            sums[k] += v
-        if policy.cfg.camera_head == "joint":
-            aim = aim_sums(bl, co, b["camera_deg"], b["camera"], lookup, b["targets"], b["cursor"])
-            for k, v in aim.items():
+    with closing(_prefetch(plan, data, width)) as batches:
+        for (batch_clips, _), raw in zip(plan, batches, strict=True):
+            b = _to_device(raw, device, texts)
+            task = torch.from_numpy(task_ids[batch_clips]).to(device)
+            with torch.autocast(device.type, dtype=torch.bfloat16):
+                bl, co = policy(
+                    b["features"], task, b["targets"], generator, b["instruction"], b["graph"]
+                )
+            for k, v in eval_sums(policy, bl, co, b, lookup).items():
                 sums[k] += v
+            if policy.cfg.camera_head == "joint":
+                aim = aim_sums(
+                    bl, co, b["camera_deg"], b["camera"], lookup, b["targets"], b["cursor"]
+                )
+                for k, v in aim.items():
+                    sums[k] += v
     policy.train()
     b_n, c_n = max(sums["b_n"], 1.0), max(sums["c_n"], 1.0)
     metrics = {
@@ -585,34 +618,36 @@ def run(
         graph_gen = torch.Generator(device=device).manual_seed(seed)  # graph_random arm
         loss_sum = torch.zeros((), device=device)  # summed on device: no sync per step
         epoch_started = time.time()
-        for i, raw in enumerate(_prefetch(plan, data, width)):
-            for g in opt.param_groups:
-                g["lr"] = _lr_at(epoch * steps_per_epoch + i, total, cfg)
-            sel = slice(i * cfg.batch_size, (i + 1) * cfg.batch_size)
-            task_np = np.where(drop[sel], 0, task_ids[order[sel]])
-            b = _to_device(raw, device, texts)
-            task = torch.from_numpy(task_np).to(device)
-            opt.zero_grad(set_to_none=True)
-            n = len(task)
-            # Gradient accumulation over micro-batches: the recipe's batch of 64
-            # windows, in pieces that fit the GPU with 577 tokens per step.
-            for m in range(0, n, cfg.micro_batch):
-                part = slice(m, m + cfg.micro_batch)
-                with torch.autocast(device.type, dtype=torch.bfloat16):
-                    bl, co = policy(
-                        b["features"][part],
-                        task[part],
-                        _slice_targets(b["targets"], part),
-                        graph_gen,
-                        None if b["instruction"] is None else b["instruction"][part],
-                        _slice_graph(b["graph"], part, width, n),
-                    )
-                    piece = {k: b[k][part] for k in ("buttons", "camera", "camera_deg")}
-                    loss = bc_terms(policy, bl, co, piece, lookup)["loss"]
-                (loss * (len(task[part]) / n)).backward()
-                loss_sum += loss.detach() * (len(task[part]) / n)
-            torch.nn.utils.clip_grad_norm_(policy.parameters(), cfg.grad_clip)
-            opt.step()
+        with closing(_prefetch(plan, data, width)) as batches:
+            for i, raw in enumerate(batches):
+                for g in opt.param_groups:
+                    g["lr"] = _lr_at(epoch * steps_per_epoch + i, total, cfg)
+                sel = slice(i * cfg.batch_size, (i + 1) * cfg.batch_size)
+                task_np = np.where(drop[sel], 0, task_ids[order[sel]])
+                b = _to_device(raw, device, texts)
+                task = torch.from_numpy(task_np).to(device)
+                counts = BCCounts.from_batch(b, lookup)
+                opt.zero_grad(set_to_none=True)
+                n = len(task)
+                # Each piece contributes sums divided by the effective batch's
+                # counts: all button ticks, but only moved-camera ticks.
+                for m in range(0, n, cfg.micro_batch):
+                    part = slice(m, m + cfg.micro_batch)
+                    with torch.autocast(device.type, dtype=torch.bfloat16):
+                        bl, co = policy(
+                            b["features"][part],
+                            task[part],
+                            _slice_targets(b["targets"], part),
+                            graph_gen,
+                            None if b["instruction"] is None else b["instruction"][part],
+                            _slice_graph(b["graph"], part, width, n),
+                        )
+                        piece = {k: b[k][part] for k in ("buttons", "camera", "camera_deg")}
+                        loss = bc_terms(policy, bl, co, piece, lookup, counts=counts)["loss"]
+                    loss.backward()
+                    loss_sum += loss.detach()
+                torch.nn.utils.clip_grad_norm_(policy.parameters(), cfg.grad_clip)
+                opt.step()
         train_loss = float(loss_sum) / len(plan)  # waits for the GPU, so the timing is real
         val_started = time.time()
         val = _evaluate(policy, data, val_clips, task_ids, width, lookup, device, texts)

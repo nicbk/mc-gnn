@@ -3038,3 +3038,18 @@
   - 344 tests pass.
   - **Not run on Colab yet:** the notebook's smoke run is the first real
     test.
+- **2026-10-15 (training correctness fixes requested by Koa; local checks only):**
+  - Corrected masked camera-loss weighting in training and the overfit
+    check. Every micro-batch uses the effective batch's separate button
+    and moving-camera counts, including idle and partial pieces.
+  - Background loader exceptions now reach the training/validation loop
+    with their traceback. Closing a consumer cancels pending queue writes
+    and performs bounded cleanup. The four-round graph setup is unchanged.
+  - Canonical details and cache implications:
+    [behavioural-cloning recipe](../../research/training/behavioural-cloning-recipe.md#gate-implementation-notes-2026-10-11).
+  - 32 new regression cases pass, including real train/overfit update loops
+    with synthetic shards. Against the original callers and loader, six
+    targeted cases fail as expected. Existing resume checks also pass.
+  - Default CPU suite: 267 passed, 3 skipped, 32 deselected; the same eight
+    failures reproduced before the change (six missing MineStudio, two
+    video codec tolerance failures). No paid runs or model downloads.

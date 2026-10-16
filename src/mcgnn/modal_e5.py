@@ -829,6 +829,7 @@ E5_TRAINED = {
     "qwen_transformer@2": "78ee3723fc53c5f236f626a742b1f412e785897fa0b7d14b1524224ac015f9c8",
     "qwen_transformer@4": "1f9e2401a15789155444b91a2d5dd7b08571c9f615de3f260c41ffc595083047",
     "qwen_dense@4": "2a143a4f26cc9e723762455fa05f8b11fe7ee22158b9a87b4c0823295dd740f5",
+    "qwen_dense:phrases@4": "df3a4a01b9dfd1b894c9a8e89dda968054773a3178ff284fc3294ea5f28676d8",
 }
 E5_EVAL_TASKS = ("kill_entity:sheep", "craft_item:crafting_table", "kill_entity:zombie")
 # Qwen's container: the annotation's GPU and settings (stage 3: H100, instruct decoding,

@@ -2980,3 +2980,17 @@
     - a new test of the change;
     - the audit rerun on every training and evaluation tick: no
       mismatch.
+- **2026-10-16 (test 1 trained: `qwen_dense:phrases`; about $2.74):** key
+  `df3a4a01…`.
+  - Graph tables built first: phrases `ede6dd58…` and commands
+    `fb5c795a…`, about $0.03 together. The node counts match the local
+    build.
+  - Data as before: 10,119 training clips, 1,390 validation, 325 held
+    out.
+  - Validation loss by epoch: 6.67, 6.37, 6.22, 6.08, 6.00, 5.93, 5.80,
+    5.77, 5.71, 5.70, 5.68, 5.67 (best 5.665).
+  - For comparison: arm A 5.938, arm B at 4 rounds 5.577. Leaky
+    (hindsight commands in the validation graphs), so not evidence of
+    the better policy.
+  - Test 2 (`qwen_transformer:commands`) is still training in the same
+    app (`ap-D6jdSweiXbj3KDE5yifw3r`).

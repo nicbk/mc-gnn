@@ -2994,3 +2994,27 @@
     the better policy.
   - Test 2 (`qwen_transformer:commands`) is still training in the same
     app (`ap-D6jdSweiXbj3KDE5yifw3r`).
+- **2026-10-16 (test 2 trained: `qwen_transformer:commands`; about
+  $5.43):** key `5d10ba44…`.
+  - Time: load 219 s; training 2,897 s.
+  - Validation loss by epoch: 6.63, 6.31, 6.09, 5.92, 5.77, 5.70, 5.62,
+    5.63, 5.63, 5.58, 5.57, 5.58 (best 5.569).
+  - The app (`ap-D6jdSweiXbj3KDE5yifw3r`) stopped on completion: 00:27
+    UTC, 55 min. Both trainings and both tables cost about $8.20.
+  - **Leaky validation losses so far** (hindsight commands in the graphs):
+
+    | Arm | Best validation loss |
+    |---|---|
+    | B, full graph | 5.577 |
+    | test 2, B on the command subgraph | 5.569 |
+    | test 1, A on phrases | 5.665 |
+    | A, full graph | 5.938 |
+
+  - Removing the beliefs did not raise B's loss. Removing the edges
+    (test 1) raised it a little; removing the edges while keeping the
+    beliefs (A) raised it most. Not evidence about the policies: the
+    validation commands describe the player's own actions, so the
+    commands alone carry most of what the loss rewards. Only the
+    evaluation, with Qwen's live choices, decides.
+  - **Spend:** about $136.6 recorded across the project. The user reports
+    about $50 out of pocket before these runs.

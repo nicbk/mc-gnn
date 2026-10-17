@@ -3053,3 +3053,65 @@
   - Default CPU suite: 267 passed, 3 skipped, 32 deselected; the same eight
     failures reproduced before the change (six missing MineStudio, two
     video codec tolerance failures). No paid runs or model downloads.
+- **2026-10-17 (handoff: where things stand, for the next session):**
+  - **Actual Modal spend** (`modal billing summary`, the user's workspace,
+    this month):
+    - metered $141.81 (compute $136.71, storage $5.09);
+    - free allowances −$5.28;
+    - credits −$80.00;
+    - **billed $56.53**.
+    - The recorded estimates (about $136.6) leave out storage.
+  - **Trained, not yet evaluated:** test 1 `qwen_dense:phrases@4` and test
+    2 `qwen_transformer:commands@4` (keys in `modal_e5.E5_TRAINED`; tables
+    in `E5_VIEW_GRAPHS`).
+  - **Training-loss fix** (`3b72750`, merged in `nicbk/mc-gnn#2` into this
+    branch): it changes the training objective and its key.
+    - A, B, C and both tests were trained before it, so they remain
+      comparable with each other.
+    - Any arm trained from now on is not comparable with them unless every
+      arm is retrained with the fix.
+  - **Agreed next step:** evaluate tests 1 and 2 on the teammate's Modal
+    account (user, 2026-10-17); their credits pay for it.
+    - **Keys:** environment variables `MODAL_API_TOKEN_ID_2` and
+      `MODAL_API_TOKEN_SECRET_2` (the user's own are the same names without
+      `_2`). Map them to `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` per
+      command.
+    - **First:** check access (workspace name, apps and volumes; no
+      compute), and run `modal billing summary` there. It shows credits
+      applied this month, not the remaining balance, which only the
+      dashboard shows.
+    - **One-time setup in their workspace** (well under $1):
+      - copy from the user's `mcgnn-data` Volume to a `mcgnn-data` Volume
+        there: both tests' `results/<train key>/` (record.json, about 242
+        MB policy.pt) and `e5/graphs/{ede6dd585fab039a,fb5c795a928f7381}/`;
+      - fetch Qwen3.5-9B at the pinned revision into
+        `hf-cache/Qwen--Qwen3.5-9B--<rev>/` with `.complete`, in a CPU
+        container there (pattern: `scripts/modal_qwen_probe.py`);
+      - create the `huggingface` secret (HF_TOKEN, DINOv3 access);
+      - images build on first use.
+    - **Settings:** sheep and zombie only (crafting dropped: 0–1/30 for
+      every arm, and 39–44% of each run's game time), 30 trials, 600 ticks,
+      no command history, the same worlds as A and B.
+  - **Cost** (from A's and B's runs):
+    - about $6 per evaluation with 8 simulators;
+    - **about $4 with 16 simulators**, because Qwen's waits dominate
+      (games waited on Qwen for about 75% of A's run, and a batch of 16
+      should take about as long as 8). That is an estimate: watch the first
+      10 minutes of the first run and stop it if ticks do not come back
+      about twice as fast.
+    - Both tests in one shared-Qwen run would be about $6–7 together, but
+      needs a two-policy coordinator; not built.
+  - **Not yet decided by the user:**
+    - 16 simulators per evaluation (needs `e5_evaluate` to scale the
+      container's CPU and memory with `workers`; a small change), or the
+      combined run.
+    - The user agreed in principle to drop crafting; confirm before
+      launch.
+    - Every paid launch needs its quote and the user's go-ahead.
+  - **Also ready:**
+    - The Colab runner (`src/mcgnn/colab`, `notebooks/e5_eval_colab.ipynb`)
+      is untested on Colab.
+    - The proposal figure is `features/system2-graph/figures/example_graph.*`.
+    - The data and simulator facts for the proposal: research/datasets/
+      training-data.md, research/simulation/simulator-stack.md and the
+      training data card (15.31 h of training footage, 10,119 clips).

@@ -3137,3 +3137,32 @@
   - **Left of the one-time setup:** copy the two tests' `results/` and
     `e5/graphs/` from the user's Volume, and fetch Qwen3.5-9B. Not
     launched: it waits for a quote and the user's go-ahead.
+- **2026-10-17 (setup step 1 done: test files copied to the teammate's
+  Volume; user's go-ahead; $0.00):**
+  - **Copied** from `mcgnn-data` (workspace `nicbk`) to `mcgnn-data`
+    (workspace `koa-lanakila-chang`), at the same paths:
+    - `results/df3a4a01…/` (test 1) and `results/5d10ba44…/` (test 2):
+      `record.json`, `metrics.json` and `policy.pt` (about 242 MB each).
+      The training `work/` folders were left behind; evaluation does not
+      read them.
+    - `e5/graphs/ede6dd585fab039a/` and `e5/graphs/fb5c795a928f7381/`:
+      `record.json`, `graphs.npz`, `texts.npy`.
+  - **How:** `modal volume get` with the user's keys into this container,
+    then `modal volume put` with the teammate's keys. No containers ran.
+  - **Checks:**
+    - The sizes match the source listing.
+    - All 12 files were downloaded back from the teammate's Volume, and
+      their SHA-256 sums match the source copies.
+    - Both training records name `dinov3_vitl`, `ticks_per_step` 4, and
+      their own graph table (test 1 `ede6dd58…`, test 2 `fb5c795a…`). So
+      `modal_app.evaluate` does not need the upstream extract records,
+      which were not copied.
+  - **Cost:** the teammate's `modal billing summary` still reads $0.00.
+    About 0.47 GiB is inside Modal's free 1 TiB/month of Volume storage
+    and the 1 TiB/month of included egress
+    ([modal.com/pricing](https://modal.com/pricing), checked 2026-10-17).
+  - **DINOv3 and the text embedder** are downloaded from Hugging Face in
+    each run (`features/encoders.py`, `text_embedding.py`), using the
+    `huggingface` secret. The Volume needs nothing more for them.
+  - **Next (setup step 2):** fetch Qwen3.5-9B into the teammate's
+    `hf-cache/`, in a CPU container. Needs its own quote and go-ahead.

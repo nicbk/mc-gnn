@@ -3075,7 +3075,10 @@
     - **Keys:** environment variables `MODAL_API_TOKEN_ID_2` and
       `MODAL_API_TOKEN_SECRET_2` (the user's own are the same names without
       `_2`). Map them to `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` per
-      command.
+      command. A cloud session also needs `modal[api-proxy-support]`
+      installed: see
+      [modal-from-cloud-session.md](../../research/compute-infrastructure/modal-from-cloud-session.md)
+      (link added 2026-10-17).
     - **First:** check access (workspace name, apps and volumes; no
       compute), and run `modal billing summary` there. It shows credits
       applied this month, not the remaining balance, which only the
@@ -3115,3 +3118,22 @@
     - The data and simulator facts for the proposal: research/datasets/
       training-data.md, research/simulation/simulator-stack.md and the
       training data card (15.31 h of training footage, 10,119 clips).
+- **2026-10-17 (teammate's Modal account checked; read-only, no cost):**
+  - Modal at first failed to connect from this cloud session: the
+    `modal[api-proxy-support]` extra was missing. The fix was already in
+    the 2026-10-13 entries but not in the handoff. It is now in
+    [modal-from-cloud-session.md](../../research/compute-infrastructure/modal-from-cloud-session.md),
+    linked from the research index.
+  - **Account** (`MODAL_API_TOKEN_ID_2`/`_SECRET_2`):
+    - workspace `koa-lanakila-chang`, environment `main`; key name
+      `cs224w-nicbk`, created 2026-10-16 23:00 UTC;
+    - no apps have ever run;
+    - Volume `mcgnn-data` exists (created 2026-10-16 23:04) and is
+      **empty**;
+    - secret `huggingface` exists (created 2026-10-16 23:04) and has never
+      been used, so its DINOv3 access is unchecked;
+    - `modal billing summary` (this month): metered $0.00, billed $0.00.
+      The remaining credit balance shows only in their dashboard.
+  - **Left of the one-time setup:** copy the two tests' `results/` and
+    `e5/graphs/` from the user's Volume, and fetch Qwen3.5-9B. Not
+    launched: it waits for a quote and the user's go-ahead.

@@ -52,3 +52,8 @@ after explicit confirmation.
   Modal, with RunPod as fallback (Google Cloud GPU quota refused); paid compute only where free
   tiers fall short (e.g. an optional Qwen3.6 comparison); no
   8-GPU H200/B200 machines.
+- [modal-from-cloud-session.md](./modal-from-cloud-session.md) — How-to.
+  Making Modal work from a Claude Code cloud session: install
+  `modal[api-proxy-support]` (the session's HTTPS proxy) and map the
+  environment's `MODAL_API_TOKEN_*` keys, for either account, to
+  `MODAL_TOKEN_*`.

@@ -3204,3 +3204,23 @@
       not say whether builds are billed; read the teammate's
       `modal billing summary` after the run.
   - **Not launched:** waits for the user's go-ahead.
+- **2026-10-18 (setup step 2 launched; refused before it ran; $0.04 of
+  credits):** app `ap-wBWEEOmegCZKOHIr6gK6wg` (teammate's workspace),
+  01:39–01:43 UTC.
+  - **Failure:** "Please add a payment method to use H100 GPU functions."
+    `modal run` registers every function of the `mcgnn-e5` app, including
+    the H100 ones (`system2_tick`, `e5_annotate`). The teammate's
+    workspace has no payment method on file, so Modal refused the app
+    before `e5_fetch_qwen` started. The fetch itself asks for no GPU.
+  - **The evaluation is blocked the same way:** it needs an H100 for Qwen
+    and an L4 for the games. The user's workspace needed a payment method
+    for GPU functions too (budget-plan.md, 2026-10-11).
+  - **Image builds are billed:** metered $0.04 under "Ephemeral Apps",
+    covered by credits; billed $0.00. Built before the refusal: Qwen's
+    vLLM image (200 s) and four layers of the base image. The MineStudio
+    layer was still building.
+  - **After it:** the app is stopped with 0 tasks, and the Volume still
+    holds only `e5/` and `results/` (no partial download).
+  - **Next:** needs the user's decision: the teammate adds a payment
+    method (the evaluation needs one anyway), or the fetch runs from an
+    app with no GPU functions.

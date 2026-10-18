@@ -843,6 +843,49 @@ SYSTEM2_DECODING = "instruct"
 E5_EVAL_TIMEOUT = 3 * 3600  # Qwen's answers lengthen each episode; a hard stop all the same
 _ENGINE: Any = None  # the loaded vLLM engine, kept by the warm container between ticks
 _STARTED = time.time()  # this container's start, for its cost
+# Downloading Qwen's weights only waits on the network and the Volume: two cores and
+# a little memory. 18.0 GiB at the pinned revision (16 files, checked 2026-10-18).
+FETCH_RES = Resources(cpu=2.0, memory_mb=4096)
+FETCH_TIMEOUT_S = 30 * 60
+
+
+@app.function(
+    image=vllm_image,  # Qwen's own image: built here once, then reused by system2_tick
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=FETCH_RES.cpu,
+    memory=FETCH_RES.memory_mb,
+    secrets=[modal_app.hf_secret],  # not needed for Qwen (public); avoids anonymous rate limits
+    timeout=FETCH_TIMEOUT_S,
+    retries=0,
+)
+def e5_fetch_qwen() -> dict[str, Any]:
+    """Cache the pinned Qwen3.5-9B on the Volume, where ``system2_tick`` loads it from.
+
+    For a workspace whose Volume does not have it yet (the teammate's,
+    2026-10-17; before that the E2 probe cached it). Writes
+    ``hf-cache/Qwen--Qwen3.5-9B--<revision>/`` and its ``.complete`` marker
+    only after checking every file's size against the Hub
+    (``system2.cache_snapshot``). Already cached: returns at once. No GPU.
+    Prints ``FETCHED`` with the manifest and the estimated cost.
+
+        uv run modal run src/mcgnn/modal_e5.py::e5_fetch_qwen
+    """
+    from mcgnn.system2 import PINNED_REVISIONS, cache_snapshot
+
+    root = str(modal_app.VOLUME_ROOT / "hf-cache")
+    target, manifest = cache_snapshot(root, SYSTEM2_MODEL, PINNED_REVISIONS[SYSTEM2_MODEL])
+    modal_app.volume.commit()  # a container that stops uncommitted loses its writes
+    seconds = time.time() - _STARTED
+    result = {
+        "path": str(target),
+        **manifest,
+        "container_seconds": round(seconds, 1),
+        "cost_usd_est": costs.estimate_cost(
+            seconds, None, FETCH_RES.cpu, FETCH_RES.memory_mb / 1024
+        ),
+    }
+    print("FETCHED", json.dumps(result), flush=True)
+    return result
 
 
 @app.function(

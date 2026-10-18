@@ -3166,3 +3166,41 @@
     `huggingface` secret. The Volume needs nothing more for them.
   - **Next (setup step 2):** fetch Qwen3.5-9B into the teammate's
     `hf-cache/`, in a CPU container. Needs its own quote and go-ahead.
+- **2026-10-18 (Qwen fetch built for setup step 2; free checks only):**
+  - **`modal_e5.e5_fetch_qwen`:** caches the pinned Qwen3.5-9B on the
+    Volume at `hf-cache/Qwen--Qwen3.5-9B--c2022362…/`, where
+    `system2_tick` loads it. No GPU: 2 cores, 4 GiB, a 30-minute hard
+    stop, `retries=0`. Runs on `vllm_image`, Qwen's own image, so the
+    image is built once and reused by the evaluation.
+  - **`system2.cache_snapshot`:** one download routine, now shared with
+    Colab (`colab/fetch.py`).
+    - Before: Colab and the E2 probe each had their own copy, and wrote
+      `.complete` after any download that did not raise.
+    - Now: it lists the revision's files and sizes on the Hub, downloads
+      them, and writes `.complete` (a JSON manifest) only if every file is
+      there at its listed size. An existing marker returns at once.
+    - The probe script keeps its own copy, as the record of E2.
+  - **Checks:**
+    - `tests/test_qwen_fetch.py`, 6 tests: a whole download, no second
+      download, an old empty marker, a missing or short file never
+      marked complete, and the Modal function run locally (path and
+      commit).
+    - A real download of `hf-internal-testing/tiny-random-gpt2` through
+      the helper: 10 files, sizes matched, then cached.
+    - The Colab tests pass through the shared helper.
+    - Full suite: 247 passed, 34 failed, 3 skipped. The same 34 fail
+      without this change; the modules they need (vLLM, MineStudio) are
+      not in this container.
+  - **Expected output of the run:** `FETCHED` with `files` 16, `bytes`
+    19,329,393,661 (18.0 GiB), `cached` false, and the path above.
+    Then `modal volume ls` shows the 16 files and `.complete`.
+  - **Quote** (Modal rates checked 2026-10-18; those in `costs.py` match):
+    - container $0.126/h, so about $0.01–0.02 for an expected 5–10 min,
+      and at most $0.06 at the hard stop;
+    - storage: 18 GiB, within the free 1 TiB/month (otherwise about
+      $1.66/month);
+    - image builds: `modal run` builds the app's images (Qwen's, the base,
+      the simulator's), which the evaluation needs anyway. Modal's docs do
+      not say whether builds are billed; read the teammate's
+      `modal billing summary` after the run.
+  - **Not launched:** waits for the user's go-ahead.

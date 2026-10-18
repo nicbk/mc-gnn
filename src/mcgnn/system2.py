@@ -48,7 +48,9 @@ import json
 import math
 import re
 import sys
+import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -70,6 +72,56 @@ PINNED_REVISIONS = {
 def snapshot_dir(root: str, model_id: str, revision: str) -> str:
     """Where a model snapshot is cached under ``root`` (the layout the E2 probe writes)."""
     return f"{root}/{model_id.replace('/', '--')}--{revision}"
+
+
+def cache_snapshot(root: str, model_id: str, revision: str) -> tuple[Path, dict[str, Any]]:
+    """Download ``model_id`` at ``revision`` into ``snapshot_dir``'s layout, once.
+
+    Returns the snapshot directory and its manifest. ``.complete`` is written
+    last, and only after every file the Hub lists for that revision is on disk
+    at its listed size (bytes), so a download that stopped part way is never
+    taken for a whole one: every reader (``modal_e5``, ``stages.evaluate``,
+    Colab) checks only that the marker exists. The manifest (repo, revision,
+    file count, bytes, seconds) is the marker's contents. An existing marker
+    returns at once, without contacting the Hub.
+    """
+    from huggingface_hub import HfApi, snapshot_download
+
+    target = Path(snapshot_dir(root, model_id, revision))
+    done = target / ".complete"
+    if done.exists():
+        return target, {"cached": True, **_read_manifest(done)}
+    started = time.time()
+    info = HfApi().model_info(model_id, revision=revision, files_metadata=True)
+    expected = {s.rfilename: s.size for s in info.siblings}
+    snapshot_download(model_id, revision=revision, local_dir=target)
+    problems = []
+    for name, size in sorted(expected.items()):
+        path = target / name
+        if not path.exists():
+            problems.append(f"{name}: missing")
+        elif size is not None and path.stat().st_size != size:
+            problems.append(f"{name}: {path.stat().st_size} bytes, expected {size}")
+    if problems:
+        raise RuntimeError(f"incomplete snapshot of {model_id}@{revision}: {problems}")
+    manifest = {
+        "repo": model_id,
+        "revision": revision,
+        "files": len(expected),
+        "bytes": sum(size or 0 for size in expected.values()),
+        "seconds": round(time.time() - started, 1),
+    }
+    done.write_text(json.dumps(manifest))
+    return target, {"cached": False, **manifest}
+
+
+def _read_manifest(done: Path) -> dict[str, Any]:
+    """A ``.complete`` marker's manifest; older markers are empty or hold less."""
+    try:
+        loaded = json.loads(done.read_text() or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
 
 
 MAX_NEW_TOKENS = 128  # an answer with three labelled clicks is about 80 tokens

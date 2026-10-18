@@ -18,10 +18,11 @@ annotation cached them on the Volume.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from mcgnn.colab.paths import ColabPaths
 
 VOLUME = "mcgnn-data"
@@ -69,15 +70,16 @@ def graph_table(paths: ColabPaths, graphs_key: str) -> Path:
 
 
 def qwen_weights(paths: ColabPaths, model: str) -> Path:
-    """Qwen's pinned snapshot on local disk (``.complete`` marks a whole download)."""
-    from huggingface_hub import snapshot_download
+    """Qwen's pinned snapshot on local disk (``.complete`` marks a whole download).
 
-    from mcgnn.system2 import PINNED_REVISIONS, snapshot_dir
+    The same download and completeness check as Modal's ``modal_e5.e5_fetch_qwen``
+    (``system2.cache_snapshot``).
+    """
+    from mcgnn.system2 import PINNED_REVISIONS, cache_snapshot
 
-    revision = PINNED_REVISIONS[model]
-    target = Path(snapshot_dir(str(paths.hf_cache), model, revision))
-    if not (target / ".complete").exists():
-        snapshot_download(model, revision=revision, local_dir=target)
-        (target / ".complete").touch()
-        print("FETCHED", model, revision, flush=True)
+    target, manifest = cache_snapshot(str(paths.hf_cache), model, PINNED_REVISIONS[model])
+    if not manifest["cached"]:
+        print(
+            "FETCHED", model, manifest["revision"], f"{manifest['bytes'] / 1e9:.1f} GB", flush=True
+        )
     return target

@@ -3224,3 +3224,43 @@
   - **Next:** needs the user's decision: the teammate adds a payment
     method (the evaluation needs one anyway), or the fetch runs from an
     app with no GPU functions.
+- **2026-10-19 (tests 1 and 2: evaluation launched on the user's account;
+  user go-ahead):** the user decided to evaluate both tests on their own
+  workspace (`nicbk`), not the teammate's.
+  - **The training-loss fix (`3b72750`, Koa) does not affect these runs.
+    Checked before launch:**
+    - Both tests' training records carry `code_tree` `83db7f6d…`. The
+      tree at `b331f01` reproduces that hash, so both trained before the
+      fix, as A (`b7dff895…`) and B (`646463df…`) did. The fix's own tree
+      (`dd4dfad`) hashes to `2071284a…`.
+    - The evaluation stage's 41 source files
+      (`runs.stage_sources("mcgnn.stages.evaluate")`) include none of the
+      three files the fix changed (`objectives.py`, `stages/train.py`,
+      `stages/overfit.py`), and nothing imports them at run time.
+    - Evaluation code since A's run (`86084ab`): view plumbing (default
+      `full`; audited 2026-10-15), Colab's local Qwen client and resume
+      (unused on Modal), the record refactor ("behaviour unchanged"), and
+      `system2.cache_snapshot` (not called in evaluation).
+  - **Same worlds as A and B:** `trial_seed` and `world_seed` hash only
+    (eval seed, task, trial index), so dropping crafting moves no sheep or
+    zombie trial. Crafting can be run later on the same seeds.
+  - **Settings:** as A's run, except crafting dropped (agreed in
+    principle, 2026-10-17; run without it on the user's go-ahead,
+    2026-10-19).
+    - `--tasks kill_entity:sheep,kill_entity:zombie --trials 30 --workers 8
+      --max-steps 600 --history-ticks 0`;
+    - videos at the default (every trial), as A;
+    - hard stop `--minutes 100`.
+  - **Order:** test 1 first. Test 2 starts only once test 1's first ticks
+    look right. The live views (`phrases`, `commands`) have not been
+    evaluated before.
+  - **Expected first outputs:**
+    - Qwen `LOADED` on an H100;
+    - no view-mismatch error;
+    - ticks every 5 steps, batched across up to 8 slots;
+    - belief validity about 0.95 or more, as A and B (0.96–0.97);
+    - no tick errors or retries;
+    - trials finishing within the first 10–15 minutes.
+  - **Quote:** about $6 each, $12 together (A and B: $9.70 and $10.15 for
+    three tasks; crafting was 39–44% of their game time). About 55 min
+    each; at most about $11 each at the hard stop.

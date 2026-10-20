@@ -3264,3 +3264,70 @@
   - **Quote:** about $6 each, $12 together (A and B: $9.70 and $10.15 for
     three tasks; crafting was 39–44% of their game time). About 55 min
     each; at most about $11 each at the hard stop.
+- **2026-10-20 (tests 1 and 2 evaluated; user's account; about $12.6
+  together):**
+  - **Runs** (both stopped with 0 tasks; no tick errors, retries or
+    errored trials; the one traceback in each log is vLLM's shutdown after
+    `EVALUATED`):
+
+    | | Test 1 `qwen_dense:phrases@4` | Test 2 `qwen_transformer:commands@4` |
+    |---|---|---|
+    | app | `ap-0J7jf1qkiM52vcnvaEBkiH` | `ap-TgckwfOJBFZSEOVCf3Pe1F` |
+    | key | `4a65b2ef…` | `797a121e…` |
+    | wall time | 54 min | 59 min |
+    | Qwen calls | 1,300 | 1,374 |
+    | estimate (Qwen's share) | $5.81 ($4.07) | $6.37 ($4.46) |
+
+  - **Actual cost:** "Ephemeral Apps" in the user's `modal billing
+    summary` rose from $136.71 to $149.29: **$12.58** for both runs (the
+    estimates sum to $12.18). No other app ran on that account in
+    between. Billed rose $56.53 → $69.05. The credits applied stay at
+    $80.00, so this came out of pocket.
+  - **Results, same worlds as A and B** (Wilson 95%; checked against
+    `evaluation.stats.wilson_interval`):
+
+    | Within 600 ticks | A (plain, full graph) | B (graph, full graph) | Test 1 (plain, phrases) | Test 2 (graph, command subgraph) |
+    |---|---|---|---|---|
+    | sheep | 12/30 (0.25–0.58) | 17/30 (0.39–0.73) | 8/30 (0.14–0.44) | 12/30 (0.25–0.58) |
+    | zombie (held out) | 7/30 (0.12–0.41) | 15/30 (0.33–0.67) | 15/30 (0.33–0.67) | 10/30 (0.19–0.51) |
+    | both | 19/60 | 32/60 | 23/60 | 22/60 |
+
+    | Within the published cap (300) | A | B | Test 1 | Test 2 |
+    |---|---|---|---|---|
+    | sheep | 8/30 | 15/30 | 8/30 | 10/30 |
+    | zombie | 7/30 | 8/30 | 13/30 | 7/30 |
+    | both | 15/60 | 23/60 | 21/60 | 17/60 |
+
+  - **Paired exact McNemar** (worlds only one arm won), within 600 ticks:
+    - test 1 against B: sheep 2/11 (p = 0.022), zombie 7/7 (1.0), both
+      9/18 (p = 0.12);
+    - test 2 against B: sheep 2/7 (0.18), zombie 6/11 (0.33), both 8/18
+      (p = 0.076);
+    - test 1 against A: both 16/12 (0.57); test 2 against A: both 12/9
+      (0.66).
+    - Within the cap, no pair differs at 0.05 (test 1 against B, both:
+      11/13, p = 0.84).
+  - **Inventory opened** (any press; trials of sheep and zombie): A 30/60,
+    B 9/60, test 1 11/60, test 2 18/60. Watched on test 2's sheep #1: it
+    opens the inventory about 12 s in and stays there until the cap.
+  - **Watched:** zombie #11, won by both tests (videos
+    `kill_entity-zombie-11.mp4` in each result directory). Both approach
+    the zombie, keep it centred and hit it repeatedly; no exploit seen.
+  - **Reading (agent's; preliminary):**
+    - Neither test reaches B. Pooled within 600 ticks, both sit between A
+      and B (A 19, test 1 23, test 2 22, B 32). Neither difference from B
+      is significant at 0.05 pooled; test 1's sheep deficit (p = 0.022)
+      is one of 12 per-task comparisons.
+    - By the spec's own rule (e5-spec.md, "Structure tests"): test 1 does
+      not match B, so the commands alone are not enough. Test 2 does not
+      approach B, so the command subgraph's structure, without the
+      beliefs, does not recover B's advantage.
+    - So B's advantage, if real, needs the belief nodes. A, which has the
+      beliefs but no structure, is lowest, which suggests the structure
+      over the beliefs matters. Not tested directly.
+    - Within the published cap the four arms are close (15–23 of 60).
+      The differences come mostly from kills after tick 300.
+    - One training seed per arm and one evaluation each; these tests were
+      not fixed in advance. acceptance.md's structure claim (2 seeds) is
+      still unmet.
+  - **Next:** none launched.

@@ -46,3 +46,5 @@ same information?
   the user's decisions: [e5-design.md](./e5-design.md). **The decided design,
   one row per decision with where it is built: [e5-spec.md](./e5-spec.md)**
   (start there). What comes next, in order: [e5-plan.md](./e5-plan.md).
+  **Results so far** (arms A and B, structure tests 1 and 2; runs, tables,
+  videos and how each is made): [e5-results/](./e5-results/index.md).

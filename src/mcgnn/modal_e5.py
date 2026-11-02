@@ -834,6 +834,18 @@ E5_TRAINED = {
         "5d10ba44c1f9238ca8132b2ef4034400b65592d1cdfbbb397654cc0dd677ee20"
     ),
 }
+# The full evaluations behind E5's results (features/system2-graph/e5-results/index.md):
+# arm -> evaluation key (results/<key>/ on the user's Volume). All 30 trials per task,
+# each in its own world (the same worlds for every arm), 600-tick episodes, no command
+# history, 8 workers; A and B also played the crafting table, the tests did not.
+E5_EVALUATED = {
+    "qwen_dense@4": "ff72c14a9f44e430f75904a1ad7cb22bad2c118c246a3f76d88cf186412708d6",
+    "qwen_transformer@4": "991c680a4e63e444859d59d54287f1e1b89a09c29d3def658b53d4e3c95de3b5",
+    "qwen_dense:phrases@4": "4a65b2ef898a6ee6799525e897d25e71def952ef3d877b97b70df185ac7dbaf5",
+    "qwen_transformer:commands@4": (
+        "797a121e9ceb1177a1c69fe15cbfefa9fc4f5623a1f20dcaa968799cc487c8cd"
+    ),
+}
 E5_EVAL_TASKS = ("kill_entity:sheep", "craft_item:crafting_table", "kill_entity:zombie")
 # Qwen's container: the annotation's GPU and settings (stage 3: H100, instruct decoding,
 # JSON answers, vLLM's own attention backend). It stays up between ticks; this long idle

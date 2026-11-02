@@ -385,6 +385,19 @@ whether longer recordings could be used.
      tasks (crafting chains, obsidian) where memory and subgoals matter
      (a few dollars).
 
+**Window cutting (built 2026-10-14; one interpretation awaits the user).**
+GameWAM's clips are not contiguous raw frames: its converter
+(github.com/yunncheng/GameWAM, `--skip_null_actions --win_len 96 --bias 8`)
+drops idle frames (no key, button or mouse movement for 3 frames) before
+cutting, so a clip's 96 frames span more raw frames. A window that must end
+in GameWAM's clip therefore lives in the same frame space.
+**Proposal (agent's reading of "30 s", awaiting the user):** a window is the
+600 kept frames ending where the GameWAM clip ends (607–802 raw frames in
+the checks, idle frames skipped), its start trimmed so its decision steps
+fall on the clip's, and shorter when the segment starts sooner (one check
+gave 144 frames). The cutter (`mcgnn.data.vpt_windows`) writes GameWAM's own
+parquet and MP4 format, so pack, extract and labels take windows unchanged.
+
 ## Full annotation: cost estimate (2026-10-13)
 
 From stage 1's greedy run (H100, batches of 192; status.md):
@@ -479,3 +492,59 @@ numbering only when a menu is open; modifiers as nodes pointing to commands;
 commands linked into the belief graph; crafting and smelting in the sample;
 training-split clips only. System 1 for E5 (arms A, B, C; no task token;
 patch nodes per step, graph held 1 s) is not built yet.
+
+## Boxes and held commands (user questions, 2026-10-13; decided the same day)
+
+**Boxes.** The stage 1 rerun's sheets show Qwen's object boxes often off
+the object (never measured). The approved System 1 assembly links an object
+node to the patches under its box, so a wrong box is a wrong edge. The user
+asks whether to drop the boxes (and any tracker) and let System 1 find
+moving objects from the DINOv3 patches and Qwen's camera commands.
+
+- **What E4 says:** every E4 policy had one tracked object as input (R and
+  T, `graph_full`); E4-min's best arm (Qwen motion instructions, 16/30)
+  added instructions to it. So E4 does not show how instructions and
+  patches do without the tracked object.
+- **A cheap check exists:** E4's T3 checkpoint was trained with its target
+  dropped 15% of the time (`TrainConfig.target_drop`), so it can be run
+  online with Qwen's instructions and no target: 30 sheep trials, about
+  $0.9, and a small evaluation option (not built). Against T3 + Qwen with
+  the target (16/30), it measures what the boxes were worth.
+- **If the boxes go:** object nodes keep their text but get no patch
+  edges. Either they reach the action only through commands and the
+  readout, or each is linked to every patch so attention can learn to
+  ground it (arms A and B can; a GCN's mean over all patches cannot
+  select). Qwen would no longer be asked for boxes (fewer output tokens).
+
+**Held commands.** The user expects that at evaluation Qwen, deciding each
+second afresh, may alternate (left, right, left) where a long hold is
+needed (turning around, mining), while training commands follow the
+footage. The user proposes keeping the last 3 movement commands in the
+memory and asking Qwen to continue a longer action smoothly.
+
+- **Measured on the stage 1 rerun** (camera left/right, consecutive ticks
+  of the same clip, recorded clips):
+
+  | Commands | both turning, same way | both turning, flipped | start or stop | neither |
+  |---|---|---|---|---|
+  | player (labels) | 9 | 11 | 34 | 26 |
+  | footage (training) | 17 | 16 | 28 | 19 |
+  | causal choice | 4 | 0 | 23 | 53 |
+
+  The causal choice never flipped; it mostly did not turn at all. The
+  players flipped on half their turning pairs: 4.8 s event clips end in
+  aiming, with short corrections; long holds are rare in them (the 30 s
+  windows will have more).
+- **Agent's proposal:** code keeps the last 3 ticks' commands (all heads,
+  since holding attack to mine is the same problem) and states them in the
+  choose prompt, with "continue an action that is under way unless what
+  you see now calls for a change"; Qwen's memory stays for the world. Code
+  keeps them exactly, where Qwen rewriting them in its memory could drop
+  or garble them. The annotation's choose call chains them per clip, so
+  the flip and hold rates above are measured before any rollout.
+
+**Decided (user, 2026-10-13):** no check on E4's checkpoint; System 1 is
+built without the tracker and without Qwen's boxes, revisited only if
+performance degrades. The command history is built as proposed above (the
+user's idea, the agent's code-kept form). Next: the user's vision and
+action routing (e5-spec.md, "System 1").

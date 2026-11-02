@@ -68,7 +68,8 @@ architecture and training decisions depend on them.
 
 - [compute-infrastructure/index.md](./compute-infrastructure/index.md) —
   Where GPU jobs run, what they cost, and how they are launched and
-  monitored from the laptop.
+  monitored from the laptop. Running Modal from a Claude Code cloud
+  session needs a one-time proxy setup, described there.
 - [experiment-tracking/index.md](./experiment-tracking/index.md) — How runs
   are configured, recorded, organized, and compared against baselines.
 

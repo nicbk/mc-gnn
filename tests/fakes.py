@@ -1,4 +1,4 @@
-"""Small fake extract outputs, in exactly the extract stage's shard format."""
+"""Small fakes for tests: extract outputs (the extract stage's shard format); a simulator worker."""
 
 from __future__ import annotations
 
@@ -47,3 +47,26 @@ def write_shards(
             starts=np.arange(len(clips), dtype=np.int64) * STEPS,
             n_steps=np.full(len(clips), STEPS, dtype=np.int64),
         )
+
+
+def serve_fake_trials(conn, ticks_per_step):
+    """A stand-in for ``evaluation.worker.serve`` with no simulator (spawned by evaluate.run).
+
+    Trial ``i`` lasts ``6 + 4 i`` decision steps (so trials end out of step),
+    sends a plain frame and a closed menu each step, and succeeds when ``i``
+    is even.
+    """
+    import time
+
+    from mcgnn.evaluation.worker import TrialResult
+
+    while (trial := conn.recv()) is not None:
+        time.sleep(0.05 * trial.index)  # a game launch: slots start at different times
+        n = 6 + 4 * trial.index
+        frame = np.full((360, 640, 3), trial.index, dtype=np.uint8)
+        for _ in range(n):
+            conn.send(("obs", (frame, False)))
+            actions = conn.recv()
+            assert len(actions) == ticks_per_step
+        conn.send(("done", TrialResult(trial.event_key, trial.index, trial.index % 2 == 0,
+                                       n * ticks_per_step, 0.0, "", None)))  # fmt: skip

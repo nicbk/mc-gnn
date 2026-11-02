@@ -136,8 +136,10 @@ class _Engine:
         })  # fmt: skip
         return [prompts.parse_belief(text, 64, 36) for _ in images]
 
-    def commands(self, tasks, beliefs, images, mode, kind=None):
-        most = 3 if mode == "choose" or kind == "footage_3" else 6
+    def commands(self, tasks, beliefs, images, mode, kind=None, records=None, histories=None):
+        assert (records is not None) == (mode == "footage")  # only footage gets the record
+        assert mode == "footage"  # the evaluation-time choice is not run (user, 2026-10-13)
+        most = 3 if kind == "footage_3" else 6  # frames only, no close-up
         assert all(1 <= len(frames) <= most for frames in images)
         self._count(kind or mode, len(beliefs))
         return [prompts.parse_command(COMMAND_ANSWER, b) for b in beliefs]
@@ -162,7 +164,7 @@ def test_simulator_clips_take_the_frame_starting_each_step_and_carry_no_labels(t
     assert summary["n_clips"] == 0
     assert summary["n_sim_clips"] == 1
     assert summary["n_frames"] == 12  # a 48-frame video has 12 four-tick steps (fewer than 24)
-    with np.load(out / "sample.npz") as z:
+    with np.load(out / "clips" / "sim-0-kill_entity-sheep.npz") as z:  # one file per clip
         brightness = z["frames"][:, 18, 32, 0].astype(int)
         assert z["gui_open"].sum() == 0  # no slots on plain frames: no menu
     assert np.abs(brightness - np.arange(12) * TICKS * 5).max() <= 3  # frame 4 s starts step s
@@ -204,12 +206,18 @@ def test_sample_then_annotate_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
     rows = [json.loads(x) for x in lines]
     assert len(rows) == 9  # 3 clips × 3 ticks
     quality = result["quality"]
-    assert quality["belief_valid"] == quality["written_valid"] == quality["chosen_valid"] == 1.0
+    assert quality["belief_valid"] == quality["written_valid"] == 1.0
     assert quality["ticks_with_written_commands_linked"] == "9/9"
     assert result["calls"]["belief"]["calls"] == 9
-    assert result["calls"]["footage"]["calls"] == result["calls"]["choose"]["calls"] == 9
+    assert result["calls"]["footage"]["calls"] == 9
+    assert "choose" not in result["calls"]
     assert result["calls"]["footage_3"]["calls"] == 9  # the 3-frame comparison, kept apart
-    assert set(quality["tracking"]) == {"written", "chosen", "written_3"}
+    assert set(quality["tracking"]) == {"written", "written_3"}
+    # Re-reading the stored raw answers with the same parser gives the same rows.
+    from mcgnn.graphs.reparse import reparse_row
+
+    assert [reparse_row(r, width=64, height=36) for r in rows] == rows
+    assert "chosen" not in rows[0]
     assert rows[0]["written_3_phrases"] == rows[0]["written_phrases"]
     assert rows[0]["commands"]["written_3"] == rows[0]["commands"]["written"]
     assert result["bulk"]["belief_bulk"]["calls"] == result["bulk"]["footage_bulk"]["calls"] == 7
@@ -246,3 +254,120 @@ def test_sample_refuses_extractions_with_no_clips(tmp_path: Path):
             graph_sample.GraphSampleConfig(), [tmp_path / "missing"], [tmp_path], [tmp_path],
             [1], [1], TICKS, tmp_path / "out",
         )  # fmt: skip
+
+
+def test_stage_2_leaves_out_stage_1_clips():
+    from mcgnn.stages.graph_sample import STAGE1_GROUPS, ClipRef, Group, choose
+
+    refs = [ClipRef(f"c{i}", "kill_entity:sheep", 0, 0, i, 24) for i in range(30)]
+    stage1 = {c.clip_id for c in choose(refs, STAGE1_GROUPS, 0)}
+    rest = [c for c in refs if c.clip_id not in stage1]
+    stage2 = choose(rest, (Group("sheep", "kill_entity:sheep", 100),), 0)
+    assert len(stage1) == 4
+    assert len(stage2) == 26  # every other clip, none of stage 1's
+    assert not stage1 & {c.clip_id for c in stage2}
+
+
+def test_the_gate_passes_a_good_summary_and_names_what_fails():
+    from mcgnn.stages import graph_gate
+
+    quality = {
+        "belief_valid": 0.97, "written_valid": 1.0,
+        "tracking": {"written": {"balanced_accuracy": dict.fromkeys(graph_gate.CHANNELS, 0.9)}},
+        "format": {"directions_lost": 5, "directions_recorded": 100, "edges_lost": 6,
+                   "belief_edges": 1000, "footage_links_lost": 20, "footage_links": 300},
+        "routing": {"ticks_with_vision": 0.95},
+    }  # fmt: skip
+    assert graph_gate.check(quality)["passed"]
+    quality["format"]["directions_lost"] = 17  # 17%: the regression stage 1 caught
+    quality["tracking"]["written"]["balanced_accuracy"]["camera_x"] = 0.8
+    result = graph_gate.check(quality)
+    assert not result["passed"]
+    failed = [name for name, v in result["levels"].items() if not v["passed"]]
+    assert failed == ["footage follows camera_x", "recorded directions lost"]
+
+
+def test_the_projection_plans_on_the_measured_rate_plus_model_loads():
+    from mcgnn import costs, modal_e5
+
+    annotated = {
+        "bulk": {
+            "belief_bulk": {"seconds_per_call": 0.1},
+            "footage_bulk": {"seconds_per_call": 0.1},
+        },
+        "seconds_per_tick": 0.25,
+        "load_seconds": 180.0,
+    }
+    out = modal_e5.projection({"full_ticks": 36_000}, annotated)
+    res = modal_e5.ANNOTATE_RES
+    rate = costs.estimate_cost(1.0, res.gpu, res.cpu, res.memory_mb / 1024)
+    assert out["gpu_hours_at_measured_rate"] == 2.5  # 36,000 ticks × 0.25 s
+    assert out["usd_at_measured_rate"] == round(9000 * rate, 2)
+    assert out["usd_total"] == round((9000 + 180 * modal_e5.FULL_GPUS) * rate, 2)
+    assert out["usd"] < out["usd_at_measured_rate"]  # the bulk rate leaves out preparation
+    # Another GPU type and count, and a run without the bulk measurement.
+    b200 = modal_e5.projection({"full_ticks": 36_000}, {**annotated, "bulk": {}}, "B200", 3)
+    b200_rate = costs.estimate_cost(1.0, "B200", res.cpu, res.memory_mb / 1024)
+    assert b200["usd"] is None
+    assert b200["usd_total"] == round((9000 + 180 * 3) * b200_rate, 2)
+    assert b200["wall_minutes"] == round((9000 + 540) / 3 / 60, 1)
+
+
+def test_stage3_sample_takes_every_clip_once_and_resumes_without_decoding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Stage 3 annotates every clip, validation included; a rerun reuses stored clips."""
+    from mcgnn.stages import extract, graph_sample
+
+    ext, labels, packs = _fake_extraction(tmp_path)
+    out = tmp_path / "sample"
+    args = ([ext], [labels], [packs], [1], [1], TICKS, 5, out)
+    parts = [graph_sample.run_full_part(*args, part=k, n_parts=2) for k in range(2)]
+    assert [p["packs"] for p in parts] == [1, 0]  # one pack, dealt to part 0
+    summary = graph_sample.merge_parts(out, 2)
+    assert summary["n_clips"] == 4
+    assert summary["n_validation"] == 1  # the validation clip is annotated too
+    meta = json.loads((out / "sample.json").read_text())["clips"]
+    assert [m["clip_id"] for m in meta] == sorted(["c-sheep", "c-iron", "c-table", "c-val"])
+    assert next(m for m in meta if m["clip_id"] == "c-val")["is_validation"] is True
+    with np.load(out / "clips" / "c-table.npz") as z:
+        assert z["frames"].shape == (12, 36, 64, 3)
+        assert z["gui_open"][6:].all()  # its menu opens at step 6
+    # A rerun (after a stop) describes stored clips from their labels and decodes none.
+    monkeypatch.setattr(extract, "_decode_clip", lambda *a: pytest.fail("decoded again"))
+    again = graph_sample.run_full_part(*args, part=0, n_parts=2)
+    assert again["reused"] == 4
+    assert len(json.loads((out / "parts" / "part-000.json").read_text())) == 4
+    assert graph_sample.merge_parts(out, 2) == summary
+
+
+def test_shards_put_the_windows_together_and_share_the_rest(tmp_path: Path):
+    from mcgnn.stages import graph_annotate
+
+    clips = [{"clip_id": f"c{i}", "n_steps": 24} for i in range(5)]
+    clips += [{"clip_id": f"w{i}", "n_steps": 150} for i in range(2)]
+    (tmp_path / "sample.json").write_text(json.dumps({"clips": clips}))
+    assert graph_annotate.shard_ids(tmp_path, 0, 1) == [c["clip_id"] for c in clips]
+    shards = [graph_annotate.shard_ids(tmp_path, k, 3) for k in range(3)]
+    assert shards == [["c0", "c2", "c4"], ["c1", "c3"], ["w0", "w1"]]
+    assert sorted(c for s in shards for c in s) == sorted(c["clip_id"] for c in clips)  # once
+
+
+def test_an_annotation_run_resumes_from_its_finished_chunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from mcgnn.stages import graph_annotate, graph_sample
+
+    extract, labels, packs = _fake_extraction(tmp_path)
+    cfg = graph_sample.GraphSampleConfig(groups=(graph_sample.Group("all", "", 3),), sim_videos=())
+    out = tmp_path / "sample"
+    graph_sample.run(cfg, [extract], [labels], [packs], [1], [1], TICKS, out)
+    monkeypatch.setattr(graph_annotate, "BULK", 2)
+    first = graph_annotate.run(out, tmp_path / "a", _Engine(), 5, max_frames=12)  # 3 chunks
+    rows = (tmp_path / "a" / "records.jsonl").read_text()
+    (tmp_path / "a" / "chunks" / "chunk-0002.jsonl").unlink()  # as if stopped in chunk 2
+    again = graph_annotate.run(out, tmp_path / "a", _Engine(), 5, max_frames=12)
+    assert again["chunks_resumed"] == 2
+    assert again["calls"]["belief"]["calls"] == 3  # only chunk 2's clip (3 ticks) redone
+    assert (tmp_path / "a" / "records.jsonl").read_text() == rows
+    assert first["quality"] == again["quality"]

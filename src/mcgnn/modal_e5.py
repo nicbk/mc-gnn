@@ -53,6 +53,10 @@ SAMPLE_RES = Resources(cpu=4.0, memory_mb=16 * 1024)
 # so a GPU with more memory bandwidth and room for larger batches may cost less per call
 # despite its rate: H100 by default, measured by the throughput check before any full run.
 ANNOTATE_RES = Resources(cpu=4.0, memory_mb=32 * 1024, gpu="H100")
+# The attention backend asked of vLLM per GPU type; unlisted: vLLM's own choice. On the
+# H100 vLLM chooses FlashAttention; on the B200 it chooses FlashInfer's TRT-LLM kernels,
+# which need nvcc (not in the image), so FlashAttention is asked for there too.
+ATTENTION_BACKENDS = {"B200": "FLASH_ATTN"}
 EXTRACT_SHARDS = (8, 4)  # the base extraction's shards, the kill supplement's
 OUT_ROOT = modal_app.VOLUME_ROOT / "e5"
 
@@ -73,15 +77,17 @@ def _sources() -> dict[str, Any]:
     volumes={VOLUME_MOUNT: modal_app.volume},
     cpu=SAMPLE_RES.cpu,
     memory=SAMPLE_RES.memory_mb,
-    timeout=20 * 60,
+    timeout=40 * 60,  # stage 2: about 400 clips at about 1 s each, plus the rollouts
     retries=0,
 )
-def e5_sample(seed: int = 0) -> dict[str, Any]:
-    """Stage-1 sample (``mcgnn.stages.graph_sample``), cached by key."""
+def e5_sample(seed: int = 0, stage: int = 1) -> dict[str, Any]:
+    """The sample of stage ``stage`` (``mcgnn.stages.graph_sample.STAGES``), cached by key."""
+    from dataclasses import replace
+
     from mcgnn.configs.extract import FeatureConfig
     from mcgnn.stages import graph_sample
 
-    cfg = graph_sample.GraphSampleConfig(seed=seed)
+    cfg = replace(graph_sample.STAGES[stage], seed=seed)
     src = _sources()
     key = runs.cache_key(
         "e5_sample", cfg, runs.stage_code_hash("mcgnn.stages.graph_sample"),
@@ -132,7 +138,9 @@ def _full_ticks(extract_keys: list[str], period: int) -> int:
     gpu=ANNOTATE_RES.gpu,
     cpu=ANNOTATE_RES.cpu,
     memory=ANNOTATE_RES.memory_mb,
-    timeout=30 * 60,  # thinking answers run several times longer than greedy ones
+    # Stage 2: about 2,000 ticks; a stage-3 shard about 8,000 (about 35-45 min). A shard
+    # that stops resumes from its finished chunks (graph_annotate.run).
+    timeout=60 * 60,
     retries=0,
 )
 def e5_annotate(
@@ -140,12 +148,34 @@ def e5_annotate(
     period: int = 5,
     decoding: str = "greedy",
     compare_frames: tuple[int, ...] = (),
+    shard: int = 0,
+    n_shards: int = 1,
+    answer_format: str = "json",
+    paired: bool = False,
+    measure_bulk: bool = True,
+    gpu: str = ANNOTATE_RES.gpu,
+    max_frames: int = 0,
+    memory_mb: int = ANNOTATE_RES.memory_mb,
 ) -> dict[str, Any]:
     """Annotate a sample with Qwen's graphs on vLLM (``mcgnn.stages.graph_annotate``).
 
     ``decoding``: a key of ``mcgnn.graphs.vllm_engine.DECODINGS``.
+    ``answer_format``: how Qwen writes its graphs (``mcgnn.graphs.prompts.ANSWER_FORMATS``):
+    "json", the default and preserved baseline, or "lines", under comparison.
+    ``paired``, ``measure_bulk``: ``graph_annotate.run``'s options (off and on
+    by default: the run that passed stage 2). ``gpu``: the GPU this call runs
+    on, which the caller must also request (``e5_annotate.with_options(gpu=...)``);
+    it prices the run and is checked against the device actually given.
+    ``max_frames``: frames per chunk (0: ``graph_annotate.CHUNK_FRAMES``);
+    ``memory_mb``: the container's memory, which the caller must also request
+    (``with_options(memory=...)``): stage 3's window shard holds all 300
+    windows in one chunk (about 31 GB of frames) so they run in full batches.
     ``compare_frames``: extra footage calls with these frame counts, for
-    comparison. Both are part of the key.
+    comparison. ``shard`` of ``n_shards``: this GPU's share of the clips
+    (every ``n_shards``-th), so several GPUs annotate one sample in
+    parallel. All are part of the key.
+
+        uv run modal run src/mcgnn/modal_e5.py::e5_annotate --sample-key <key> --decoding instruct
     """
     from mcgnn.graphs.vllm_engine import DECODINGS, VllmEngine
     from mcgnn.stages import graph_annotate
@@ -156,7 +186,10 @@ def e5_annotate(
         "model": SYSTEM2_MODEL, "revision": revision, "vllm": VLLM_VERSION, "period": period,
         "engine_code": runs.stage_code_hash("mcgnn.graphs.vllm_engine"),
         "decoding": decoding, "decoding_settings": asdict(DECODINGS[decoding]),
-        "compare_frames": list(compare_frames),
+        "compare_frames": list(compare_frames), "shard": shard, "n_shards": n_shards,
+        "answer_format": answer_format, "paired": paired, "measure_bulk": measure_bulk,
+        "gpu": gpu, "attention_backend": ATTENTION_BACKENDS.get(gpu),
+        **({"max_frames": max_frames, "memory_mb": memory_mb} if max_frames else {}),
     }  # fmt: skip
     key = runs.cache_key(
         "e5_annotate", config, runs.stage_code_hash("mcgnn.stages.graph_annotate"), sample_key
@@ -168,42 +201,156 @@ def e5_annotate(
     if not (Path(weights) / ".complete").exists():  # cached by the E2 probe
         raise FileNotFoundError(f"no cached weights at {weights}")
     started = time.time()
-    engine = VllmEngine(weights, decoding=decoding)
+    device = _device_name()
+    if gpu.lower() not in device.lower():  # priced as one GPU, given another: stop before paying
+        raise RuntimeError(f"asked to run on {gpu} but the device is {device}")
+    engine = VllmEngine(
+        weights, decoding=decoding, answer_format=answer_format,
+        attention_backend=ATTENTION_BACKENDS.get(gpu),
+    )  # fmt: skip
     loaded = time.time() - started
-    print("LOADED", round(loaded, 1), "s", flush=True)
+    print("LOADED", round(loaded, 1), "s on", device, flush=True)
     summary = graph_annotate.run(
-        OUT_ROOT / "samples" / sample_key, out, engine, period, tuple(compare_frames)
-    )
+        OUT_ROOT / "samples" / sample_key, out, engine, period, tuple(compare_frames),
+        shard, n_shards, max_frames or graph_annotate.CHUNK_FRAMES, paired=paired,
+        measure_bulk=measure_bulk, commit=modal_app.volume.commit,
+    )  # fmt: skip
+    summary["device"] = device
     seconds = time.time() - started
     summary["load_seconds"] = round(loaded, 1)
-    summary["cost_usd_est"] = costs.estimate_cost(
-        seconds, ANNOTATE_RES.gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024
-    )
+    summary["cost_usd_est"] = costs.estimate_cost(seconds, gpu, ANNOTATE_RES.cpu, memory_mb / 1024)
     runs.write_record(out, {"stage": "e5_annotate", "config": config, "sample": sample_key,
                             "summary": summary})  # fmt: skip
     modal_app.volume.commit()
-    return {"key": key, "decoding": decoding, **summary}
+    return {"key": key, "decoding": decoding, "answer_format": answer_format, "gpu": gpu,
+            "paired": paired, **summary}  # fmt: skip
 
 
-def projection(sample: dict[str, Any], annotated: dict[str, Any]) -> dict[str, Any]:
-    """Cost of annotating every training clip, from the bulk seconds per call.
+def _device_name() -> str:
+    """The name of the GPU this container was given (``nvidia-smi``)."""
+    import subprocess
 
-    A training tick needs the belief call and the footage call; the causal
-    choice (measuring only) is priced separately, at the footage call's rate
-    (both are command calls with three images).
+    out = subprocess.run(
+        ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    return out.stdout.strip().splitlines()[0]
+
+
+@app.function(
+    image=vllm_image,
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    gpu=ANNOTATE_RES.gpu,
+    cpu=ANNOTATE_RES.cpu,
+    memory=ANNOTATE_RES.memory_mb,
+    timeout=15 * 60,  # a model load (about 2.5 min) and a few hundred short answers
+    retries=0,
+)
+def e5_legibility(sample_key: str, period: int = 5, decoding: str = "instruct") -> dict[str, Any]:
+    """Can Qwen read the slot letters? Known-answer questions on a sample's close-ups.
+
+    ``mcgnn.graphs.legibility``: per tick, Qwen reads every letter code, names
+    the inventory slots holding items (menus), and the highlighted hotbar slot
+    (no menu). Cached by key like ``e5_annotate``.
+
+        uv run modal run src/mcgnn/modal_e5.py::e5_legibility --sample-key <key>
     """
-    bulk = annotated["bulk"]
-    footage = bulk["footage_bulk"]["seconds_per_call"]
-    seconds = (bulk["belief_bulk"]["seconds_per_call"] + footage) * sample["full_ticks"]
-    rate = costs.estimate_cost(
-        1.0, ANNOTATE_RES.gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024
+    from mcgnn.graphs import legibility
+    from mcgnn.graphs.vllm_engine import DECODINGS, VllmEngine
+    from mcgnn.stages.graph_annotate import load_clips
+    from mcgnn.system2 import PINNED_REVISIONS, snapshot_dir
+
+    revision = PINNED_REVISIONS[SYSTEM2_MODEL]
+    config = {
+        "model": SYSTEM2_MODEL, "revision": revision, "vllm": VLLM_VERSION, "period": period,
+        "engine_code": runs.stage_code_hash("mcgnn.graphs.vllm_engine"),
+        "decoding": decoding, "decoding_settings": asdict(DECODINGS[decoding]),
+    }  # fmt: skip
+    key = runs.cache_key(
+        "e5_legibility", config, runs.stage_code_hash("mcgnn.graphs.legibility"), sample_key
+    )[:16]
+    out = OUT_ROOT / "legibility" / key
+    if (record := runs.read_record(out)) is not None:
+        return {"key": key, **record["summary"], "cached": True}
+    weights = snapshot_dir(str(modal_app.VOLUME_ROOT / "hf-cache"), SYSTEM2_MODEL, revision)
+    if not (Path(weights) / ".complete").exists():
+        raise FileNotFoundError(f"no cached weights at {weights}")
+    items = legibility.probe_items(load_clips(OUT_ROOT / "samples" / sample_key), period)
+    started = time.time()
+    engine = VllmEngine(weights, decoding=decoding)
+    print("LOADED", round(time.time() - started, 1), "s", flush=True)
+    answers = engine.ask(
+        [[item["image"]] for item in items],
+        [f"{legibility.INTRO} {legibility.QUESTIONS[item['question']]}" for item in items],
+        "legibility",
+        legibility.MAX_TOKENS,
     )
-    choose = footage * sample["full_ticks"]
+    rows = [legibility.score(item, answer) for item, answer in zip(items, answers, strict=True)]
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    seconds = time.time() - started
+    summary = {
+        "scores": legibility.summarise(rows),
+        "calls": engine.stats_dict(),
+        "seconds": round(seconds, 1),
+        "cost_usd_est": costs.estimate_cost(
+            seconds, ANNOTATE_RES.gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024
+        ),
+    }
+    runs.write_record(out, {"stage": "e5_legibility", "config": config, "sample": sample_key,
+                            "summary": summary})  # fmt: skip
+    modal_app.volume.commit()
+    print("LEGIBILITY", json.dumps(summary), flush=True)
+    return {"key": key, **summary}
+
+
+FULL_GPUS = 6  # GPUs the full annotation is planned on (status.md, 2026-10-14), one load each
+
+
+def projection(
+    sample: dict[str, Any],
+    annotated: dict[str, Any],
+    gpu: str = ANNOTATE_RES.gpu,
+    gpus: int = FULL_GPUS,
+) -> dict[str, Any]:
+    """Cost of annotating every training clip, from this run's rates.
+
+    A training tick needs the belief call and the footage call (the
+    evaluation-time choice is not part of the annotation). Two estimates:
+
+    - ``usd``: the bulk seconds per call (``graph_annotate.throughput``),
+      which leaves out preparation and the tail of batches (stage 2 came
+      in about 30% above it);
+    - ``usd_at_measured_rate``: this run's own wall seconds per tick
+      (``seconds_per_tick``), the one to plan on; ``usd_total`` adds a model
+      load on each of ``gpus`` GPUs (of type ``gpu``, which sets the rate).
+
+    ``usd`` is None when the run skipped the bulk measurement.
+
+    Not included: building the full sample on CPU (about $1.2 estimated,
+    status.md 2026-10-14) and any 30 s windows (not yet sampled).
+    """
+    rate = costs.estimate_cost(1.0, gpu, ANNOTATE_RES.cpu, ANNOTATE_RES.memory_mb / 1024)
+    bulk = annotated.get("bulk") or {}
+    seconds = None
+    if "belief_bulk" in bulk and "footage_bulk" in bulk:
+        per_tick = (
+            bulk["belief_bulk"]["seconds_per_call"] + bulk["footage_bulk"]["seconds_per_call"]
+        )
+        seconds = per_tick * sample["full_ticks"]
+    measured = annotated["seconds_per_tick"] * sample["full_ticks"]
+    loads = annotated.get("load_seconds", 0.0) * gpus
     return {
         "full_ticks": sample["full_ticks"],
-        "gpu_hours": round(seconds / 3600, 2),  # on ANNOTATE_RES.gpu
-        "usd": round(seconds * rate, 2),
-        "usd_with_choice": round((seconds + choose) * rate, 2),
+        "gpu": gpu,
+        "gpus": gpus,
+        "gpu_hours": round(seconds / 3600, 2) if seconds is not None else None,
+        "usd": round(seconds * rate, 2) if seconds is not None else None,
+        "gpu_hours_at_measured_rate": round(measured / 3600, 2),
+        "usd_at_measured_rate": round(measured * rate, 2),
+        "usd_model_loads": round(loads * rate, 2),
+        "usd_total": round((measured + loads) * rate, 2),
+        "wall_minutes": round((measured + loads) / gpus / 60, 1),
     }
 
 
@@ -225,8 +372,7 @@ def e5_stage1(seed: int = 0, decodings: str = "greedy") -> dict[str, Any]:
     names = [d.strip() for d in decodings.split(",") if d.strip()]
     sample = e5_sample.remote(seed)
     print("SAMPLE", json.dumps(sample), flush=True)
-    # Stage 1 also scores 3-frame footage calls against the default (6 frames).
-    calls = {name: e5_annotate.spawn(sample["key"], 5, name, (3,)) for name in names}
+    calls = {name: e5_annotate.spawn(sample["key"], 5, name) for name in names}
     out: dict[str, Any] = {"sample": sample}
     for name, call in calls.items():
         try:  # one decoding failing must not lose the others' results
@@ -240,3 +386,687 @@ def e5_stage1(seed: int = 0, decodings: str = "greedy") -> dict[str, Any]:
         print("PROJECTION", name, json.dumps(projected), flush=True)
         out[name] = {"annotate": annotated, "projection": projected}
     return out
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=modal_app.COORD_RES.cpu,
+    memory=modal_app.COORD_RES.memory_mb,
+    nonpreemptible=modal_app.COORD_RES.nonpreemptible,
+    timeout=100 * 60,
+    retries=0,
+)
+def e5_stage2(seed: int = 0, decoding: str = "instruct") -> dict[str, Any]:
+    """Stage 2 (e5-plan.md): sample about 400 clips, annotate them, and check the gate.
+
+    Prints the summary, the projected cost of the full annotation, and the
+    gate (``mcgnn.stages.graph_gate``) that stage 3 refuses to start without.
+    """
+    from mcgnn.stages import graph_gate
+
+    sample = e5_sample.remote(seed, 2)
+    print("SAMPLE", json.dumps(sample), flush=True)
+    annotated = e5_annotate.remote(sample["key"], 5, decoding)
+    print("ANNOTATE", json.dumps(annotated), flush=True)
+    projected = projection(sample, annotated)
+    print("PROJECTION", json.dumps(projected), flush=True)
+    gate = graph_gate.check(annotated["quality"])
+    print("GATE", json.dumps(gate), flush=True)
+    return {"sample": sample, "annotate": annotated, "projection": projected, "gate": gate}
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=modal_app.COORD_RES.cpu,
+    memory=modal_app.COORD_RES.memory_mb,
+    nonpreemptible=modal_app.COORD_RES.nonpreemptible,
+    timeout=60 * 60,
+    retries=0,
+)
+def e5_speed_check(
+    sample_key: str,
+    decoding: str = "instruct",
+    answer_format: str = "json",
+    paired: bool = False,
+    measure_bulk: bool = True,
+    gpu: str = ANNOTATE_RES.gpu,
+    full_gpus: int = FULL_GPUS,
+) -> dict[str, Any]:
+    """Annotate one sample on one GPU; print its measured rate, projected full cost and gate.
+
+    For costing the full annotation from a measured rate (``seconds_per_tick``,
+    ``gpu_busy``), not the throughput check's. A coordinator, like
+    ``e5_stage2``, so a detached launch runs the annotation to the end.
+
+        uv run modal run --detach src/mcgnn/modal_e5.py::e5_speed_check --sample-key <key>
+
+    ``answer_format`` "lines" annotates the same sample in the line format, for the
+    comparison against the JSON run (e5-spec.md, "Data and staged generation").
+    ``paired``, ``measure_bulk``, ``gpu``: ``e5_annotate``'s options (the defaults
+    are the run that passed stage 2); ``full_gpus``: GPUs the projection plans on.
+    """
+    from mcgnn.stages import graph_gate
+
+    annotate = e5_annotate if gpu == ANNOTATE_RES.gpu else e5_annotate.with_options(gpu=gpu)
+    annotated = annotate.remote(
+        sample_key, 5, decoding, answer_format=answer_format, paired=paired,
+        measure_bulk=measure_bulk, gpu=gpu,
+    )  # fmt: skip
+    print("ANNOTATE", json.dumps(annotated), flush=True)
+    sample = runs.read_record(OUT_ROOT / "samples" / sample_key)["summary"]
+    projected = projection(sample, annotated, gpu, full_gpus)
+    print("PROJECTION", json.dumps(projected), flush=True)
+    gate = graph_gate.check(annotated["quality"])
+    print("GATE", json.dumps(gate), flush=True)
+    return {"annotate": annotated, "projection": projected, "gate": gate}
+
+
+# System 1's inputs and the dry run (features/system2-graph/e5-spec.md: "Before paying for
+# stage 3, System 1's data path is dry-run on stage 2's annotation").
+GRAPHS_RES = Resources(cpu=4.0, memory_mb=16 * 1024, gpu="L4")  # the text encoder (0.6B)
+OVERFIT_RES = Resources(cpu=8.0, memory_mb=64 * 1024, gpu="A100-80GB")  # as training's GPU
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    secrets=[modal_app.hf_secret],
+    gpu=GRAPHS_RES.gpu,
+    cpu=GRAPHS_RES.cpu,
+    memory=GRAPHS_RES.memory_mb,
+    timeout=30 * 60,
+    retries=0,
+)
+def e5_graphs(annotation_keys: str, view: str = "full") -> dict[str, Any]:
+    """System 1's graph table and text vectors for annotation runs, cached by key.
+
+    ``annotation_keys``: comma-separated ``e5_annotate`` keys whose records are
+    combined (e.g. stage 3's shards). Every row is re-read from its raw answers
+    with the current parser (``graphs.reparse``), assembled and packed
+    (``graphs.tensors.build``) in the ``view`` (``graphs.views``); every
+    distinct text is embedded once (``mcgnn.text_embedding``). Writes
+    ``graphs.npz`` and ``texts.npy``.
+
+        uv run modal run src/mcgnn/modal_e5.py::e5_graphs --annotation-keys <key>
+    """
+    import numpy as np
+
+    from mcgnn import text_embedding
+    from mcgnn.graphs.reparse import reparse_row
+    from mcgnn.graphs.tensors import build
+
+    keys = [k.strip() for k in annotation_keys.split(",") if k.strip()]
+    config = {"annotations": keys, "text_model": text_embedding.MODEL,
+              "text_revision": text_embedding.REVISION, "view": view}  # fmt: skip
+    code = (
+        runs.stage_code_hash("mcgnn.graphs.tensors")
+        + runs.stage_code_hash("mcgnn.graphs.reparse")
+        + runs.stage_code_hash("mcgnn.graphs.views")
+    )
+    key = runs.cache_key("e5_graphs", config, code, ",".join(keys))[:16]
+    out = OUT_ROOT / "graphs" / key
+    if (record := runs.read_record(out)) is not None:
+        return {"key": key, **record["summary"], "cached": True}
+    started = time.time()
+    rows = []
+    for k in keys:
+        with (OUT_ROOT / "annotations" / k / "records.jsonl").open() as f:
+            rows += [reparse_row(json.loads(line)) for line in f]
+    table = build(rows, view)
+    vectors = text_embedding.embed(table.texts)
+    out.mkdir(parents=True, exist_ok=True)
+    table.save(out / "graphs.npz")
+    np.save(out / "texts.npy", vectors.astype(np.float16))
+    seconds = time.time() - started
+    summary = {
+        "view": view,
+        "ticks": len(table.clip_ids), "clips": len(table.clip_rows), "texts": len(table.texts),
+        "nodes": len(table.node_text), "seconds": round(seconds, 1),
+        "cost_usd_est": costs.estimate_cost(
+            seconds, GRAPHS_RES.gpu, GRAPHS_RES.cpu, GRAPHS_RES.memory_mb / 1024
+        ),
+    }  # fmt: skip
+    runs.write_record(out, {"stage": "e5_graphs", "config": config, "summary": summary})
+    modal_app.volume.commit()
+    print("GRAPHS", json.dumps(summary), flush=True)
+    return {"key": key, **summary}
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    gpu=OVERFIT_RES.gpu,
+    cpu=OVERFIT_RES.cpu,
+    memory=OVERFIT_RES.memory_mb,
+    timeout=40 * 60,
+    retries=0,
+)
+def e5_overfit(graphs_key: str, steps: int = 300, windows: int = 16) -> dict[str, Any]:
+    """Overfit one batch with each E5 arm on the real DINOv3 features (``stages.overfit``).
+
+    The known-answer check of System 1's data path before stage 3: for each arm
+    the button and camera losses on one fixed batch should fall towards zero.
+    Loads only the annotated clips' feature rows. Prints one line per arm.
+
+        uv run modal run src/mcgnn/modal_e5.py::e5_overfit --graphs-key <key>
+    """
+    import torch
+
+    from mcgnn.configs.train import TrainConfig
+    from mcgnn.modal_s2 import data_keys
+    from mcgnn.qwen_fusion import QWEN_ARMS
+    from mcgnn.stages.overfit import overfit
+
+    started = time.time()
+    graphs = (OUT_ROOT / "graphs" / graphs_key / "graphs.npz",
+              OUT_ROOT / "graphs" / graphs_key / "texts.npy")  # fmt: skip
+    sources = [
+        (modal_app._result_dir(k), modal_app._result_dir(modal_app._labels_key(k)))
+        for k in data_keys()["extracts"]
+    ]
+    results = {}
+    for arm in QWEN_ARMS:
+        cfg = TrainConfig(fusion=arm)
+        r = overfit(cfg, sources, graphs, torch.device("cuda"), steps, windows)
+        results[arm] = {k: v for k, v in r.items() if k != "history"}
+        results[arm]["loss_every_25"] = [h["loss"] for h in r["history"][::25]]
+        print("OVERFIT", json.dumps(results[arm]), flush=True)
+    seconds = time.time() - started
+    cost = costs.estimate_cost(
+        seconds, OVERFIT_RES.gpu, OVERFIT_RES.cpu, OVERFIT_RES.memory_mb / 1024
+    )
+    return {"graphs": graphs_key, "arms": results, "seconds": round(seconds, 1),
+            "cost_usd_est": cost}  # fmt: skip
+
+
+# Stage 3 (e5-plan.md, step 4): every clip, validation included, and the 30 s windows
+# (user, 2026-10-14), annotated on several GPUs. The gate runs first.
+STAGE2_RECORDS = ("af9d7fc6ae1a2c18", "dc53f78a9c49fbdc")  # stage 2, and its rerun at stage 3's
+# batch sizes (the speed check): both must pass the gate, re-read with the current parser
+STAGE3_PARTS = 16  # CPU containers building the sample in parallel
+STAGE3_SHARDS = 8  # GPUs: 7 share the 4.8 s clips, the last annotates the windows
+WINDOW_SHARD_FRAMES = 50_000  # all 300 windows (about 45,000 frames) in one chunk
+WINDOW_SHARD_MEMORY_MB = 64 * 1024  # their frames, about 31 GB, held while they run
+
+
+def _full_sources() -> dict[str, Any]:
+    """Every cached extraction stage 3 annotates: the base, the kill supplement, the windows."""
+    from mcgnn.modal_s2 import window_data_keys
+
+    base, windows = _sources(), window_data_keys()
+    return {
+        "extracts": base["extracts"] + list(windows["extracts"]),
+        "labels": base["labels"] + [modal_app._labels_key(k) for k in windows["extracts"]],
+        "packs": base["packs"] + list(windows["packs"]),
+        "n_shards": [*EXTRACT_SHARDS, modal_app.WINDOW_FEATURES.n_shards],
+        "n_packs": [PackConfig().n_packs] * 2 + [modal_app.WINDOW_PACK.n_packs],
+    }
+
+
+def _full_sample_key(period: int) -> str:
+    src = _full_sources()
+    return runs.cache_key(
+        "e5_sample_full", {"period": period, "parts": STAGE3_PARTS, **src},
+        runs.stage_code_hash("mcgnn.stages.graph_sample"), ",".join(src["extracts"]),
+    )[:16]  # fmt: skip
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=SAMPLE_RES.cpu,
+    memory=SAMPLE_RES.memory_mb,
+    timeout=60 * 60,  # about 750 clips per part at about 1.5 s each: about 20 min
+    retries=0,
+)
+def e5_sample_part(part: int, period: int = 5) -> dict[str, Any]:
+    """Part ``part`` of stage 3's sample (``graph_sample.run_full_part``); resumable."""
+    from mcgnn.configs.extract import FeatureConfig
+    from mcgnn.stages import graph_sample
+
+    src = _full_sources()
+    out = OUT_ROOT / "samples" / _full_sample_key(period)
+    started = time.time()
+    summary = graph_sample.run_full_part(
+        [modal_app._result_dir(k) for k in src["extracts"]],
+        [modal_app._result_dir(k) for k in src["labels"]],
+        [modal_app._result_dir(k) for k in src["packs"]],
+        src["n_shards"], src["n_packs"], FeatureConfig().ticks_per_step, period, out,
+        part, STAGE3_PARTS, commit=modal_app.volume.commit,
+    )  # fmt: skip
+    summary["cost_usd_est"] = costs.estimate_cost(
+        time.time() - started, None, SAMPLE_RES.cpu, SAMPLE_RES.memory_mb / 1024
+    )
+    print("SAMPLE_PART", json.dumps(summary), flush=True)
+    return summary
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=modal_app.COORD_RES.cpu,
+    memory=modal_app.COORD_RES.memory_mb,
+    nonpreemptible=modal_app.COORD_RES.nonpreemptible,
+    timeout=3 * 3600,
+    retries=0,
+)
+def e5_stage3(period: int = 5, decoding: str = "instruct") -> dict[str, Any]:
+    """Stage 3: the gate, the full sample, the annotation on ``STAGE3_SHARDS`` GPUs, the graphs.
+
+    Refuses to start unless both stage-2 runs pass ``graph_gate`` re-read with
+    the current parser. Every step is cached by key and resumable, so a rerun
+    after a stop pays only for what is left. Prints one line per finished part.
+
+        uv run modal run --detach src/mcgnn/modal_e5.py::e5_stage3
+    """
+    from mcgnn.stages import graph_gate, graph_sample
+
+    for key in STAGE2_RECORDS:
+        gate = graph_gate.check_stored(OUT_ROOT / "annotations" / key / "records.jsonl")
+        print("GATE", key, json.dumps(gate), flush=True)
+        if not gate["passed"]:
+            return {"stopped": f"stage 2 run {key} fails the gate", "gate": gate}
+    sample_key = _full_sample_key(period)
+    out = OUT_ROOT / "samples" / sample_key
+    parts = []
+    for part in e5_sample_part.map(range(STAGE3_PARTS), kwargs={"period": period}):
+        parts.append(part)
+        print("PART", json.dumps(part), flush=True)
+    modal_app.volume.reload()
+    merged = graph_sample.merge_parts(out, STAGE3_PARTS)
+    record = {"stage": "e5_sample_full", "summary": merged, "parts": parts}
+    runs.write_record(out, record)
+    modal_app.volume.commit()
+    print("SAMPLE", sample_key, json.dumps(merged), flush=True)
+    calls = []
+    for shard in range(STAGE3_SHARDS):
+        windows = shard == STAGE3_SHARDS - 1
+        memory = WINDOW_SHARD_MEMORY_MB if windows else ANNOTATE_RES.memory_mb
+        fn = e5_annotate.with_options(memory=memory) if windows else e5_annotate
+        calls.append(fn.spawn(
+            sample_key, period, decoding, shard=shard, n_shards=STAGE3_SHARDS,
+            max_frames=WINDOW_SHARD_FRAMES if windows else 0, memory_mb=memory,
+        ))  # fmt: skip
+    annotated = []
+    for shard, call in enumerate(calls):
+        result = call.get()
+        annotated.append(result)
+        print("SHARD", shard, json.dumps({k: result.get(k) for k in (
+            "key", "seconds_per_tick", "gpu_busy", "cost_usd_est", "chunks_resumed")}),
+            flush=True)  # fmt: skip
+    graphs = e5_graphs.remote(",".join(r["key"] for r in annotated))
+    total = (
+        sum(p["cost_usd_est"] for p in parts)
+        + sum(r["cost_usd_est"] for r in annotated)
+        + graphs.get("cost_usd_est", 0.0)
+    )
+    summary = {"sample": sample_key, "annotations": [r["key"] for r in annotated],
+               "graphs": graphs["key"], "cost_usd_est": round(total, 2)}  # fmt: skip
+    print("STAGE3", json.dumps(summary), flush=True)
+    return summary
+
+
+# System 1 training (e5-plan.md, step 5). The recipe is E4's T3 (modal_s2.e4_config: 12
+# epochs, warmup 100, joint camera head, seed 0) with the graph arm in place of E4's
+# targets and instructions, so E5 against E4-min changes what reads the graph only.
+E5_GRAPHS = "d0ad0ece0b1d4f53"  # stage 3's graph table (status.md, 2026-10-14)
+E5_HELD_OUT = ("kill_entity:zombie",)  # the held-out mob (user, 2026-10-14)
+E5_TRAIN_RES = Resources(cpu=8.0, memory_mb=240 * 1024, gpu="H100")  # every feature in memory:
+# the clips' 164 GB and the windows' 26 GB, with room to spare (training's default is 200 GB)
+E5_TRAIN_TIMEOUT = 2 * 3600  # arm A is estimated at about 52 min, near training's own 1 h
+
+
+# Rounds of message passing per arm (user, 2026-10-15): 4 for the graph arms, the smallest
+# depth that reaches about 99% of the graphs' nodes, ticks, task nodes and patch routes
+# (scripts/graph_reach.py); arm A the same 4 rounds, so that it differs from B only in
+# attending to every node instead of along Qwen's edges (user, 2026-10-15).
+E5_GRAPH_LAYERS = {"qwen_dense": 4, "qwen_transformer": 4, "qwen_gcn": 4}
+# The graph tables of the structure tests' views (graphs.views; user, 2026-10-15), built from
+# stage 3's annotation (the same rows as E5_GRAPHS) by ``e5_train`` on first need. Listed
+# here once built (status.md), so evaluation reads the table its arm was trained on.
+E5_VIEW_GRAPHS: dict[str, str] = {
+    "full": E5_GRAPHS,
+    "phrases": "ede6dd585fab039a",
+    "commands": "fb5c795a928f7381",
+}
+
+
+def split_arm(spec: str) -> tuple[str, str]:
+    """``"qwen_dense:phrases"`` → (arm, view); a bare arm reads the full graph."""
+    from mcgnn.graphs.views import GRAPH_VIEWS
+    from mcgnn.qwen_fusion import QWEN_ARMS
+
+    arm, _, view = spec.partition(":")
+    view = view or "full"
+    if arm not in QWEN_ARMS or view not in GRAPH_VIEWS:
+        raise ValueError(f"unknown arm {spec!r}: arms {QWEN_ARMS}, views {GRAPH_VIEWS}")
+    return arm, view
+
+
+def _view_graphs(view: str) -> str:
+    """The graph table key of ``view``: listed, else built now from stage 3's annotation."""
+    if view in E5_VIEW_GRAPHS:
+        return E5_VIEW_GRAPHS[view]
+    record = runs.read_record(OUT_ROOT / "graphs" / E5_GRAPHS)
+    if record is None:
+        raise FileNotFoundError(f"no record for the full graph table {E5_GRAPHS}")
+    built = e5_graphs.remote(",".join(record["config"]["annotations"]), view)
+    print("VIEW_GRAPHS", view, json.dumps(built), flush=True)
+    return built["key"]
+
+
+def e5_config(arm: str, seed: int = 0, view: str = "full") -> Any:
+    """The training config of one E5 arm (``qwen_fusion.QWEN_ARMS``) reading ``view``."""
+    from mcgnn.configs.train import TrainConfig
+    from mcgnn.modal_app import HEADS_TRAIN
+    from mcgnn.modal_s2 import E4_EPOCHS
+
+    return TrainConfig(
+        **{**HEADS_TRAIN, "epochs": E4_EPOCHS}, camera_head="joint", fusion=arm, seed=seed,
+        exclude_events=E5_HELD_OUT, graph_layers=E5_GRAPH_LAYERS[arm], graph_view=view,
+    )  # fmt: skip
+
+
+def _e5_extracts() -> tuple[str, ...]:
+    from mcgnn.modal_s2 import window_data_keys
+
+    return tuple(_sources()["extracts"]) + tuple(window_data_keys()["extracts"])
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=modal_app.COORD_RES.cpu,
+    memory=modal_app.COORD_RES.memory_mb,
+    nonpreemptible=modal_app.COORD_RES.nonpreemptible,
+    timeout=4 * 3600,
+    retries=0,
+)
+def e5_train(arms: str = "qwen_gcn", seed: int = 0, parallel: bool = True) -> dict[str, Any]:
+    """Train E5's arms (comma-separated, in order) on one H100 each; cached by key.
+
+    An arm is ``<arm>`` or ``<arm>:<view>`` (``split_arm``): ``qwen_dense:phrases``
+    is arm A's module reading the "phrases" view (``graphs.views``). A view's
+    graph table is built first if it is not listed (``_view_graphs``).
+    ``parallel``: all at once, else one after another in the given order (to
+    watch the workspace's usage limit between runs). A run that stops resumes
+    from its last epoch when launched again (``stages.train``).
+
+        uv run modal run --detach src/mcgnn/modal_e5.py::e5_train --arms qwen_gcn
+    """
+    names = [a.strip() for a in arms.split(",") if a.strip()]
+    specs = {name: split_arm(name) for name in names}  # raises on an unknown arm or view
+    graphs = {view: _view_graphs(view) for _, view in specs.values()}
+    extracts = _e5_extracts()
+    fn = modal_app.train.with_options(
+        gpu=E5_TRAIN_RES.gpu, memory=E5_TRAIN_RES.memory_mb, timeout=E5_TRAIN_TIMEOUT
+    )
+    out: dict[str, Any] = {}
+
+    def report(arm: str, result: dict[str, Any]) -> None:
+        keep = ("key", "best_val_loss", "n_train", "n_val", "n_held_out", "train_seconds",
+                "load_seconds", "cost_usd_est")  # fmt: skip
+        out[arm] = {k: result.get(k, result.get("summary", {}).get(k)) for k in keep}
+        print("TRAINED", arm, json.dumps(out[arm]), flush=True)
+
+    args = {
+        name: (e5_config(arm, seed, view), extracts, (), graphs[view], E5_TRAIN_RES)
+        for name, (arm, view) in specs.items()
+    }
+    if parallel:
+        calls = {a: fn.spawn(*args[a]) for a in names}
+        for a in names:
+            report(a, calls[a].get())
+    else:
+        for a in names:
+            report(a, fn.remote(*args[a]))
+    return out
+
+
+# ---- Step 6: closed-loop evaluation (features/system2-graph/e5-evaluation.md) ---------------
+
+# The trained arms' run keys (status.md). Read from the records, not recomputed from the
+# current code, so a later code change cannot point an evaluation at a policy never trained.
+# Seed 0. The first two arms trained with 2 rounds of message passing (before
+# E5_GRAPH_LAYERS); an arm with 4 rounds is listed under its own name once trained.
+E5_TRAINED = {
+    "qwen_gcn@2": "de276ca181eb481ed512f48dfcc8f6bb44135cbed63a8bc6ae6d68df96223ff2",
+    "qwen_transformer@2": "78ee3723fc53c5f236f626a742b1f412e785897fa0b7d14b1524224ac015f9c8",
+    "qwen_transformer@4": "1f9e2401a15789155444b91a2d5dd7b08571c9f615de3f260c41ffc595083047",
+    "qwen_dense@4": "2a143a4f26cc9e723762455fa05f8b11fe7ee22158b9a87b4c0823295dd740f5",
+    "qwen_dense:phrases@4": "df3a4a01b9dfd1b894c9a8e89dda968054773a3178ff284fc3294ea5f28676d8",
+    "qwen_transformer:commands@4": (
+        "5d10ba44c1f9238ca8132b2ef4034400b65592d1cdfbbb397654cc0dd677ee20"
+    ),
+}
+# The full evaluations behind E5's results (features/system2-graph/e5-results/index.md):
+# arm -> evaluation key (results/<key>/ on the user's Volume). All 30 trials per task,
+# each in its own world (the same worlds for every arm), 600-tick episodes, no command
+# history, 8 workers; A and B also played the crafting table, the tests did not.
+E5_EVALUATED = {
+    "qwen_dense@4": "ff72c14a9f44e430f75904a1ad7cb22bad2c118c246a3f76d88cf186412708d6",
+    "qwen_transformer@4": "991c680a4e63e444859d59d54287f1e1b89a09c29d3def658b53d4e3c95de3b5",
+    "qwen_dense:phrases@4": "4a65b2ef898a6ee6799525e897d25e71def952ef3d877b97b70df185ac7dbaf5",
+    "qwen_transformer:commands@4": (
+        "797a121e9ceb1177a1c69fe15cbfefa9fc4f5623a1f20dcaa968799cc487c8cd"
+    ),
+}
+E5_EVAL_TASKS = ("kill_entity:sheep", "craft_item:crafting_table", "kill_entity:zombie")
+# Qwen's container: the annotation's GPU and settings (stage 3: H100, instruct decoding,
+# JSON answers, vLLM's own attention backend). It stays up between ticks; this long idle
+# after the last call ends it once the evaluation is over.
+SYSTEM2_IDLE_S = 120
+SYSTEM2_DECODING = "instruct"
+E5_EVAL_TIMEOUT = 3 * 3600  # Qwen's answers lengthen each episode; a hard stop all the same
+_ENGINE: Any = None  # the loaded vLLM engine, kept by the warm container between ticks
+_STARTED = time.time()  # this container's start, for its cost
+# Downloading Qwen's weights only waits on the network and the Volume: two cores and
+# a little memory. 18.0 GiB at the pinned revision (16 files, checked 2026-10-18).
+FETCH_RES = Resources(cpu=2.0, memory_mb=4096)
+FETCH_TIMEOUT_S = 30 * 60
+
+
+@app.function(
+    image=vllm_image,  # Qwen's own image: built here once, then reused by system2_tick
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=FETCH_RES.cpu,
+    memory=FETCH_RES.memory_mb,
+    secrets=[modal_app.hf_secret],  # not needed for Qwen (public); avoids anonymous rate limits
+    timeout=FETCH_TIMEOUT_S,
+    retries=0,
+)
+def e5_fetch_qwen() -> dict[str, Any]:
+    """Cache the pinned Qwen3.5-9B on the Volume, where ``system2_tick`` loads it from.
+
+    For a workspace whose Volume does not have it yet (the teammate's,
+    2026-10-17; before that the E2 probe cached it). Writes
+    ``hf-cache/Qwen--Qwen3.5-9B--<revision>/`` and its ``.complete`` marker
+    only after checking every file's size against the Hub
+    (``system2.cache_snapshot``). Already cached: returns at once. No GPU.
+    Prints ``FETCHED`` with the manifest and the estimated cost.
+
+        uv run modal run src/mcgnn/modal_e5.py::e5_fetch_qwen
+    """
+    from mcgnn.system2 import PINNED_REVISIONS, cache_snapshot
+
+    root = str(modal_app.VOLUME_ROOT / "hf-cache")
+    target, manifest = cache_snapshot(root, SYSTEM2_MODEL, PINNED_REVISIONS[SYSTEM2_MODEL])
+    modal_app.volume.commit()  # a container that stops uncommitted loses its writes
+    seconds = time.time() - _STARTED
+    result = {
+        "path": str(target),
+        **manifest,
+        "container_seconds": round(seconds, 1),
+        "cost_usd_est": costs.estimate_cost(
+            seconds, None, FETCH_RES.cpu, FETCH_RES.memory_mb / 1024
+        ),
+    }
+    print("FETCHED", json.dumps(result), flush=True)
+    return result
+
+
+@app.function(
+    image=vllm_image,
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    gpu=ANNOTATE_RES.gpu,
+    cpu=ANNOTATE_RES.cpu,
+    memory=ANNOTATE_RES.memory_mb,
+    timeout=E5_EVAL_TIMEOUT,
+    scaledown_window=SYSTEM2_IDLE_S,
+    max_containers=1,  # one engine answers every slot of the evaluation, in one batch per call
+    retries=0,
+)
+def system2_tick(data: list[dict[str, Any]]) -> dict[str, Any]:
+    """One System 2 tick for the evaluation's slots at it (``graphs.live.serve``).
+
+    The engine is the annotation's (``e5_annotate``): the pinned Qwen3.5-9B
+    from the Volume, ``SYSTEM2_DECODING``, JSON answers, vLLM's default
+    attention backend on the H100. Loaded on the first call (the coordinator
+    sends an empty one while the games launch) and kept while the container
+    is warm. Returns the answers, the graph code's fingerprint, and how long
+    this container has been up.
+    """
+    from mcgnn.graphs import live
+    from mcgnn.graphs.vllm_engine import VllmEngine
+    from mcgnn.system2 import PINNED_REVISIONS, snapshot_dir
+
+    global _ENGINE
+    if _ENGINE is None:
+        device = _device_name()
+        if ANNOTATE_RES.gpu.lower() not in device.lower():
+            raise RuntimeError(f"asked for {ANNOTATE_RES.gpu} but the device is {device}")
+        revision = PINNED_REVISIONS[SYSTEM2_MODEL]
+        weights = snapshot_dir(str(modal_app.VOLUME_ROOT / "hf-cache"), SYSTEM2_MODEL, revision)
+        if not (Path(weights) / ".complete").exists():
+            raise FileNotFoundError(f"no cached weights at {weights}")
+        started = time.time()
+        _ENGINE = VllmEngine(weights, decoding=SYSTEM2_DECODING)
+        print("LOADED", round(time.time() - started, 1), "s on", device, flush=True)
+    out = live.serve(_ENGINE, data)
+    out["container_seconds"] = round(time.time() - _STARTED, 1)
+    return out
+
+
+def system2_settings(resources: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What decides Qwen's answers at evaluation (part of the evaluation's key).
+
+    ``resources``: where Qwen runs; by default Modal's container
+    (``ANNOTATE_RES``). The Colab runner passes its own (``mcgnn.colab.run``).
+    """
+    from mcgnn.graphs.live import code_fingerprint
+    from mcgnn.graphs.vllm_engine import DECODINGS
+    from mcgnn.system2 import PINNED_REVISIONS
+
+    return {
+        "model": SYSTEM2_MODEL,
+        "revision": PINNED_REVISIONS[SYSTEM2_MODEL],
+        "vllm": VLLM_VERSION,
+        "decoding": SYSTEM2_DECODING,
+        "decoding_settings": asdict(DECODINGS[SYSTEM2_DECODING]),
+        "graph_code": code_fingerprint(),
+        "resources": resources
+        or {
+            "gpu": ANNOTATE_RES.gpu,
+            "cpu": ANNOTATE_RES.cpu,
+            "memory_mb": ANNOTATE_RES.memory_mb,
+            "idle_seconds": SYSTEM2_IDLE_S,
+        },
+    }
+
+
+def e5_eval_config(
+    tasks: str = ",".join(E5_EVAL_TASKS),
+    trials: int = 30,
+    workers: int = 8,
+    videos: int = 30,
+    max_steps: int = 0,
+    vary_worlds: bool = True,
+    history_ticks: int = 3,
+    indices: str = "",
+) -> Any:
+    """The ``EvalConfig`` of an E5 evaluation (``e5_evaluate``'s arguments; also Colab's)."""
+    from mcgnn.configs.evaluate import EvalConfig
+
+    return EvalConfig(
+        tasks=tuple(t.strip() for t in tasks.split(",") if t.strip()),
+        trials=trials,
+        workers=workers,
+        videos_per_task=videos,
+        trial_indices=tuple(int(i) for i in indices.split(",") if i.strip()),
+        system2=SYSTEM2_MODEL,
+        system2_prompt="graph",
+        max_steps_override=max_steps or None,
+        vary_worlds=vary_worlds,
+        system2_history_ticks=history_ticks,
+    )
+
+
+def e5_graphs_key(arm: str) -> str:
+    """The graph table an ``E5_TRAINED`` arm (``<arm>[:<view>]@<rounds>``) was trained on."""
+    return E5_VIEW_GRAPHS[split_arm(arm.partition("@")[0])[1]]
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    cpu=modal_app.COORD_RES.cpu,
+    memory=modal_app.COORD_RES.memory_mb,
+    nonpreemptible=modal_app.COORD_RES.nonpreemptible,
+    timeout=E5_EVAL_TIMEOUT + 600,
+    retries=0,
+)
+def e5_evaluate(
+    arm: str = "qwen_gcn@2",
+    tasks: str = ",".join(E5_EVAL_TASKS),
+    trials: int = 30,
+    workers: int = 8,
+    videos: int = 30,
+    minutes: int = E5_EVAL_TIMEOUT // 60,
+    max_steps: int = 0,
+    vary_worlds: bool = True,
+    history_ticks: int = 3,
+    train_key: str = "",
+    indices: str = "",
+) -> dict[str, Any]:
+    """Closed-loop evaluation of a trained arm with Qwen's live graphs; cached by key.
+
+    ``arm``: a name in ``E5_TRAINED`` (``<arm>[:<view>]@<rounds>``); its view's
+    graph table (``E5_VIEW_GRAPHS``) seeds the text vectors and sets the view
+    the live graphs are packed in.
+
+    ``max_steps``: a longer episode budget in game ticks for every task (0: each
+    task's published cap); successes within the published cap are still
+    reported from the same trials (``EvalConfig.max_steps_override``).
+    ``vary_worlds``: each trial in its own world (``EvalConfig.vary_worlds``;
+    user, 2026-10-14), the same worlds for every arm.
+    ``history_ticks``: earlier choices shown to the choose call (0: none, the
+    ablation without command history; ``EvalConfig.system2_history_ticks``).
+    ``indices``: comma-separated trial indices to run alone, each recorded on
+    video (a replay of particular trials, with their usual seeds and worlds).
+    ``train_key``: the trained policy's run key (``e5_train`` prints it), for
+    an arm not yet listed in ``E5_TRAINED``; else the arm's listed key.
+    ``minutes``: the evaluation's hard stop (at most ``E5_EVAL_TIMEOUT``); Qwen's
+    container stops ``SYSTEM2_IDLE_S`` after its last call, so a stopped or
+    hung evaluation does not keep it billing.
+
+    The E4 evaluation stage (``modal_app.evaluate``: the same tasks, worlds,
+    trial seeds, caps and success checks) with System 2 answering in
+    ``system2_tick``. Prints ``EVALUATED`` with each task's successes.
+
+        uv run modal run --detach src/mcgnn/modal_e5.py::e5_evaluate --arm qwen_gcn
+    """
+    cfg = e5_eval_config(
+        tasks, trials, workers, videos, max_steps, vary_worlds, history_ticks, indices
+    )
+    limit = min(minutes * 60, E5_EVAL_TIMEOUT)
+    fn = modal_app.evaluate.with_options(timeout=limit)
+    result = fn.remote(
+        cfg,
+        train_key or E5_TRAINED[arm],
+        system2_function_id=system2_tick.object_id,
+        system2_settings=system2_settings(),
+        graphs_key=e5_graphs_key(arm),
+        timeout_s=limit,
+    )
+    summary = result.get("summary", result)
+    rates = {
+        task: f"{v['successes']}/{v['trials_scored']}"
+        for task, v in summary.get("per_task", {}).items()
+    }
+    print("EVALUATED", arm, json.dumps({"key": result.get("key"), "successes": rates,
+          "cost_usd_est": result.get("cost_usd_est")}), flush=True)  # fmt: skip
+    return result

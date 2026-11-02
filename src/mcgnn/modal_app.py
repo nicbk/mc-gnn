@@ -16,7 +16,6 @@ retry would get a fresh timeout and multiply the cost.
 
 from __future__ import annotations
 
-import platform
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -24,13 +23,14 @@ from typing import Any
 
 import modal
 
-from mcgnn import costs, runs
+from mcgnn import costs, run_environment, runs
 from mcgnn.configs.evaluate import EvalConfig
 from mcgnn.configs.extract import FeatureConfig
 from mcgnn.configs.pack import PackConfig
 from mcgnn.configs.prepare import PrepareConfig
 from mcgnn.configs.supplement import SupplementConfig
 from mcgnn.configs.train import TrainConfig
+from mcgnn.configs.windows import WindowConfig
 
 APP_NAME = "mcgnn"
 VOLUME_MOUNT = "/vol"
@@ -43,6 +43,25 @@ hf_secret = modal.Secret.from_name("huggingface")
 # Installed with pip, outside the uv lock: MineStudio pins a yanked opencv release
 # that uv will not lock. psutil is imported by MineStudio 1.1.6 but undeclared.
 SIM_PACKAGES = ("minestudio==1.1.6", "psutil")
+
+
+def package_ignore(path: Path) -> bool:
+    """Which files of the ``mcgnn`` package Modal leaves out of a container (True: left out).
+
+    ``Image.add_local_python_source`` ships only ``.py`` files by default:
+    its ``ignore`` defaults to ``NON_PYTHON_FILES``, i.e. everything but
+    ``**/*.py`` (modal 1.6.1, ``modal/_image.py`` and
+    ``modal/file_pattern_matcher.py``). Package data files then exist
+    locally and in tests but not in the container. This also ships every
+    file under an ``assets/`` directory (e.g. ``mcgnn/data/vpt_windows/assets``).
+
+    Args:
+        path: a file's path relative to the package directory, as Modal passes it.
+    """
+    if "__pycache__" in path.parts or path.suffix == ".pyc":
+        return True
+    return not (path.suffix == ".py" or "assets" in path.parts[:-1])
+
 
 base_image = (
     modal.Image.from_registry("ubuntu:22.04", add_python="3.10")
@@ -67,7 +86,7 @@ base_image = (
     # (seen in the 2026-10-11 build); every run record lists the versions used.
     .pip_install(*SIM_PACKAGES)
 )
-image = base_image.add_local_python_source("mcgnn")
+image = base_image.add_local_python_source("mcgnn", ignore=package_ignore)
 # Evaluation also needs MineStudio's game engine. Downloading it at build time
 # puts it in the image once, instead of in every evaluation container.
 MINESTUDIO_DIR = "/opt/minestudio"
@@ -77,7 +96,7 @@ sim_image = (
         "python -c 'from minestudio.simulator.entry import check_engine; "
         "check_engine(skip_confirmation=True)'"
     )
-    .add_local_python_source("mcgnn")
+    .add_local_python_source("mcgnn", ignore=package_ignore)
 )
 
 app = modal.App(APP_NAME, image=image)
@@ -119,32 +138,10 @@ TRAIN_RES = Resources(cpu=8.0, memory_mb=200 * 1024, gpu="A100-80GB")
 # preempted coordinator was restarted on the same input, and the restart
 # cancelled the two training runs it had started.
 COORD_RES = Resources(cpu=0.25, memory_mb=1024, nonpreemptible=True)
-# Libraries whose versions can change a result; recorded in every run record.
-RECORDED_PACKAGES = ("torch", "transformers", "huggingface_hub", "numpy", "av", "minestudio")
-
-
-def _package_version(name: str) -> str | None:
-    from importlib import metadata
-
-    try:
-        return metadata.version(name)
-    except metadata.PackageNotFoundError:
-        return None
-
-
-def _environment() -> dict[str, Any]:
-    """Library versions and hardware of the running container."""
-    versions = {name: _package_version(name) for name in RECORDED_PACKAGES}
-    env: dict[str, Any] = {"python": platform.python_version(), "packages": versions}
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            env["gpu_name"] = torch.cuda.get_device_name(0)
-            env["cuda"] = torch.version.cuda
-    except ImportError:
-        pass
-    return env
+# Shared with the Colab runner (mcgnn.colab), so both write the same environment fields.
+RECORDED_PACKAGES = run_environment.RECORDED_PACKAGES
+_package_version = run_environment.package_version
+_environment = run_environment.environment
 
 
 def _result_dir(key: str) -> Path:
@@ -263,6 +260,41 @@ def supplement(cfg: SupplementConfig) -> dict[str, Any]:
     started, attempts = _begin_attempt(out)
     summary = stage.run(cfg, VOLUME_ROOT, out, commit=volume.commit)
     return _finish(key, "supplement", cfg, None, started, summary, CPU_RES, attempts)
+
+
+def windows_key(cfg: WindowConfig) -> str:
+    """The window stage's cache key: its config, its code, and the cutter's data files."""
+    from mcgnn.data.vpt_windows import assets_digest
+
+    code = f"{runs.stage_code_hash('mcgnn.stages.windows')}+assets:{assets_digest()}"
+    return runs.cache_key("windows", cfg, code)
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: volume},
+    secrets=[hf_secret],
+    timeout=3 * 3600,  # expected 0.4-2.2 h (mcgnn.stages.windows); resumable after a stop
+    retries=0,
+    cpu=CPU_RES.cpu,
+    memory=CPU_RES.memory_mb,
+)
+def windows(cfg: WindowConfig) -> dict[str, Any]:
+    """Stage 1c (CPU): cut 30 s windows from the raw VPT segments (``mcgnn.stages.windows``).
+
+    Its result has the prepare stage's ``clips.json``, so ``pack`` takes its
+    key in place of a prepare key. Cost: about $0.15-0.55, at most about
+    $0.76 (the timeout).
+    """
+    from mcgnn.stages import windows as stage
+
+    key = windows_key(cfg)
+    out = _result_dir(key)
+    if (existing := runs.read_record(out)) is not None:
+        return existing
+    out.mkdir(parents=True, exist_ok=True)
+    started, attempts = _begin_attempt(out)
+    summary = stage.run(cfg, VOLUME_ROOT, out, commit=volume.commit)
+    return _finish(key, "windows", cfg, None, started, summary, CPU_RES, attempts)
 
 
 def _labels_key(extract_key: str) -> str:
@@ -496,20 +528,31 @@ def extract(cfg: FeatureConfig, pack_key: str) -> dict[str, Any]:
 
 
 def train_key(
-    cfg: TrainConfig, extract_keys: tuple[str, ...], targets_keys: tuple[str, ...] = ()
+    cfg: TrainConfig,
+    extract_keys: tuple[str, ...],
+    targets_keys: tuple[str, ...] = (),
+    graphs_key: str = "",
 ) -> str:
-    """The cache key of ``train(cfg, extract_keys, targets_keys)``, from the current code."""
-    upstream = _train_upstream(extract_keys, targets_keys)
+    """The cache key of ``train(cfg, extract_keys, targets_keys, graphs_key)``."""
+    upstream = _train_upstream(extract_keys, targets_keys, graphs_key)
     return runs.cache_key("train", cfg, runs.stage_code_hash("mcgnn.stages.train"), upstream)
 
 
-def _train_upstream(extract_keys: tuple[str, ...], targets_keys: tuple[str, ...]) -> str:
-    """The training run's upstream, as recorded: the extract keys, then any targets keys."""
+def _train_upstream(
+    extract_keys: tuple[str, ...], targets_keys: tuple[str, ...], graphs_key: str = ""
+) -> str:
+    """The training run's upstream, as recorded: extract keys, then targets, then graphs.
+
+    The targets keys and the graph table (E5) are added only when given, so
+    earlier keys are unchanged.
+    """
     if targets_keys and len(targets_keys) != len(extract_keys):
         raise ValueError("give one targets key per extract key")
     upstream = "+".join(extract_keys)
     if targets_keys:
         upstream += "|targets:" + "+".join(targets_keys)
+    if graphs_key:
+        upstream += "|graphs:" + graphs_key
     return upstream
 
 
@@ -524,7 +567,11 @@ def _train_upstream(extract_keys: tuple[str, ...], targets_keys: tuple[str, ...]
     memory=TRAIN_RES.memory_mb,
 )
 def train(
-    cfg: TrainConfig, extract_keys: tuple[str, ...], targets_keys: tuple[str, ...] = ()
+    cfg: TrainConfig,
+    extract_keys: tuple[str, ...],
+    targets_keys: tuple[str, ...] = (),
+    graphs_key: str = "",
+    res: Resources = TRAIN_RES,
 ) -> dict[str, Any]:
     """Stage 3 (GPU): train the behavioural-cloning policy on one or more extract results.
 
@@ -534,13 +581,17 @@ def train(
     ``targets_keys``, one per extract result in the same order, gives the
     grounded targets the fusion arms read (features/system2-graph); they are
     part of the key only when given, so earlier keys are unchanged.
+    ``graphs_key``: E5's arms: the graph table and text vectors Qwen's graphs
+    are read from (``modal_e5.e5_graphs``, under ``e5/graphs/<key>``).
+    ``res``: the resources the caller requested with ``with_options`` (for
+    the cost estimate; the defaults are this function's own).
     """
     import torch
 
     from mcgnn.stages import train as stage
 
-    upstream = _train_upstream(extract_keys, targets_keys)
-    key = train_key(cfg, extract_keys, targets_keys)
+    upstream = _train_upstream(extract_keys, targets_keys, graphs_key)
+    key = train_key(cfg, extract_keys, targets_keys, graphs_key)
     out = _result_dir(key)
     if (existing := runs.read_record(out)) is not None:
         return existing
@@ -568,9 +619,15 @@ def train(
         sources = [(*src, _result_dir(t)) for src, t in zip(sources, targets_keys, strict=True)]
     # Committed every epoch: a preempted run restarts on the same input and
     # resumes from work/state.pt instead of from scratch.
-    summary = stage.run(cfg, sources, out, torch.device(TRAIN_DEVICE), commit=volume.commit)
+    graphs = None
+    if graphs_key:
+        table = VOLUME_ROOT / "e5" / "graphs" / graphs_key
+        graphs = (table / "graphs.npz", table / "texts.npy")
+    summary = stage.run(
+        cfg, sources, out, torch.device(TRAIN_DEVICE), commit=volume.commit, graphs=graphs
+    )
     summary = {**summary, "encoder": encoder, "ticks_per_step": ticks, "extract_keys": extract_keys}
-    return _finish(key, "train", cfg, upstream, started, summary, TRAIN_RES, attempts)
+    return _finish(key, "train", cfg, upstream, started, summary, res, attempts)
 
 
 @app.function(
@@ -618,11 +675,7 @@ EVAL_COMMIT_EVERY_S = 120
 
 def _simulator_fingerprint() -> dict[str, str | None]:
     """MineStudio's version and a hash of its game-engine jar (in the sim image)."""
-    import hashlib
-
-    jar = Path(MINESTUDIO_DIR) / "engine" / "build" / "libs" / "mcprec-6.13.jar"
-    digest = hashlib.sha256(jar.read_bytes()).hexdigest() if jar.exists() else None
-    return {"minestudio": _package_version("minestudio"), "engine_jar_sha256": digest}
+    return run_environment.simulator_fingerprint(MINESTUDIO_DIR)
 
 
 @app.function(
@@ -636,12 +689,26 @@ def _simulator_fingerprint() -> dict[str, str | None]:
     cpu=EVAL_RES.cpu,
     memory=EVAL_RES.memory_mb,
 )
-def evaluate(cfg: EvalConfig, train_key: str) -> dict[str, Any]:
+def evaluate(
+    cfg: EvalConfig,
+    train_key: str,
+    system2_function_id: str = "",
+    system2_settings: dict[str, Any] | None = None,
+    graphs_key: str = "",
+    timeout_s: int = EVAL_TIMEOUT_S,
+) -> dict[str, Any]:
     """Stage 4 (GPU + simulators): online success rates of a trained policy.
 
     The evaluation runs as a separate script under ``xvfb-run`` (a virtual
     display for Minecraft), wrapped in ``timeout`` because ``xvfb-run`` can
     hang when its child crashes. Its output streams to the Modal logs.
+
+    E5 (``cfg.system2_prompt`` "graph", launched by ``modal_e5.e5_evaluate``):
+    Qwen answers in its own container, the function ``system2_function_id``
+    of the running app; ``system2_settings`` (model, revision, decoding, graph
+    code) and ``graphs_key`` (the training text vectors) are part of the key,
+    the function's ID is not. ``timeout_s``: the run's limit (the caller sets
+    the same on this function), since Qwen's answers lengthen an episode.
     """
     import json
     import os
@@ -652,11 +719,13 @@ def evaluate(cfg: EvalConfig, train_key: str) -> dict[str, Any]:
 
     # The simulator is an input too: its version and game engine decide what
     # the policy sees and how actions act, so both are part of the key.
+    from mcgnn.stages.evaluate import key_inputs
+
+    if cfg.system2_prompt == "graph" and not system2_function_id:
+        raise ValueError("Qwen's graphs need the System 2 function")
+    inputs = key_inputs(cfg, _simulator_fingerprint(), system2_settings, graphs_key)
     key = runs.cache_key(
-        "evaluate",
-        {"config": cfg, "simulator": _simulator_fingerprint()},
-        runs.stage_code_hash("mcgnn.stages.evaluate"),
-        train_key,
+        "evaluate", inputs, runs.stage_code_hash("mcgnn.stages.evaluate"), train_key
     )
     out = _result_dir(key)
     if (existing := runs.read_record(out)) is not None:
@@ -680,11 +749,13 @@ def evaluate(cfg: EvalConfig, train_key: str) -> dict[str, Any]:
         "result_dir": str(out),
         "device": "cuda",
         "hf_dir": str(VOLUME_ROOT / "hf-cache"),  # System 2 weights cached by the E2 probe
+        "system2_function_id": system2_function_id,
+        "graphs_dir": str(VOLUME_ROOT / "e5" / "graphs" / graphs_key) if graphs_key else "",
     }
     args_path = out / "args.json"
     args_path.write_text(json.dumps(args, indent=2))
     command = [
-        "timeout", str(EVAL_TIMEOUT_S - 600),
+        "timeout", str(timeout_s - 600),
         "xvfb-run", "-a", "-s", "-screen 0 1024x768x24",
         sys.executable, "-u", "-X", "faulthandler", "-m", "mcgnn.stages.evaluate", str(args_path),
     ]  # fmt: skip
@@ -707,7 +778,18 @@ def evaluate(cfg: EvalConfig, train_key: str) -> dict[str, Any]:
         raise RuntimeError(f"evaluation script exited with {returncode}; see the logs")
     summary = json.loads((out / "summary.json").read_text())
     summary["encoder"] = args["encoder"]
-    return _finish(key, "evaluate", cfg, train_key, started, summary, EVAL_RES, attempts)
+    extra_cost = 0.0
+    if system2_settings is not None:  # Qwen's container is billed beside this one
+        summary |= {"system2": system2_settings, "graphs": graphs_key}
+        busy = float(summary.get("system2_container_seconds") or 0.0)
+        res = system2_settings["resources"]
+        extra_cost = costs.estimate_cost(
+            busy + res["idle_seconds"], res["gpu"], res["cpu"], res["memory_mb"] / 1024
+        )
+        summary["system2_cost_usd_est"] = round(extra_cost, 4)
+    return _finish(
+        key, "evaluate", cfg, train_key, started, summary, EVAL_RES, attempts, extra_cost
+    )
 
 
 def _gate_train_key(encoder: str) -> str:
@@ -842,3 +924,52 @@ def camera_heads_round() -> dict[str, Any]:
     )
     volume.commit()
     return summary
+
+
+# The windows' pack and DINOv3 extraction (agent's choice, awaiting review).
+# About 300 windows of up to 600 frames: about 45,000 decision steps, a third
+# of the kill supplement's 140,000 (4 A100 shards, $1.34, 2026-10-12). Each
+# shard pays about 150 s of fixed cost (start, model load, Volume commit),
+# so 2 shards: about $0.5 for extraction (estimate in status.md, 2026-10-14).
+# 16 packs of about 19 windows (about 120 MB each); n_shards must divide n_packs.
+WINDOW_PACK = PackConfig(n_packs=16)
+WINDOW_FEATURES = FeatureConfig(encoder="dinov3_vitl", n_shards=2)
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: volume},
+    timeout=5 * 3600,  # windows (3 h) + pack, extract and labels
+    retries=0,
+    cpu=COORD_RES.cpu,
+    memory=COORD_RES.memory_mb,
+    nonpreemptible=COORD_RES.nonpreemptible,
+)
+def window_data() -> dict[str, Any]:
+    """Cut the 30 s windows (``WindowConfig()``), then pack them, extract DINOv3 and labels.
+
+    One launch for the windows' whole data path, each stage cached by key.
+    Packing and extraction (GPUs) start only if the windows pass the checks
+    fixed in ``mcgnn.stages.windows.gate``; otherwise this stops after the
+    cutting and returns why. Estimated total about $0.8-1.5
+    (``mcgnn.stages.windows`` and ``WINDOW_FEATURES``).
+
+        uv run modal run --detach src/mcgnn/modal_app.py::window_data
+    """
+    from mcgnn.stages.windows import gate
+
+    cfg = WindowConfig()
+    cut = windows.remote(cfg)
+    failures = gate(cut["summary"], cfg)
+    if failures:
+        return {"windows": cut, "gate_failures": failures, "stopped": "before packing"}
+    packed = pack.remote(WINDOW_PACK, cut["key"])
+    extracted = extract.remote(WINDOW_FEATURES, packed["key"])
+    labels = camera_labels.remote(extracted["key"])
+    stages = [cut, packed, extracted, labels]
+    return {
+        "windows": cut,
+        "pack": packed,
+        "extract": extracted,
+        "labels": labels,
+        "total_cost_usd_est": round(sum(r["cost_usd_est"] for r in stages), 4),
+    }

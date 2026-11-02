@@ -46,7 +46,7 @@ Agents may write documentation in the code itself (docstrings, comments, noteboo
 
 On top of the personal budget above, the course provides Google Cloud credits, which make advanced GPUs (e.g. H200, B200) affordable.
 That budget must still be spent economically: each experiment should train on the cheapest reasonable configuration, over a reasonable amount of time.
-For now, the total compute spend for the whole project is capped at $50 (decided 2026-10-09), whatever the source of the money.
+For now, the total compute spend for the whole project is capped at $135 (raised from $50, decided 2026-10-09, on 2026-10-14: the user approved the agent's estimate of $100–135 for the whole project, read by the agent as a cap at its top), whatever the source of the money.
 That is a ceiling, not a target: we want to spend much less, using free compute (e.g. Kaggle and Colab free tiers) wherever it is sufficient.
 
 ### Experiment Workflow

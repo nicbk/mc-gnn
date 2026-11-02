@@ -34,6 +34,7 @@ from mcgnn.actions import N_BUTTON_CLASSES, N_CAMERA_CLASSES
 from mcgnn.camera import CAMERA_HEADS, N_BINS
 from mcgnn.features.encoders import TOKENS_PER_STEP
 from mcgnn.fusion import FUSIONS, GraphFusion, Targets
+from mcgnn.qwen_fusion import QWEN_ARMS, QwenGraph, QwenGraphFusion
 
 
 @dataclass(frozen=True)
@@ -52,10 +53,15 @@ class PolicyConfig:
     dropout: float = 0.1
     camera_head: str = "joint"  # one of mcgnn.camera.CAMERA_HEADS
     # How grounded targets enter (mcgnn.fusion.FUSIONS); "none" = no graph module,
-    # the original architecture, so checkpoints saved without this field load.
+    # the original architecture, so checkpoints saved without this field load. E5's arms
+    # read Qwen's graph instead (mcgnn.qwen_fusion.QWEN_ARMS); they take no task token
+    # (n_tasks = 1: index 0 only, "no task").
     fusion: str = "none"
     max_targets: int = 3
     graph_layers: int = 2
+    # E5's structure tests (mcgnn.graphs.views.GRAPH_VIEWS): which part of Qwen's graph the
+    # arm reads; "full" for arms A-C and for every checkpoint saved before the field.
+    graph_view: str = "full"
     # E4-min: a text instruction node in the graph (mcgnn.instructions); needs a fusion arm.
     instructions: bool = False
     # E4-min, second policy: the instruction's vector also goes straight to the action
@@ -209,10 +215,15 @@ class Policy(nn.Module):
             self.camera_head = FlowCameraHead(d, cfg.ticks_per_step)
         for p in (self.spatial_pos, self.temporal_pos, self.tick_queries):
             nn.init.normal_(p, std=0.02)
-        if cfg.fusion not in FUSIONS:
-            raise ValueError(f"fusion must be one of {FUSIONS}, got {cfg.fusion!r}")
+        if cfg.fusion not in FUSIONS + QWEN_ARMS:
+            raise ValueError(f"fusion must be one of {FUSIONS + QWEN_ARMS}, got {cfg.fusion!r}")
         self.fusion: GraphFusion | None = None
-        if cfg.fusion != "none":
+        self.qwen: QwenGraphFusion | None = None
+        if cfg.fusion in QWEN_ARMS:
+            if cfg.instructions:
+                raise ValueError("E5's arms read Qwen's graph, not E4's instructions")
+            self.qwen = QwenGraphFusion(d, cfg.heads, cfg.graph_layers, cfg.fusion)
+        elif cfg.fusion != "none":
             self.fusion = GraphFusion(
                 d, cfg.heads, cfg.graph_layers, cfg.max_targets, cfg.fusion, cfg.instructions,
                 cfg.instruction_vocab, cfg.instruction_slots,
@@ -230,6 +241,7 @@ class Policy(nn.Module):
         targets: Targets | None = None,
         generator: torch.Generator | None = None,
         instruction: torch.Tensor | None = None,
+        graph: QwenGraph | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Predict action logits.
 
@@ -241,6 +253,8 @@ class Policy(nn.Module):
             generator: the random patch sets of the ``graph_random`` arm.
             instruction: ``(B, S)`` int64 phrase indices (``mcgnn.instructions``,
                 0 = none); required when ``cfg.instructions``.
+            graph: E5's arms: the ``B × S`` steps' Qwen graphs, in (window,
+                step) order (``mcgnn.qwen_fusion.to_device``).
 
         Returns:
             ``(button_logits, camera_out)``. Button logits are ``(B, S, ticks, 8641)``.
@@ -265,7 +279,13 @@ class Policy(nn.Module):
         task_vec = self.task_embed(task_ids)  # (B, d)
         task = task_vec[:, None, None, :].expand(b, s, 1, -1)  # (B, S, 1, d)
         routed = self.router(torch.cat([task, tokens], dim=2).reshape(b * s, n_tok + 1, -1))
-        if self.fusion is None:
+        if self.qwen is not None:
+            if graph is None:
+                raise ValueError(f"fusion {self.cfg.fusion!r} needs Qwen's graph")
+            # In float32, as E4's graph: PyG's scatter softmax is not autocast-safe.
+            with torch.autocast(features.device.type, enabled=False):
+                step_vectors = self.qwen(routed[:, 1:].float(), routed[:, 0].float(), graph)
+        elif self.fusion is None:
             step_vectors = routed[:, 0]
         else:
             assert targets is not None

@@ -9,7 +9,14 @@ from __future__ import annotations
 
 # H100: Modal's pricing page, 2026-10-12 ($0.001097/s).
 # A100 checked 2026-10-12; H100 from Modal's pricing page, 2026-10-12.
-GPU_RATE_PER_S = {"L4": 0.000222, "A100-80GB": 0.000694, "H100": 0.001097, None: 0.0}
+# B200 from Modal's pricing page, 2026-10-14 ($0.001736/s).
+GPU_RATE_PER_S = {
+    "L4": 0.000222,
+    "A100-80GB": 0.000694,
+    "H100": 0.001097,
+    "B200": 0.001736,
+    None: 0.0,
+}
 CPU_CORE_RATE_PER_S = 0.0000131  # per physical core
 MEMORY_GIB_RATE_PER_S = 0.00000222
 

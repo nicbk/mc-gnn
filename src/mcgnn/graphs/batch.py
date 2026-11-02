@@ -1,0 +1,135 @@
+"""A batch of decision steps' System 1 graphs, as index tensors for message passing.
+
+E5 (features/system2-graph/e5-spec.md, "System 1"). Each decision step of a
+training window reads the graph its System 2 tick holds (``tensors.step_ticks``);
+``collate`` turns ``G`` such steps into one disjoint union of graphs with
+global indices, the layout PyTorch Geometric's convolutions take (and what
+``mcgnn.fusion.GraphFusion._edges`` builds for E4's targets):
+
+- **qwen** nodes: every node Qwen wrote, numbered across the batch;
+- **patch** nodes: ``G × 576``, patch ``p`` of graph ``g`` is ``g * 576 + p``
+  (the router's outputs at that step, supplied by the model);
+- **action** nodes: one per graph, numbered ``g``.
+
+A step with no graph (-1) contributes only its patches and action node. The
+same tick read by several steps is repeated: steps differ in their patches
+and must each have their own copy. Arrays are numpy int64; the trainer
+moves them to the device. Text indices refer to ``GraphTable.texts``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import numpy as np
+import numpy.typing as npt
+
+from mcgnn.graphs.assemble import PATCHES
+
+if TYPE_CHECKING:
+    import torch
+
+    from mcgnn.graphs.tensors import GraphTable
+
+Int = npt.NDArray[np.int64]
+
+
+@dataclass
+class GraphBatch:
+    """``G`` graphs (one per decision step). ``Q`` qwen nodes in all.
+
+    - ``qwen_text``, ``qwen_type``, ``qwen_kind`` ``(Q,)``; ``qwen_graph``
+      ``(Q,)``: the graph each node belongs to;
+    - ``qq_index`` ``(2, E)`` qwen → qwen, ``qq_type`` ``(E,)``;
+    - ``vision_node`` ``(V,)``: qwen nodes every patch of their graph feeds
+      (``vision_type``); the model expands them to ``V × 576`` patch → qwen
+      edges on the device (``vision_edges``), not here, where they would
+      be millions of rows per batch;
+    - ``slot_index`` ``(2, S)`` patch → qwen (a slot's patches);
+    - ``qa_index`` ``(2, A)`` qwen → action, ``qa_type`` ``(A,)``;
+    - ``has_graph`` ``(G,)`` bool: the step held a graph.
+    """
+
+    n_graphs: int
+    qwen_text: Int
+    qwen_type: Int
+    qwen_kind: Int
+    qwen_graph: Int
+    qq_index: Int
+    qq_type: Int
+    vision_node: Int
+    vision_type: Int
+    slot_index: Int
+    qa_index: Int
+    qa_type: Int
+    has_graph: npt.NDArray[np.bool_]
+
+
+def collate(table: GraphTable, ticks: Int) -> GraphBatch:
+    """The graphs of ``ticks`` (any shape, flattened in C order; -1 = no graph)."""
+    flat = np.asarray(ticks, dtype=np.int64).reshape(-1)
+    parts: dict[str, list[Int]] = {k: [] for k in GraphBatch.__dataclass_fields__}
+    offset = 0  # qwen nodes so far
+    for g, t in enumerate(flat.tolist()):
+        if t < 0:
+            continue
+        x = table.tick(t)
+        n = len(x["node_text"])
+        parts["qwen_text"].append(x["node_text"])
+        parts["qwen_type"].append(x["node_type"])
+        parts["qwen_kind"].append(x["node_kind"])
+        parts["qwen_graph"].append(np.full(n, g, dtype=np.int64))
+        edges = x["edges"]
+        parts["qq_index"].append(edges[:, :2].T + offset)
+        parts["qq_type"].append(edges[:, 2])
+        vision = x["vision"]
+        parts["vision_node"].append(vision[:, 0] + offset)
+        parts["vision_type"].append(vision[:, 1])
+        for node, covered in zip(x["slot_node"].tolist(), x["slot_patches"], strict=True):
+            parts["slot_index"].append(
+                np.stack([covered + g * PATCHES, np.full(len(covered), node + offset)])
+            )
+        action = x["action"]
+        parts["qa_index"].append(np.stack([action[:, 0] + offset, np.full(len(action), g)]))
+        parts["qa_type"].append(action[:, 1])
+        offset += n
+
+    def cat(key: str, rows: int | None = None) -> Int:
+        if parts[key]:
+            return np.concatenate(parts[key], axis=-1).astype(np.int64)
+        return np.zeros((rows, 0) if rows else (0,), dtype=np.int64)
+
+    return GraphBatch(
+        n_graphs=len(flat),
+        qwen_text=cat("qwen_text"),
+        qwen_type=cat("qwen_type"),
+        qwen_kind=cat("qwen_kind"),
+        qwen_graph=cat("qwen_graph"),
+        qq_index=cat("qq_index", 2),
+        qq_type=cat("qq_type"),
+        vision_node=cat("vision_node"),
+        vision_type=cat("vision_type"),
+        slot_index=cat("slot_index", 2),
+        qa_index=cat("qa_index", 2),
+        qa_type=cat("qa_type"),
+        has_graph=flat >= 0,
+    )
+
+
+def vision_edges(
+    vision_node: torch.Tensor, qwen_graph: torch.Tensor, patches: int = PATCHES
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """``(2, V × patches)`` patch → qwen edges, and each edge's row in ``vision_node``.
+
+    Built on ``vision_node``'s device (the trainer's GPU), so the millions of
+    rows never cross from the CPU. Patch ``p`` of graph ``g`` is ``g * patches + p``.
+    """
+    import torch
+
+    count = len(vision_node)
+    p = torch.arange(patches, device=vision_node.device)
+    source = (qwen_graph[vision_node][:, None] * patches + p).reshape(-1)  # (V × patches,)
+    target = vision_node.repeat_interleave(patches)
+    which = torch.arange(count, device=vision_node.device).repeat_interleave(patches)
+    return torch.stack([source, target]), which

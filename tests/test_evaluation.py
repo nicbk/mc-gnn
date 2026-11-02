@@ -36,7 +36,20 @@ def test_task_specs_follow_released_configs():
     assert sheep.max_steps == 300  # rollout-kill.sh
     assert sheep.init_inventory[0].type == "diamond_sword"
     assert sheep.commands == ()  # no "/time set night": that is zombie-specific
-    assert all(spec.event_key in TARGET_EVENTS for spec in TASKS.values())
+    zombie = TASKS["kill_entity:zombie"]  # E5's held-out mob: config/kill/kill_zombie.yaml
+    assert zombie.max_steps == 300
+    assert zombie.world_seed == 3001859308298079279
+    assert zombie.commands == ("/time set night",)
+    assert [(m.name, m.number, m.range_x, m.range_z) for m in zombie.mobs] == [
+        ("zombie", 1, (-2, 2), (3, 10))
+    ]
+    # Every task is a training target, except the held-out mob, which nothing trains on.
+    assert all(
+        spec.event_key in TARGET_EVENTS
+        for key, spec in TASKS.items()
+        if key != "kill_entity:zombie"
+    )
+    assert "kill_entity:zombie" not in TARGET_EVENTS
     assert all(key == spec.event_key for key, spec in TASKS.items())
 
 
@@ -488,3 +501,28 @@ def test_watch_note_cannot_lock_in_for_any_arm(tmp_path: Path, monkeypatch):
         agent.act({0: np.zeros((360, 640, 3), dtype=np.uint8)})
     # Never seen, so every exit claim is stale: the note never reaches the next call.
     assert [m[0] for m in watcher.memories] == [NO_MEMORY] * 4
+
+
+def test_varied_worlds_differ_per_trial_and_match_across_policies(tmp_path: Path):
+    """Each trial gets its own world, the same for every policy; the default keeps the
+    task's fixed world (the published protocol)."""
+    fixed = _trials(EvalConfig(trials=3), tmp_path)
+    assert {t.world_seed for t in fixed} == {None}
+    varied = _trials(EvalConfig(trials=30, vary_worlds=True), tmp_path)
+    seeds = [t.world_seed for t in varied]
+    assert len(set(seeds)) == len(seeds)
+    assert all(s is not None and 0 <= s < 2**63 for s in seeds)
+    assert seeds == [t.world_seed for t in _trials(EvalConfig(trials=30, vary_worlds=True),
+                                                    tmp_path)]  # fmt: skip
+    assert {t.world_seed for t in varied}.isdisjoint({t.seed for t in varied})
+
+
+def test_chosen_trials_keep_their_seeds_and_worlds_and_are_recorded(tmp_path: Path):
+    """A replay of trial 14 gets exactly the seeds and world trial 14 had in the full run."""
+    full = _trials(EvalConfig(trials=30, vary_worlds=True), tmp_path)
+    replay = _trials(EvalConfig(trials=30, vary_worlds=True, trial_indices=(14,)), tmp_path)
+    assert [t.index for t in replay] == [14] * len(EvalConfig().tasks)
+    for t in replay:
+        same = next(f for f in full if f.event_key == t.event_key and f.index == 14)
+        assert (t.seed, t.world_seed, t.max_steps) == (same.seed, same.world_seed, same.max_steps)
+        assert t.video_path is not None

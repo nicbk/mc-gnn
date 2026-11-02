@@ -4,8 +4,10 @@ Each worker is a separate process (MineStudio's simulator is not thread-safe,
 and each one drives its own Minecraft JVM). Protocol over a ``Pipe``:
 
 - coordinator -> worker: ``Trial`` to run one trial, or ``None`` to exit;
-- worker -> coordinator: ``("obs", frame)`` at each decision step, answered
-  by a list of env actions (one per tick); then ``("done", TrialResult)``.
+- worker -> coordinator: ``("obs", (frame, menu_open))`` at each decision
+  step (the frame and the simulator's ``isGuiOpen``, which E5's System 2
+  needs to letter menu slots), answered by a list of env actions (one per
+  tick); then ``("done", TrialResult)``.
 
 A fresh simulator is built for every trial, as JARVIS-VLA's ``evaluate.py``
 does (see ``mcgnn.evaluation.tasks``): its first reset is a hard reset at the
@@ -43,6 +45,7 @@ class Trial:
     seed: int  # seeds Python's and NumPy's global generators in this worker
     max_steps: int  # tick budget: the task's published cap, except in free dry runs
     video_path: str | None  # write an MP4 of the trial here, if set
+    world_seed: int | None = None  # this trial's own world; None: the task's fixed one
 
 
 @dataclass(frozen=True)
@@ -59,7 +62,7 @@ class TrialResult:
     error: str | None = None
 
 
-def _make_sim(spec: TaskSpec) -> Any:
+def _make_sim(spec: TaskSpec, world_seed: int | None = None) -> Any:
     """Build the simulator and callbacks for ``spec`` as JARVIS-VLA's evaluate.py does."""
     from minestudio.simulator import MinecraftSim
     from minestudio.simulator.callbacks import (
@@ -101,7 +104,7 @@ def _make_sim(spec: TaskSpec) -> Any:
         callbacks.append(SummonMobsCallback([asdict(mob) for mob in spec.mobs]))
     return MinecraftSim(
         action_type="env",
-        seed=spec.world_seed,
+        seed=spec.world_seed if world_seed is None else world_seed,
         obs_size=OBS_SIZE,
         render_size=OBS_SIZE,
         preferred_spawn_biome=spec.preferred_spawn_biome,
@@ -110,13 +113,20 @@ def _make_sim(spec: TaskSpec) -> Any:
 
 
 class _Video:
-    """H.264 MP4 writer for 640x360 RGB frames (PyAV's bundled libx264)."""
+    """H.264 MP4 writer for 640x360 RGB frames (PyAV's bundled libx264).
+
+    Baseline profile, with the index at the start of the file (``faststart``),
+    so the videos play in browsers and chat viewers: the default High-profile
+    file with its index at the end did not load there (2026-10-14).
+    """
 
     def __init__(self, path: str):
         import av
 
-        self.container = av.open(path, mode="w")
-        self.stream = self.container.add_stream("libx264", rate=VIDEO_FPS)
+        self.container = av.open(path, mode="w", options={"movflags": "+faststart"})
+        self.stream = self.container.add_stream(
+            "libx264", rate=VIDEO_FPS, options={"profile": "baseline"}
+        )
         self.stream.width, self.stream.height = OBS_SIZE
         self.stream.pix_fmt = "yuv420p"
 
@@ -153,7 +163,7 @@ def _run_trial(trial: Trial, conn: Connection, ticks_per_step: int) -> TrialResu
     random.seed(trial.seed)
     np.random.seed(trial.seed)  # noqa: NPY002 -- MineStudio draws from the legacy global
     started = time.time()
-    sim = _make_sim(spec)
+    sim = _make_sim(spec, trial.world_seed)
     video = _Video(trial.video_path) if trial.video_path else None
     try:
         sim.np_random = np.random.default_rng(trial.seed)
@@ -175,7 +185,7 @@ def _run_trial(trial: Trial, conn: Connection, ticks_per_step: int) -> TrialResu
         if video:
             video.write(obs["image"])
         while steps < trial.max_steps and not success:
-            conn.send(("obs", obs["image"]))
+            conn.send(("obs", (obs["image"], bool(info.get("isGuiOpen", False)))))
             actions: list[dict[str, Any]] = conn.recv()
             for action in actions[:ticks_per_step]:
                 full = sim.noop_action()

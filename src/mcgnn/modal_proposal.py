@@ -1,6 +1,8 @@
 """Launch the proposal's experiments on Modal: train them, then evaluate each (``mcgnn.proposal``).
 
-Three commands, one per action: extract the CLS token (once), train, evaluate.
+Four commands, one per action: extract the CLS token (once), build the graph
+tables (once; optional, as training builds any that are missing, but one after
+another), train, evaluate.
 The workspace a command bills is the one whose
 keys are in ``MODAL_TOKEN_ID`` and ``MODAL_TOKEN_SECRET`` when it is run
 (research/compute-infrastructure/modal-from-cloud-session.md); which
@@ -8,6 +10,9 @@ workspace runs what is in features/proposal-experiments/index.md, "Budget".
 
     # Once, before any training: DINOv3's CLS token over the cached training data:
     uv run modal run --detach src/mcgnn/modal_proposal.py::cls
+
+    # Once, alongside it: every experiment's graph table, all at once:
+    uv run modal run --detach src/mcgnn/modal_proposal.py::tables
 
     # Train experiments (comma-separated), each on its own H100, all at once:
     uv run modal run --detach src/mcgnn/modal_proposal.py::train --experiments 1,2,5
@@ -45,6 +50,38 @@ def train(experiments: str) -> None:
     result = modal_e5.e5_train.remote(",".join(specs), seed=proposal.SEED, parallel=True)
     for name, spec in zip(chosen, specs, strict=True):
         print("TRAINED", name, json.dumps(result[spec]), flush=True)
+
+
+@app.function(
+    image=modal_app.image,
+    volumes={modal_app.VOLUME_MOUNT: modal_app.volume},
+    timeout=2 * 3600,  # each table's own stop is 90 min (modal_e5.e5_graphs); they run at once
+    retries=0,
+    cpu=modal_app.COORD_RES.cpu,
+    memory=modal_app.COORD_RES.memory_mb,
+    nonpreemptible=modal_app.COORD_RES.nonpreemptible,
+)
+def build_tables(needed: list[tuple[str, bool]]) -> dict[str, str]:
+    """Each ``(view, structure)`` table (``modal_e5._view_graphs``), all at once; their keys.
+
+    ``_view_graphs`` builds a missing table and returns a listed or built one
+    as it is, so ``e5_train`` later finds every table here already built.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=len(needed)) as pool:
+        keys = list(pool.map(lambda pair: modal_e5._view_graphs(*pair), needed))
+    return {f"{view}{'+structure' if structure else ''}": key
+            for (view, structure), key in zip(needed, keys, strict=True)}  # fmt: skip
+
+
+@app.local_entrypoint()
+def tables(experiments: str = ",".join(proposal.EXPERIMENTS)) -> None:
+    """Build the graph tables the named experiments read (default: all), all at once."""
+    chosen = [proposal.experiment(n) for n in proposal.names(experiments)]
+    needed = sorted({(e.view, modal_e5.reads_structure(e.arm)) for e in chosen})
+    for name, key in build_tables.remote(needed).items():
+        print("TABLE", name, key, flush=True)
 
 
 @app.local_entrypoint()

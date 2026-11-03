@@ -121,6 +121,8 @@ The experiments are too costly to repeat for data that was not kept (user,
 | Evaluate to 600 ticks; success is a kill within them (kills by tick 300 also reported, for published comparisons only) | `proposal.EVALUATION`; the evaluation's `successes` and `successes_within_published` |
 | Train every arm on the current code (with the loss fix `3b72750`); reuse no E5 run | `proposal.py` docstring; `TRAINED` starts empty |
 | Split the cost: use $40 of the teammate's credits; the user covers the rest | "Budget" below |
+| The night's limits: up to $50 on the user's workspace and $40 on the teammate's; a run in progress may pass its limit, but no new run starts past it (2026-11-03, night) | status.md |
+| Train 3 and 3a on the user's workspace and evaluate them on the teammate's; the teammate's limit is now $50 (2026-11-03, 13:15 UTC) | `proposal.TRAINED`, status.md |
 | The teammate's workspace has a payment method (added by the teammate) | needed for its GPU functions (status.md of system2-graph, 2026-10-18) |
 | Skip the paid timing run; check the cost estimates against the first results as they land | "Budget" below |
 | Run nothing until the user has reviewed every module built | [review-guide.md](./review-guide.md) |

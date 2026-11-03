@@ -472,3 +472,15 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
       the $40);
     - whether to train 3, 3a and 4a (about $3–12 each, on the user's
       workspace).
+  - **2026-11-03, 12:00–13:15 UTC (with the user):**
+    - The user put their own Hugging Face token, approved for DINOv3, into
+      the teammate's `huggingface` secret: by the agent, after adding the
+      allow rule to `.claude/settings.json` at the user's request. A
+      container on the teammate's workspace then downloaded DINOv3
+      (account `nicolasnicbk`).
+    - Evaluations of 2, 2a, 4, 5 and 5a launched on the teammate's
+      workspace. 4 and 5a ran first; 2, 2a and 5 waited for L4 capacity
+      ("waiting to be scheduled on a GPU_L4 worker").
+    - The user authorized training 3 and 3a (user's workspace) and
+      evaluating them on the teammate's, and raised the teammate limit to
+      $50. Trainings launched 13:15 UTC (keys `3ade494b…`, `781230a4…`).

@@ -93,7 +93,10 @@ TRAINED: dict[str, str] = {
     "5a": "a473ede70ada26b07fd4216cad51870b713126c07630a0c0ebf8968ba2eb28b9",  # val 5.601, $3.29
 }
 # Each experiment's evaluation: (workspace, evaluation key), filled in as it finishes.
-EVALUATED: dict[str, tuple[str, str]] = {}
+EVALUATED: dict[str, tuple[str, str]] = {
+    # sheep 7/30 (6 by tick 300), zombie 26/30 (15 by 300); $0.81, no Qwen
+    "1": ("nicbk", "67e282cd291fa4e398db3fdb95933ebaa75b1c585333e87ee59083400f8e604f"),
+}
 
 
 def experiment(name: str) -> Experiment:

@@ -441,3 +441,34 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
       Hugging Face with the account whose token is in their Modal secret.
     - Ready for it: 2, 5, 2a and 5a are copied to the teammate's Volume,
       with their tables.
+  - **Experiment 1 trained:** best val loss 6.098, 2 h 27 min, $15.27, H200.
+  - **Experiment 4 trained:** best val loss 5.825, 1 h 50 min, $12.22.
+  - **Experiment 1 evaluated** on the user's workspace, without Qwen
+    (evaluation `67e282cd…`, $0.81, 25 min; `proposal.EVALUATED`).
+
+    | Task | Kills within 600 ticks | Within 300 ticks | Wilson 95% |
+    |---|---|---|---|
+    | sheep | 7/30 | 6/30 | 0.12–0.41 |
+    | zombie | 26/30 | 15/30 | 0.70–0.95 |
+
+    - **Checked against the game's own statistics** (`world.jsonl`): every
+      success has a kill of the target mob in its `kill_entity` statistics,
+      and no failure has one (60 of 60 agree).
+    - One zombie trial ended in the agent's death. One sheep trial killed a
+      horse instead.
+    - This policy has no task signal (interpretation 1). It attacks what is
+      near, which the zombie, an attacker, makes easy.
+    - The frames are lossless at 360 × 640, one per decision step (38 for a
+      151-tick trial), about 50 KB a step compressed. The videos play.
+    - `world.jsonl` has position, view, health, food, menu, held item and
+      the statistics. `mobs` is empty: the game does not report nearby
+      mobs.
+  - **Spend at the end of the night** (Modal billing, today): user $51.23
+    (the threshold is reached, so nothing more starts there), teammate
+    $0.54. Nothing is running on either workspace.
+  - **Waiting for the user:**
+    - the teammate's DINOv3 access, which unblocks the Qwen evaluations of
+      2, 2a, 4, 5 and 5a there (all copied, about $6 each, so about $31 of
+      the $40);
+    - whether to train 3, 3a and 4a (about $3–12 each, on the user's
+      workspace).

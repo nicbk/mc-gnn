@@ -102,6 +102,10 @@ EVALUATED: dict[str, tuple[str, str]] = {
     "4": ("koa-lanakila-chang", "5d85ea3c32a747f054c27dbb305a24b9f8e170dced2a805cf0f97c898bcfb6b6"),
     # sheep 12/30 (12 by 300), zombie 16/30 (11 by 300); second attempt (the first's trials lost)
     "5a": ("koa-lanakila-chang", "7b13d3a0c6d6307107ebf276f7d794d8f82bcb0dceede53783594f1dd249cbb8"),
+    # sheep 13/30 (13 by 300), zombie 14/30 (10 by 300); resumed from 40 finished trials
+    "2": ("koa-lanakila-chang", "06ed9295d204481eba3e3a7e07006221f871363d06b6b37e113fbdeccb2a770d"),
+    # sheep 12/30 (11 by 300), zombie 14/30 (11 by 300); record written on its respawn
+    "5": ("koa-lanakila-chang", "4dbad5ed726f61871dcf12ffb317fc80aa4ae3e658f6e8a0c34b2b1344dc8f0d"),
 }
 
 

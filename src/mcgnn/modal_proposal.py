@@ -20,6 +20,10 @@ workspace runs what is in features/proposal-experiments/index.md, "Budget".
     # Evaluate one trained experiment (its key must be in proposal.TRAINED):
     uv run modal run --detach src/mcgnn/modal_proposal.py::evaluate --experiment 5
 
+    # Or, from a machine that may go away (a cloud session), on the deployed app:
+    uv run modal deploy src/mcgnn/modal_proposal.py
+    uv run python scripts/spawn_evaluations.py 2 5
+
 Both run on the local machine and call E5's Modal functions, which do the
 work and are cached by key (``modal_e5.e5_train``, ``modal_e5.e5_evaluate``):
 asking again for a finished run returns its stored result. Nothing here

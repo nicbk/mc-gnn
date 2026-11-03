@@ -44,15 +44,16 @@ research project.
   needs no licence.
 - **Never committed:** `.env`, data, features, checkpoints and results.
   Those live on the Modal Volume.
-- **Trunk-based development:**
-  - one short-lived branch per unit, named by its slug and created from
-    the latest `main`;
-  - one git worktree per concurrently running agent;
-  - squash-merge, so `main` has one commit per unit.
+- ~~**Trunk-based development:**~~ **Corrected 2026-11-03 — see below**
+  - ~~one short-lived branch per unit, named by its slug and created from
+    the latest `main`;~~
+  - ~~one git worktree per concurrently running agent;~~
+  - ~~squash-merge, so `main` has one commit per unit.~~
 - **Commits on `main` follow Conventional Commits**, e.g.
   `feat(policy): …`. A change that invalidates cached features or
   checkpoints is marked breaking.
-- **Gates before merging:**
+- **Gates before merging** (before pushing to `main` since 2026-11-03; see
+  below):
   1. The agent self-reviews, including a tiny end-to-end run.
   2. The automated checks pass
      ([../testing-qa/testing-strategy.md](../testing-qa/testing-strategy.md)).
@@ -89,6 +90,25 @@ by shrinking scope (fewer variants or tasks) rather than extending dates.
 - **The schedule leaves about two weeks after the experiment cut-off.**
   The team must write the graded prose by hand (AGENTS.md, "Graded
   writing is the team's own"), and reruns need slack.
+
+## Revision (2026-11-03): commit straight to `main`
+
+- **Decision (user, 2026-11-03):** new work is committed straight to `main`,
+  with no feature branches.
+- **Why:** on 2026-11-02 the user asked to merge every branch into `main` so
+  that work continues on a single path. Every branch was merged
+  (nicbk/mc-gnn#3) and the old branches deleted.
+- **What stays:**
+  - Conventional Commits on `main`, with a change that invalidates cached
+    features or checkpoints marked breaking;
+  - nothing secret, and no data or results, in git;
+  - before a push: the agent's self-review, including a tiny end-to-end
+    run, and the automated checks.
+- **Not decided** (agent's note): the third gate, a team member's review
+  before merging, has no merge to attach to any more. Whether it becomes a
+  review after the push, or is dropped, is the team's to decide.
+- **Agent's practice until then:** pull `main` before starting; push only
+  after the checks pass; never force-push `main`.
 
 ## Sources
 

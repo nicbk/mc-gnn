@@ -245,9 +245,11 @@ def test_e5_arms_train_on_annotated_clips_only_without_a_task_token(
     fabric = arm in FABRIC_ARMS
     # Experiment 6 links step t to step t - 5: a window of 8 steps has some such links.
     window = 8 if arm in TASK_TEXT_ARMS else 4
+    # And drops half its training ticks' commands (graphs.command_drop), as modal_e5 sets.
+    commands = {"command_drop": 0.5} if arm in TASK_TEXT_ARMS else {}
     cfg = TrainConfig(
         epochs=1, batch_size=2, micro_batch=1, warmup_steps=1, window_steps=window, fusion=arm,
-        exclude_events=(held,), graph_layers=4, graph_view=view, cls_token=fabric,
+        exclude_events=(held,), graph_layers=4, graph_view=view, cls_token=fabric, **commands,
     )  # fmt: skip
     out = tmp_path / "train"
     out.mkdir()

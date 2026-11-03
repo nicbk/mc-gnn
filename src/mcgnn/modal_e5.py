@@ -842,6 +842,9 @@ def _view_graphs(view: str, structure: bool = False) -> str:
 # float32); experiments 2 and 5 about 27 and 29 GB. The JSON fabric was not measured (its
 # tables were not built yet): up to about 990 tokens a step, so it gets 8 to be safe.
 E5_MICRO_BATCH = {"gps_patches": 4, "gps_json": 8}
+# Probability that a training tick's commands are dropped (graphs.command_drop): experiment 6
+# only (user, 2026-11-03: "let's do the 50%").
+E5_COMMAND_DROP = {"tconv_temporal": 0.5}
 
 
 def e5_config(arm: str, seed: int = 0, view: str = "full") -> Any:
@@ -854,10 +857,12 @@ def e5_config(arm: str, seed: int = 0, view: str = "full") -> Any:
     # The proposal's fabrics read DINOv3's CLS as the base transformer's first token (user,
     # 2026-11-03); E5's arms the learned token they were trained with.
     micro_batch = {"micro_batch": E5_MICRO_BATCH[arm]} if arm in E5_MICRO_BATCH else {}
+    # Experiment 6 drops half the training ticks' commands (user, 2026-11-03).
+    commands = {"command_drop": E5_COMMAND_DROP[arm]} if arm in E5_COMMAND_DROP else {}
     return TrainConfig(
         **{**HEADS_TRAIN, "epochs": E4_EPOCHS}, camera_head="joint", fusion=arm, seed=seed,
         exclude_events=E5_HELD_OUT, graph_layers=E5_GRAPH_LAYERS[arm], graph_view=view,
-        cls_token=arm in FABRIC_ARMS, **micro_batch,
+        cls_token=arm in FABRIC_ARMS, **micro_batch, **commands,
     )  # fmt: skip
 
 

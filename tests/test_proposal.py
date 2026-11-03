@@ -54,6 +54,8 @@ def test_every_experiment_is_a_valid_e5_arm_with_four_rounds():
         assert (cfg.fusion, cfg.graph_view, cfg.graph_layers) == (e.arm, e.view, 4)
         assert cfg.cls_token  # every proposal arm reads DINOv3's CLS (user, 2026-11-03)
         assert E5_GRAPH_LAYERS[e.arm] == 4
+        # Only experiment 6 drops commands, half its ticks (user, 2026-11-03).
+        assert cfg.command_drop == (0.5 if e.arm == "tconv_temporal" else 0.0)
     with pytest.raises(ValueError, match="gps_json"):
         split_arm("gps_graph:full_json")  # a document is read by the JSON fabric only
     with pytest.raises(ValueError, match="gps_json"):

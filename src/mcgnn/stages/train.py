@@ -273,6 +273,7 @@ def _gather(
     width: int,
     noise: Noise | None = None,
     instr_drop: npt.NDArray[np.bool_] | None = None,
+    command_drop: npt.NDArray[np.bool_] | None = None,
 ) -> dict[str, Any]:
     """CPU tensors for windows of ``width`` steps: clip ``clips[i]`` from step ``starts[i]``.
 
@@ -282,7 +283,8 @@ def _gather(
     with ``noise`` applied if given; with instructions, ``instruction``
     (B, W) int64, with the ticks in ``instr_drop`` (B, n_ticks) set to none;
     with Qwen's graphs, ``graph``: the ``B × W`` steps' graphs, collated
-    (``mcgnn.graphs.batch.GraphBatch``, in (window, step) order).
+    (``mcgnn.graphs.batch.GraphBatch``, in (window, step) order), the commands of
+    the ticks in ``command_drop`` (B, n_ticks) removed (``graphs.command_drop``).
     """
     windows = []
     out: dict[str, list[np.ndarray]] = {
@@ -339,6 +341,13 @@ def _gather(
             ]
         )  # (B, W) table rows
         graph["graph"] = collate(data.graph_table, steps)
+        if command_drop is not None:
+            from mcgnn.graphs.command_drop import drop_commands, dropped_steps
+
+            period = TargetConfig().period_steps
+            graph["graph"] = drop_commands(
+                graph["graph"], dropped_steps(starts, width, period, command_drop)
+            )
         if data.graph_task_text is not None:  # one row per step, in (window, step) order
             graph["graph"].task_text = np.repeat(data.graph_task_text[clips], width, axis=0)
     return {
@@ -697,12 +706,19 @@ def run(
         n_ticks = int(data.clip_steps.max()) // period + 2  # every tick a window can reach
         slots = (2,) if cfg.action_instructions else ()  # each slot dropped independently
         i_drop = instr_rng.random((len(order), n_ticks, *slots)) < cfg.instruction_drop
+        # Command dropout (experiment 6) from its own generator too, drawn only when used, so
+        # every other arm's draws are unchanged. One draw per window and tick.
+        c_drop = None
+        if cfg.command_drop > 0:
+            command_rng = np.random.default_rng([seed, 104729])
+            c_drop = command_rng.random((len(order), n_ticks)) < cfg.command_drop
         plan = [
             (
                 order[i : i + cfg.batch_size],
                 starts[i : i + cfg.batch_size],
                 (t_drop[i : i + cfg.batch_size], t_shift[i : i + cfg.batch_size]),
                 i_drop[i : i + cfg.batch_size],
+                None if c_drop is None else c_drop[i : i + cfg.batch_size],
             )
             for i in range(0, len(order), cfg.batch_size)
         ]

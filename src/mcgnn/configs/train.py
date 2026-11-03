@@ -40,6 +40,10 @@ class TrainConfig:
     # moves; whole ticks are dropped with this probability.
     instructions: bool = False
     instruction_drop: float = 0.3
+    # Experiment 6 (user, 2026-11-03; mcgnn.graphs.command_drop): each training tick's
+    # commands are dropped with this probability, their beliefs' edges redirected to the
+    # action. 0 for every other arm.
+    command_drop: float = 0.0
     instruction_skip: bool = False  # also straight to the action heads (mcgnn.policy)
     action_instructions: bool = False  # T3: a second slot, "Attack." / "Walk forward."
     # Fraction of training clips used (by a hash of the clip id): learning-curve arms.

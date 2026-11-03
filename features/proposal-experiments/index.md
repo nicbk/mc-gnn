@@ -306,6 +306,8 @@ attributed to either alone.
 | 4 rounds, as every other arm | `modal_e5.E5_GRAPH_LAYERS` |
 | Edge features enter the attention as TransformerConv does: added to the key and to the value; no edge tokens | PyG's `TransformerConv` |
 | The temporal stack over the 16 steps' action outputs and the heads are unchanged | `mcgnn.policy` |
+| **Command dropout in training: 50% of ticks** (2026-11-03, "let's do the 50%"). On a dropped tick every command node goes (heads and their arguments together), and every edge from a belief into a dropped command goes to the action instead, keeping its word (the user's rule: "all incoming edges to that command node are directly set onto the destination node(s)"). Drawn per window and tick from its own generator; validation and evaluation drop nothing. The tick-level draw and dropping the arguments with their head were the agent's proposal, confirmed by that answer | `graphs.command_drop`, `TrainConfig.command_drop`, `modal_e5.E5_COMMAND_DROP`, `stages.train` |
+| Train and evaluate experiment 6 on the user's workspace (2026-11-03, 20:10 UTC) | status.md |
 | Everything else as experiments 1–5: data, sampler, recipe, seed 0, the `full` view's graph table, Qwen, the evaluation | `proposal.EXPERIMENTS["6"]` |
 
 **The agent's interpretations, awaiting the user's review:**
@@ -366,7 +368,14 @@ parameters (experiment 2: 60,500,038). A small policy overfits one batch
 
 **Not decided by anyone (data-shaping, awaiting review):** the commands in
 the training graphs are still written from the next second's footage (as in
-every arm), and no command dropout is used.
+every arm); command dropout weakens that leak on half the ticks but leaves it
+on the other half. The past-action attention that gets no gradient (above) is
+kept as built: the user did not choose between keeping it and a plain linear
+message.
+
+**A side effect for comparisons:** `TrainConfig` gained `command_drop` (0 for
+every other arm), so a training key computed now differs from one computed
+before it, for every arm. The recorded keys (`proposal.TRAINED`) are unaffected.
 
 ## Budget
 

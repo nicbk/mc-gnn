@@ -119,7 +119,10 @@ EVALUATED: dict[str, tuple[str, str]] = {
     # sheep 17/30 (14 by 300), zombie 18/30 (11 by 300); third attempt, resumed from 1 trial
     "3": ("koa-lanakila-chang", "b5572ff934bd367de68aa0412cdd684c777b3b278033daf33d7c7168d1d1c0da"),
     # sheep 14/30 (13 by 300), zombie 14/30 (12 by 300)
-    "3a": ("koa-lanakila-chang", "4e4cf17a3568ba806d269b53aa863661c07c8a2af98f82ebb34d32a22d3498b9"),
+    "3a": (
+        "koa-lanakila-chang",
+        "4e4cf17a3568ba806d269b53aa863661c07c8a2af98f82ebb34d32a22d3498b9",
+    ),
 }
 
 

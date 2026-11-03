@@ -112,3 +112,25 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     first evaluation: every `world.jsonl` row has `pos`, `pitch` and `yaw`,
     and the sheep and zombie kills show in `kill_entity`.
 
+- **2026-11-03 (storage checked; read-only, $0):**
+  - **The user's Volume** (`mcgnn-data`, workspace `nicbk`): 420.1 GiB in
+    73,869 files.
+    - By folder: `results` 298.9 GiB, `e5/samples` 69.9, `hf-cache` 27.0,
+      `gamewam` 14.0, the rest under 10.
+    - Free tier: 1 TiB a month, then $0.09/GiB-month (modal.com/pricing,
+      checked 2026-11-03).
+    - Volumes have no fixed capacity (modal.com/docs/guide/volumes). A
+      Volume v1 has a hard limit of 500,000 files; the version of this one
+      is not shown by `Volume.info()`.
+  - **The teammate's Volume:** 0.5 GiB in 12 files (the October copies).
+  - **What the experiments add**, from E5's runs:
+    - a training run is 0.86 GiB (B's: policy and checkpoint), so 9 make
+      about 8 GiB;
+    - an evaluation is 0.16 GiB (test 1's: videos and logs) plus about
+      2 GiB of frames;
+    - in all, about 28 GiB on the user's Volume if every evaluation ran
+      there.
+    - The teammate's would hold about 33 GiB: Qwen's weights (18 GiB), six
+      copied policies, and six evaluations.
+  - **About 450 GiB after the experiments: within the free 1 TiB.** About
+    1,200 new files.

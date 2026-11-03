@@ -106,3 +106,19 @@ def test_the_real_tokenizer_round_trips_and_gives_one_vector_per_token():
     repeated = [i for i, p in enumerate(pieces) if pieces.index(p) != i]
     for i in repeated:  # one token, one vector
         assert (vectors[i] == vectors[pieces.index(pieces[i])]).all()
+
+
+def test_two_nodes_with_one_label_are_numbered_so_the_document_tells_them_apart():
+    """Two "click" heads, each with its own direction (user, 2026-11-03)."""
+    graph = System1Graph(
+        nodes=[Node("c1", "command", "click"), Node("d1", "direction", "left"),
+               Node("c2", "command", "click"), Node("d2", "direction", "right")],
+        edges=[(1, 0, "direction_of"), (3, 2, "direction_of")],
+        action=[(0, "controls"), (2, "controls")],
+    )  # fmt: skip
+    assert json_document.node_names(graph) == [
+        "command: click #1", "direction: left", "command: click #2", "direction: right",
+    ]  # fmt: skip
+    triples = json.loads(json_document.document(graph))
+    assert ["direction: left", "direction_of", "command: click #1"] in triples
+    assert ["direction: right", "direction_of", "command: click #2"] in triples

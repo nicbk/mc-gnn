@@ -53,3 +53,7 @@ class TrainConfig:
     graph_layers: int = 2
     # Which part of Qwen's graph E5's arm reads (PolicyConfig.graph_view; graphs.views).
     graph_view: str = "full"
+    # The graph module builds only parameters its output depends on
+    # (PolicyConfig.used_parameters_only): on for every new run (2026-11-03); E5's runs
+    # were trained without it.
+    used_parameters_only: bool = True

@@ -17,6 +17,9 @@ target]`` triple per edge of the assembled graph (``assemble.System1Graph``):
 
 A node is written as ``"<type>: <text>"`` ("subgoal: find bat"), so the
 document carries the same words as the node features the other arms read.
+Where two nodes share a label, each is numbered ("command: click #2";
+``node_names``, user, 2026-11-03), so the document still tells them apart, as
+the other arms' separate nodes do.
 Slot links are not written: experiment 2's plain transformer does not read
 them either.
 
@@ -44,6 +47,7 @@ Agent's choices (2026-11-03), awaiting the user's review:
 from __future__ import annotations
 
 import json
+from collections import Counter
 from typing import TYPE_CHECKING
 
 from mcgnn.graphs.assemble import System1Graph
@@ -66,9 +70,30 @@ def label(node: Node) -> str:
     return f"{node.type}: {node.text}"
 
 
+def node_names(graph: System1Graph) -> list[str]:
+    """Each node's name in the document: its label, numbered where two nodes share it.
+
+    A document names nodes only by their labels, so two nodes with one label
+    (two "command: click" heads, each with its own direction) would read as
+    one: 7.0% of training ticks have such a pair (2026-11-03). Every node of
+    a repeated label is numbered in the graph's order ("command: click #1",
+    "command: click #2"); a label seen once is written as it is.
+    """
+    labels = [label(n) for n in graph.nodes]
+    counts = Counter(labels)
+    seen: Counter[str] = Counter()
+    out = []
+    for text in labels:
+        if counts[text] > 1:
+            seen[text] += 1
+            text = f"{text} #{seen[text]}"
+        out.append(text)
+    return out
+
+
 def document(graph: System1Graph) -> str:
     """The graph as a JSON list of ``[source, edge, target]`` triples (module docstring)."""
-    names = [label(n) for n in graph.nodes]
+    names = node_names(graph)
     triples = [[names[a], t, names[b]] for a, b, t in graph.edges]
     triples += [[SCREEN, t, names[n]] for n, t in graph.vision]
     triples += [[names[n], t, ACTION] for n, t in graph.action]

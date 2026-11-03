@@ -9,7 +9,15 @@ import torch
 from mcgnn.graphs.assemble import PATCHES
 from mcgnn.graphs.batch import collate
 from mcgnn.graphs.tensors import build
-from mcgnn.qwen_fusion import DENSE_ARMS, QWEN_ARMS, QwenGraphFusion, to_device
+from mcgnn.qwen_fusion import (
+    DENSE_ARMS,
+    MATCHED_ARMS,
+    PATCH_ARM,
+    QWEN_ARMS,
+    QwenGraphFusion,
+    build_fusion,
+    to_device,
+)
 from mcgnn.targets.geometry import offset_features
 from mcgnn.text_embedding import DIM
 
@@ -52,14 +60,57 @@ def test_the_patch_grid_matches_the_offsets():
 @pytest.mark.parametrize("arm", QWEN_ARMS)
 def test_every_arm_gives_one_vector_per_step_and_handles_a_step_without_a_graph(arm):
     torch.manual_seed(0)
-    model = QwenGraphFusion(D, heads=4, layers=2, arm=arm)
+    model = build_fusion(D, heads=4, layers=2, arm=arm)
     patches, summary, graph = _inputs([_row(0), _row(5)], [0, -1, 1])
     out = model(patches, summary, graph)
     assert out.shape == (3, D)
     assert torch.isfinite(out).all()
     out.sum().backward()
-    assert model.text_proj.weight.grad is not None  # Qwen's words reach the action
-    assert model.text_proj.weight.grad.abs().sum() > 0
+    if arm != PATCH_ARM:  # experiment 1 reads no graph
+        assert model.text_proj.weight.grad is not None  # Qwen's words reach the action
+        assert model.text_proj.weight.grad.abs().sum() > 0
+
+
+def _rich_row(step: int) -> dict:
+    """``_row`` with a third belief also linked into the sheep: every relation of the graph
+    then has a node with two or more incoming edges, so every attention weight matters."""
+    row = _row(step)
+    row["belief"]["nodes"].append({"id": "n3", "type": "location", "text": "in front"})
+    row["belief"]["edges"].append({"from": "n3", "to": "n2", "type": "location_of"})
+    row["written"]["edges"].append({"from": "n2", "to": "c1", "type": "guides"})
+    row["belief"]["edges"].append({"from": "n2", "to": "action", "type": "informs"})
+    return row
+
+
+@pytest.mark.parametrize("arm", MATCHED_ARMS)
+def test_every_parameter_a_matched_arm_counts_is_used(arm):
+    """The matched counts are of parameters the arm uses (user, 2026-11-03: capacity must
+    not be "blindly wasted"): with ``used_only``, every tensor gets a gradient on a graph
+    with every kind of node and edge (beliefs, a command, the screen, a slot, Qwen's
+    links, nodes with several incoming edges)."""
+    torch.manual_seed(0)
+    # 4 rounds, as trained: the screen → sheep → command → action path needs 3.
+    model = build_fusion(D, heads=4, layers=4, arm=arm, used_only=True)
+    out = model(*_inputs([_rich_row(0), _rich_row(5)], [0, 1]))
+    out.sum().backward()
+    unused = [n for n, p in model.named_parameters() if p.grad is None or not p.grad.any()]
+    assert unused == []
+
+
+def test_experiment_1_updates_the_patches_and_ignores_the_graph():
+    """Every token is updated each round, so one patch's change reaches the action through
+    another patch after two rounds; the graph argument is not read."""
+    torch.manual_seed(0)
+    model = build_fusion(D, heads=4, layers=2, arm=PATCH_ARM).eval()
+    patches, summary, graph = _inputs([_row(0)], [0])
+    _, _, other = _inputs([_row(0, text="pig")], [0])
+    with torch.no_grad():
+        assert torch.equal(model(patches, summary, graph), model(patches, summary, other))
+        assert torch.equal(model(patches, summary, graph), model(patches, summary, None))
+        changed = patches.clone()
+        changed[0, 7] += 1.0
+        assert not torch.allclose(model(patches, summary), model(changed, summary))
+    assert not hasattr(model, "text_proj")  # no node input: nothing to read Qwen's words
 
 
 @pytest.mark.parametrize("arm", ["qwen_dense", "qwen_transformer", "qwen_gcn", "qwen_json"])
@@ -131,13 +182,13 @@ def test_the_gat_reads_an_edge_type_only_where_edges_compete():
     assert not torch.allclose(pair_a, pair_b, atol=1e-6)
 
 
-@pytest.mark.parametrize("arm", ["qwen_dense", "qwen_gat", "qwen_json"])
+@pytest.mark.parametrize("arm", MATCHED_ARMS)
 def test_the_matched_arms_have_the_graph_transformers_parameter_count(arm):
     """The proposal: parameters "approximately constant" across arms; each matched arm's
     feed-forwards are widened to B's count, at the trained width, heads and depth."""
     with torch.device("meta"):
         b = sum(p.numel() for p in QwenGraphFusion(512, 8, 4, "qwen_transformer").parameters())
-        x = sum(p.numel() for p in QwenGraphFusion(512, 8, 4, arm).parameters())
+        x = sum(p.numel() for p in build_fusion(512, 8, 4, arm, used_only=True).parameters())
     assert abs(x - b) / b < 0.001
 
 
@@ -269,3 +320,15 @@ def test_arm_a_differs_from_b_only_in_attending_to_every_node():
     assert abs(count_a - count_b) / count_b < 0.005
     assert not hasattr(a, "convs")
     assert len(a.attns) == 4
+
+
+@pytest.mark.parametrize("arm", ["qwen_dense", "qwen_transformer"])
+def test_e5s_modules_are_unchanged_so_their_checkpoints_load(arm):
+    """Without ``used_only`` (the default, and every E5 checkpoint's config), A and B have
+    the parameters E5 trained: B 36,250,624, A matched to it, A's unread edge features
+    and both arms' last-round node updates included."""
+    with torch.device("meta"):
+        count = sum(p.numel() for p in build_fusion(512, 8, 4, arm).parameters())
+    assert count == {"qwen_transformer": 36_250_624, "qwen_dense": 36_248_584}[arm]
+    model = build_fusion(D, 4, 2, arm)
+    assert "ffns.1.qwen.1.weight" in dict(model.named_parameters())

@@ -34,7 +34,7 @@ from mcgnn.actions import N_BUTTON_CLASSES, N_CAMERA_CLASSES
 from mcgnn.camera import CAMERA_HEADS, N_BINS
 from mcgnn.features.encoders import TOKENS_PER_STEP
 from mcgnn.fusion import FUSIONS, GraphFusion, Targets
-from mcgnn.qwen_fusion import QWEN_ARMS, QwenGraph, QwenGraphFusion
+from mcgnn.qwen_fusion import QWEN_ARMS, QwenGraph, build_fusion
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,11 @@ class PolicyConfig:
     # E5's structure tests (mcgnn.graphs.views.GRAPH_VIEWS): which part of Qwen's graph the
     # arm reads; "full" for arms A-C and for every checkpoint saved before the field.
     graph_view: str = "full"
+    # Build only the graph-module parameters the action's output depends on
+    # (qwen_fusion.QwenGraphFusion, used_only): every training since the proposal's
+    # experiments sets it (TrainConfig.used_parameters_only). False is E5's modules as
+    # trained, so their checkpoints, saved before the field, still load.
+    used_parameters_only: bool = False
     # E4-min: a text instruction node in the graph (mcgnn.instructions); needs a fusion arm.
     instructions: bool = False
     # E4-min, second policy: the instruction's vector also goes straight to the action
@@ -218,11 +223,13 @@ class Policy(nn.Module):
         if cfg.fusion not in FUSIONS + QWEN_ARMS:
             raise ValueError(f"fusion must be one of {FUSIONS + QWEN_ARMS}, got {cfg.fusion!r}")
         self.fusion: GraphFusion | None = None
-        self.qwen: QwenGraphFusion | None = None
+        self.qwen: nn.Module | None = None  # E5's and the proposal's arms (build_fusion)
         if cfg.fusion in QWEN_ARMS:
             if cfg.instructions:
                 raise ValueError("E5's arms read Qwen's graph, not E4's instructions")
-            self.qwen = QwenGraphFusion(d, cfg.heads, cfg.graph_layers, cfg.fusion)
+            self.qwen = build_fusion(
+                d, cfg.heads, cfg.graph_layers, cfg.fusion, used_only=cfg.used_parameters_only
+            )
         elif cfg.fusion != "none":
             self.fusion = GraphFusion(
                 d, cfg.heads, cfg.graph_layers, cfg.max_targets, cfg.fusion, cfg.instructions,

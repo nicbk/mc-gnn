@@ -149,7 +149,7 @@ def _graphs(
 # (mcgnn.proposal.EXPERIMENTS; the JSON views tokenize with the real tokenizer).
 ARMS_AND_VIEWS = [
     ("qwen_dense", "full"), ("qwen_transformer", "full"), ("qwen_gcn", "full"),
-    ("qwen_dense", "none"), ("qwen_dense", "commands"), ("qwen_dense", "full_phrases"),
+    ("patch_transformer", "none"), ("qwen_dense", "commands"), ("qwen_dense", "full_phrases"),
     ("qwen_dense", "phrases"), ("qwen_json", "full_json"), ("qwen_json", "commands_json"),
     ("qwen_gat", "full"), ("qwen_gat", "commands"),
 ]  # fmt: skip

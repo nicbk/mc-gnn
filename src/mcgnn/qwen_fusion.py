@@ -79,10 +79,15 @@ from mcgnn.text_embedding import DIM as TEXT_DIM
 if TYPE_CHECKING:
     from mcgnn.graphs.batch import GraphBatch
 
-QWEN_ARMS = ("qwen_dense", "qwen_transformer", "qwen_gcn", "qwen_gat", "qwen_json")
+# Every arm that reads a graph table, through the same training and evaluation pipeline.
+# ``patch_transformer`` (experiment 1, ``mcgnn.patch_fusion``) reads the ``none`` view's
+# table, which has no Qwen node, so its graph is always empty; it is built by
+# ``build_fusion``, not by ``QwenGraphFusion``.
+PATCH_ARM = "patch_transformer"
+QWEN_ARMS = ("qwen_dense", "qwen_transformer", "qwen_gcn", "qwen_gat", "qwen_json", PATCH_ARM)
 DENSE_ARMS = ("qwen_dense", "qwen_json")  # full attention, no edges (``_dense``)
 # Arms whose feed-forward width is set to give B's parameter count (module docstring).
-MATCHED_ARMS = ("qwen_dense", "qwen_gat", "qwen_json")
+MATCHED_ARMS = ("qwen_dense", "qwen_gat", "qwen_json", PATCH_ARM)
 N_KINDS = 2  # belief, command (graphs.tensors.NODE_KINDS)
 RELATIONS = (
     ("patch", "reads", "action"),
@@ -170,43 +175,102 @@ def _count(module: nn.Module) -> int:
     return sum(p.numel() for p in module.parameters())
 
 
-def matched_ffn_width(d: int, heads: int, layers: int, arm: str = "qwen_dense") -> int:
+def matched_ffn_width(
+    d: int, heads: int, layers: int, arm: str = "qwen_dense", used_only: bool = False
+) -> int:
     """The feed-forward width that gives ``arm`` arm B's parameter count (within one unit).
 
-    Counts B's module and ``arm``'s at B's width, then adds the hidden units
-    the difference buys: each unit of the 2 node types' feed-forwards in each
-    round costs ``2 d + 1`` parameters. Built on the meta device (no memory).
-    An arm with more parameters than B (none so far) keeps B's width.
+    The yardstick is B's module as E5 trained it (36,250,624 parameters at
+    ``d`` 512, 8 heads, 4 rounds), whatever ``used_only``: the proposal's arms
+    then have as many parameters, all used, as E5's B had in all. Counts
+    ``arm``'s module at B's width, then adds the hidden units the difference
+    buys (one unit costs ``2 d + 1`` in each of the arm's feed-forwards).
+    Built on the meta device (no memory). An arm with more parameters than B
+    (none so far) keeps B's width.
     """
     with torch.device("meta"):
-        b = _count(QwenGraphFusion(d, heads, layers, "qwen_transformer"))
-        a = _count(QwenGraphFusion(d, heads, layers, arm, ffn_width=2 * d))
-    per_unit = 2 * layers * (2 * d + 1)
+        b = _count(QwenGraphFusion(d, heads, layers, "qwen_transformer"))  # E5's B, as trained
+        a = _count(build_fusion(d, heads, layers, arm, 2 * d, used_only))
+        # What one more hidden unit costs: 2 d + 1 for each feed-forward the arm has.
+        per_unit = _count(build_fusion(d, heads, layers, arm, 2 * d + 1, used_only)) - a
     return 2 * d + max(0, round((b - a) / per_unit))
+
+
+def build_fusion(
+    d: int,
+    heads: int,
+    layers: int,
+    arm: str,
+    ffn_width: int | None = None,
+    used_only: bool = False,
+) -> nn.Module:
+    """The module of ``arm`` (any of ``QWEN_ARMS``), called as ``module(patches, summary, graph)``.
+
+    ``ffn_width``: as ``QwenGraphFusion``'s; by default a matched arm's width
+    comes from ``matched_ffn_width``. ``used_only``: build only the parameters
+    the arm's output depends on (``QwenGraphFusion``); experiment 1's
+    transformer is always built so.
+    """
+    if arm != PATCH_ARM:
+        return QwenGraphFusion(d, heads, layers, arm, ffn_width, used_only)
+    from mcgnn.patch_fusion import PatchTransformer
+
+    width = ffn_width
+    if width is None:
+        width = matched_ffn_width(d, heads, layers, arm, used_only=True)
+    return PatchTransformer(d, heads, layers, width)
 
 
 class QwenGraphFusion(nn.Module):
     """One step vector per graph from the router's outputs and Qwen's graph."""
 
-    def __init__(self, d: int, heads: int, layers: int, arm: str, ffn_width: int | None = None):
+    def __init__(
+        self,
+        d: int,
+        heads: int,
+        layers: int,
+        arm: str,
+        ffn_width: int | None = None,
+        used_only: bool = False,
+    ):
         """Build the node and edge encoders and ``layers`` rounds of the arm's mixing.
 
         ``ffn_width``: the feed-forward hidden width; by default ``2 d``, and for
         the ``MATCHED_ARMS`` the width that matches B's parameter count
         (``matched_ffn_width``).
+
+        ``used_only`` (the proposal's runs, ``PolicyConfig.used_parameters_only``):
+        build only parameters the action's output depends on. E5's modules (False,
+        so their checkpoints still load) had two kinds it never read:
+
+        - the edge features (``edge_proj``, ``slot_edge``, ``reads_edge``) in the
+          dense arms, which read no edge;
+        - the last round's update of Qwen's nodes: its convolutions into the
+          nodes, and the nodes' LayerNorm and feed-forward. The action reads
+          the nodes only in the rounds before (no round follows the last), so
+          with ``used_only`` the last round updates the action node alone.
         """
         super().__init__()
-        if arm not in QWEN_ARMS:
-            raise ValueError(f"arm must be one of {QWEN_ARMS}, got {arm!r}")
+        if arm not in QWEN_ARMS or arm == PATCH_ARM:
+            raise ValueError(f"arm must be one of {QWEN_ARMS} but {PATCH_ARM}, got {arm!r}")
         self.arm = arm
+        self.used_only = used_only
+        # The node types each round updates: in the last, only the action with ``used_only``.
+        self.updated = [
+            ("action",) if used_only and i == layers - 1 else ("qwen", "action")
+            for i in range(layers)
+        ]
         self.text_proj = nn.Linear(TEXT_DIM, d)
         self.type_proj = nn.Linear(TEXT_DIM, d)
         self.kind_embed = nn.Embedding(N_KINDS, d)
-        self.edge_proj = nn.Linear(TEXT_DIM, d)
         self.offset_proj = nn.Linear(2, d)
-        self.slot_edge = nn.Parameter(torch.zeros(d))  # a slot link's type (no word)
-        self.reads_edge = nn.Parameter(torch.zeros(d))  # the patch → action skip's type
         self.register_buffer("offsets", torch.from_numpy(offset_features()), persistent=False)
+        if arm not in DENSE_ARMS or not used_only:
+            # Edge features, read only by the arms that pass messages along edges (B, C and
+            # the GAT); E5's dense arms created them unread (``used_only``, above).
+            self.edge_proj = nn.Linear(TEXT_DIM, d)
+            self.slot_edge = nn.Parameter(torch.zeros(d))  # a slot link's type (no word)
+            self.reads_edge = nn.Parameter(torch.zeros(d))  # the patch → action skip's type
         if arm in DENSE_ARMS:
             # Each round: the action and Qwen's nodes attend to all nodes (B's convolution,
             # with every node a neighbour); then the same residual, norm and FFN as B.
@@ -234,11 +298,13 @@ class QwenGraphFusion(nn.Module):
                     )
                 return MeanConv(d)
 
+            # Each round convolves the relations into the node types it updates.
             self.convs = nn.ModuleList(
-                HeteroConv({r: conv() for r in RELATIONS}, aggr="sum") for _ in range(layers)
+                HeteroConv({r: conv() for r in RELATIONS if r[2] in types}, aggr="sum")
+                for types in self.updated
             )
         self.norms = nn.ModuleList(
-            nn.ModuleDict({t: nn.LayerNorm(d) for t in ("qwen", "action")}) for _ in range(layers)
+            nn.ModuleDict({t: nn.LayerNorm(d) for t in types}) for types in self.updated
         )
         # Arm A's feed-forward layers are widened so the module has as many parameters as
         # B's (user, 2026-10-15): B's extra parameters are its per-edge-kind attention, which a
@@ -248,7 +314,7 @@ class QwenGraphFusion(nn.Module):
         if ffn_width is not None:
             hidden = ffn_width
         elif arm in MATCHED_ARMS:
-            hidden = matched_ffn_width(d, heads, layers, arm)
+            hidden = matched_ffn_width(d, heads, layers, arm, used_only)
         else:
             hidden = 2 * d
         self.ffns = nn.ModuleList(
@@ -257,10 +323,10 @@ class QwenGraphFusion(nn.Module):
                     t: nn.Sequential(
                         nn.LayerNorm(d), nn.Linear(d, hidden), nn.GELU(), nn.Linear(hidden, d)
                     )
-                    for t in ("qwen", "action")
+                    for t in types
                 }
             )
-            for _ in range(layers)
+            for types in self.updated
         )
 
     def node_init(self, graph: QwenGraph) -> torch.Tensor:
@@ -286,9 +352,11 @@ class QwenGraphFusion(nn.Module):
             "action": summary,
         }
         edges, attrs = self._edges(g, n_patch, graph)
-        for conv, norms, ffns in zip(self.convs, self.norms, self.ffns, strict=True):
+        for conv, norms, ffns, types in zip(
+            self.convs, self.norms, self.ffns, self.updated, strict=True
+        ):
             out = conv(x, edges, edge_attr_dict=attrs)
-            for t in ("qwen", "action"):
+            for t in types:
                 if t in out:
                     h = norms[t](x[t] + out[t])
                     x[t] = h + ffns[t](h)
@@ -346,12 +414,18 @@ class QwenGraphFusion(nn.Module):
         fixed = patches + self.offset_proj(self.offsets)[None] + self.patch_type  # (G, 576, d)
         x = {"action": (summary + self.action_type)[:, None], "qwen": qwen}  # (G, 1, d), (G, W, d)
         mask = torch.cat([pad.new_zeros(g, 1), pad, pad.new_zeros(g, n_patch)], dim=1)
-        for attn, norms, ffns in zip(self.attns, self.norms, self.ffns, strict=True):
-            queries = torch.cat([x["action"], x["qwen"]], dim=1)  # (G, 1 + W, d)
-            keys = torch.cat([queries, fixed], dim=1)  # (G, 1 + W + 576, d)
+        for attn, norms, ffns, types in zip(
+            self.attns, self.norms, self.ffns, self.updated, strict=True
+        ):
+            nodes_now = torch.cat([x["action"], x["qwen"]], dim=1)  # (G, 1 + W, d)
+            keys = torch.cat([nodes_now, fixed], dim=1)  # (G, 1 + W + 576, d)
+            # The nodes a round updates ask the queries: in a last round of ``used_only``,
+            # the action alone (the rounds' outputs for Qwen's nodes would go unread).
+            queries = nodes_now if "qwen" in types else x["action"]
             out, _ = attn(queries, keys, keys, key_padding_mask=mask, need_weights=False)
-            for t, part in (("action", out[:, :1]), ("qwen", out[:, 1:])):
-                h = norms[t](x[t] + part)
+            parts = {"action": out[:, :1], "qwen": out[:, 1:]}
+            for t in types:
+                h = norms[t](x[t] + parts[t])
                 x[t] = h + ffns[t](h)
         return x["action"][:, 0]
 

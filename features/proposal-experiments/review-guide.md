@@ -1,12 +1,156 @@
-# Review Guide: the Modules Built for the Proposal's Experiments
+# Review Guide: the Architectures and Modules of the Proposal's Experiments
 
-The user asked to review every module before anything runs (2026-11-03).
-This lists what changed, in reading order. Each item says what to check
-against the proposal and gives the test that pins it. The decisions and
-the agent's interpretations are in [index.md](./index.md).
+The user reviews every architecture and module before anything runs
+(2026-11-03). Part A gives each experiment's architecture: what it reads and
+its forward pass, step by step, with the code of each step. Part B lists
+every changed file in reading order, with what to check and the test that
+pins it. The decisions and the agent's interpretations are in
+[index.md](./index.md).
 
-Each new module is small and does one thing. A changed file names the
-proposal's experiments where its new code begins.
+Line numbers are as of the commit that last updated this guide.
+
+# Part A: The Architectures
+
+## What every experiment shares
+
+One policy (`mcgnn/policy.py`, `Policy.forward`, line 244). Per decision step
+(5 Hz), with `d` = 512 and 8 attention heads:
+
+1. **Patches in** (line 276): the step's 576 DINOv3 ViT-L patch features
+   (an 18 × 32 grid, 1024 each), projected to `d`, plus a learned position
+   per patch.
+2. **The shared patch transformer** (`TransformerRouter`, line 288): 2
+   layers of full self-attention over [summary token, 576 patches]. It
+   returns the summary token's output and the 576 patch outputs. The task
+   token is the "no task" index for every experiment, so the task reaches
+   System 1 only through Qwen's nodes (experiment 1 has none).
+3. **The experiment's module** (line 294): `module(patches, summary, graph)`
+   returns one vector per step, the **action node's output**. This is the
+   only part that differs between experiments (below). It is built by
+   `qwen_fusion.build_fusion` (line 199).
+4. **Over time** (line 312): a 4-layer causal transformer over the steps' vectors.
+5. **The action heads** (line 323): 4 tick queries per step; an
+   8,641-way button classifier and a 121-way camera classifier per tick.
+
+**Parameters:**
+- Every experiment's module has **36.25M parameters**, within 0.02%:
+  E5's graph transformer B, as E5 trained it.
+- **Every one of them is used**: the output depends on each
+  (`PolicyConfig.used_parameters_only`; tested by
+  `test_every_parameter_a_matched_arm_counts_is_used`).
+- The plain-transformer, JSON, GAT and patch modules each widen their
+  feed-forward layers to reach that count (`matched_ffn_width`, line 178).
+- **Rounds:** every module runs **4 rounds**. In the last round only the
+  action node is updated, because no later round reads the others.
+
+| Exp | Module | Feed-forward width | Parameters |
+|---|---|---|---|
+| 1 | patch transformer | 3,905 | 36,252,176 |
+| 2, 2a, 3, 3a | plain transformer over nodes | 3,777 | 36,248,075 |
+| 4, 4a | plain transformer over JSON tokens | 3,649 | 36,249,101 |
+| 5, 5a | GAT | 2,303 | 36,252,414 |
+
+## Experiment 1: a transformer over the patches, no graph
+
+- **Reads:** no graph (view `none`, `graphs/views.py` line 76). It is
+  evaluated without Qwen.
+- **Module:** `PatchTransformer` (`mcgnn/patch_fusion.py`, line 54).
+  1. Tokens:
+     - the action token = the router's summary + an action-type vector;
+     - the 576 patch tokens = the router's patch outputs + each patch's
+       screen-offset feature + a patch-type vector.
+  2. Rounds 1–3: full self-attention over all 577 tokens. Then, for each
+     token type (action, patches), a residual, LayerNorm and feed-forward.
+     **The patches are updated every round.**
+  3. Round 4: the action token attends to all 577 tokens and is updated;
+     the patches are not (line 105).
+  4. Output: the action token.
+- **Checks:** `tests/test_qwen_fusion.py::test_experiment_1_updates_the_patches_and_ignores_the_graph`.
+
+## Experiments 2, 2a, 3 and 3a: a plain transformer over Qwen's nodes
+
+- **Reads** (`graphs/views.py`):
+
+  | Exp | View | Nodes |
+  |---|---|---|
+  | 2 | `full` | every node Qwen wrote: beliefs, command heads and their arguments |
+  | 2a | `commands` (line 85) | the command heads and their arguments only |
+  | 3 | `full_phrases` (line 78, `_merge_arguments` line 105) | the beliefs, plus one node per command head, its text the head with its arguments ("turn camera right up") |
+  | 3a | `phrases` | the merged command nodes only |
+
+- **Node inputs** (`QwenGraphFusion.node_init`, `qwen_fusion.py` line 332):
+  each node starts as `text_proj(text vector) + type_proj(type vector) + kind`.
+  - The vectors are Qwen3-Embedding-0.6B's L2-normalised final-token states
+    of the node's words ("sheep") and type ("object").
+  - The kind is belief or command.
+- **Module:** `QwenGraphFusion._dense` (line 391).
+  1. Tokens: the action node (the router's summary + an action-type vector)
+     and the step's Qwen nodes. The 576 patches (router outputs + offset
+     feature + patch-type vector) are **fixed keys**, never updated, as in
+     every graph arm.
+  2. Rounds 1–3: the action node and every Qwen node attend to all of them:
+     the action, every node, every patch. **Qwen's edges are not read.**
+     Then, for each type (action, Qwen nodes), a residual, LayerNorm and
+     feed-forward.
+  3. Round 4: the action node alone attends and is updated (line 424).
+  4. Output: the action node.
+
+## Experiments 4 and 4a: a plain transformer over the graph as JSON
+
+- **Reads:** the `full` (4) or `commands` (4a) graph, assembled, then
+  written as one JSON document (`graphs/json_document.py`):
+  - one `[source, edge, target]` triple per edge, for Qwen's edges, the
+    screen's and the action's (`document`, line 94);
+  - nodes named `"<type>: <text>"`, numbered where two share a label
+    (`node_names`, line 73);
+  - a real example is in [index.md](./index.md), "Experiment 4's document".
+- **Tokens:** the document is split by Qwen3-Embedding's tokenizer, and each
+  token is one input node (`token_graph`, line 103; `tensors.build`, line 178).
+  - **Being changed (user, 2026-11-03):** each token's input will be
+    Qwen3-Embedding's contextual output over the whole document, plus the
+    `<|endoftext|>` summary token. Today it is the token's static input
+    embedding (`text_embedding.token_vectors`, line 49). Not built yet;
+    index.md, interpretation 3.
+- **Module:** the same `_dense` rounds as experiment 2, with the tokens as
+  the nodes. Each token adds a learned embedding of its position in the
+  document (line 410).
+
+## Experiments 5 and 5a: a four-layer GAT over the environment graph
+
+- **Reads:** the `full` (5) or `commands` (5a) graph, the same nodes as
+  experiments 2 and 2a.
+- **Edges**, each with its feature (`_edges`, line 365; `graphs/assemble.py`
+  line 78):
+
+  | Relation | From → to | Edge feature |
+  |---|---|---|
+  | `reads` | every patch → action | the patch's screen offset + a learned "reads" vector |
+  | `shows` | every patch → each node Qwen linked from the screen | offset + Qwen's edge word |
+  | `slot` | the patches under a lettered slot → its object | offset + a learned "slot" vector |
+  | `links` | Qwen's own edges between its nodes | Qwen's edge word ("targets", "calls_for", ...) |
+  | `to` | command heads, Qwen's action edges and fallbacks → action | "controls", "informs", "readout" |
+
+  The edge words are Qwen3-Embedding vectors projected to `d`. Belief →
+  command edges are `links` (in `full`; `commands` has none). Patches are
+  fixed sources.
+- **Module:** `QwenGraphFusion.forward` (line 336), with one PyTorch
+  Geometric `GATConv` per relation and round (line 296): 8 heads of 64,
+  edge features in the attention, no self-loops; the relations into a node
+  type are summed (`HeteroConv`).
+  1. Rounds 1–3: every Qwen node and the action node take the GAT messages
+     along their incoming edges, then a residual, LayerNorm and
+     feed-forward per type.
+  2. Round 4: only the relations into the action (`reads`, `to`), and only
+     the action is updated (line 302).
+  3. Output: the action node.
+- **A property to know:** a GAT weighs an edge's word only through its
+  attention score, normalised over a node's incoming edges of one
+  relation. A node with a single incoming edge ignores that edge's word.
+  This holds for 38% of Qwen's own edges in training.
+  - Pinned by `test_the_gat_reads_an_edge_type_only_where_edges_compete`.
+  - index.md, interpretation 4.
+
+# Part B: The Changed Files, in Reading Order
 
 ## 1. The experiment table
 
@@ -47,24 +191,37 @@ proposal's experiments where its new code begins.
   tokenizer and checks that the tokens join back to the document.
 - **Measured:** `scripts/json_lengths.py`.
 
-## 4. The arms: GAT and JSON (experiments 4 and 5)
+## 4. The modules: patch transformer, GAT and JSON (experiments 1, 4 and 5)
 
+- [`src/mcgnn/patch_fusion.py`](../../src/mcgnn/patch_fusion.py) (new).
+  - **What:** experiment 1's `PatchTransformer` (Part A).
 - [`src/mcgnn/qwen_fusion.py`](../../src/mcgnn/qwen_fusion.py).
   - **What:**
     - the module docstring's new paragraphs;
-    - `QWEN_ARMS`, `DENSE_ARMS`, `MATCHED_ARMS`;
-    - `matched_ffn_width` now takes the arm;
-    - in `__init__`, the `GATConv` branch and the JSON arm's position
-      embedding;
-    - in `_dense`, the two lines adding positions.
-  - **Check:**
-    - the GAT reads edge labels only through attention (index.md,
-      interpretation 4);
-    - parameter counts match B's.
-  - **Tests:** `tests/test_qwen_fusion.py`:
-    - `test_the_gat_reads_an_edge_type_only_where_edges_compete`;
-    - `test_the_matched_arms_have_the_graph_transformers_parameter_count`;
-    - `test_the_json_arm_reads_token_order_and_arm_a_does_not`.
+    - `QWEN_ARMS`, `DENSE_ARMS`, `MATCHED_ARMS`, `PATCH_ARM`;
+    - `matched_ffn_width` takes the arm, and measures what one hidden unit
+      costs;
+    - `build_fusion` builds any arm's module;
+    - in `__init__`: `used_only` (docstring), `self.updated`, the `GATConv`
+      branch, and the JSON arm's position embedding;
+    - in `forward` and `_dense`: the last round updates only the action.
+- [`src/mcgnn/policy.py`](../../src/mcgnn/policy.py) and
+  [`configs/train.py`](../../src/mcgnn/configs/train.py).
+  - **What:** `used_parameters_only`.
+    - It is on for every new training.
+    - It is off when an E5 checkpoint, saved before the field, is loaded, so
+      E5's modules keep the parameters they were trained with.
+- **Check:**
+  - every module's parameter count and use (Part A);
+  - the GAT reads edge words only through attention (index.md,
+    interpretation 4).
+- **Tests:** `tests/test_qwen_fusion.py`:
+  - `test_every_parameter_a_matched_arm_counts_is_used`;
+  - `test_the_matched_arms_have_the_graph_transformers_parameter_count`;
+  - `test_e5s_modules_are_unchanged_so_their_checkpoints_load`;
+  - `test_experiment_1_updates_the_patches_and_ignores_the_graph`;
+  - `test_the_gat_reads_an_edge_type_only_where_edges_compete`;
+  - `test_the_json_arm_reads_token_order_and_arm_a_does_not`.
 
 ## 5. Experiment 1's evaluation without Qwen
 

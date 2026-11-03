@@ -134,3 +134,50 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
       copied policies, and six evaluations.
   - **About 450 GiB after the experiments: within the free 1 TiB.** About
     1,200 new files.
+- **2026-11-03 (the user's review, first round: experiment 1 rebuilt, every
+  parameter used, JSON labels numbered; $0):**
+  - **Success** counts within the 600-tick episode (user). The code already
+    did this (`successes`); `proposal.EVALUATION`'s comment read as if only
+    kills by tick 300 counted, and is reworded.
+  - **Experiment 1:**
+    - **Problem (user):** as first built, arm A's module with no Qwen node
+      left 16.8M of its 36.25M parameters unused.
+    - **Rebuilt as the user described:** another transformer over the same
+      patches, after the shared 2-layer patch transformer, its output in the
+      graph module's place (`patch_fusion.PatchTransformer`).
+    - **Parameters:** 36,252,176, every patch updated each round.
+  - **Unused parameters in every module, found by a new test** (every
+    parameter must get a gradient):
+    - the last round updated Qwen's nodes (or the patches), which nothing
+      read afterwards; in E5's B that was 5.0M of 36.25M;
+    - the dense arms created edge features they never read (0.53M).
+    - `PolicyConfig.used_parameters_only` (on for new training; off for E5
+      checkpoints, which keep loading) builds only used parameters. Every
+      module is matched to E5's B count, 36,250,624: the patch transformer,
+      plain transformer, JSON and GAT modules are all within 0.02%, every
+      parameter used.
+  - **Belief → command edges** (user's question), counted over the training
+    ticks:
+    - belief → belief 55.0%, belief → command 26.6% (`calls_for`,
+      `guides`), command → command 18.3% (arguments), command → belief 0;
+    - the parser reverses links written from a command into a belief.
+  - **JSON:**
+    - nodes sharing a label are numbered (user; 7.0% of training ticks have
+      such a pair);
+    - an example document is in index.md.
+  - **The JSON arm's token inputs:** to become Qwen3-Embedding's contextual
+    states for every token, plus the `<|endoftext|>` summary state (user;
+    not built).
+    - Measured: the final-layer states of 8 documents have norms 94 to 125
+      (no outliers), against 1 for the L2-normalised vectors every other
+      arm reads.
+    - Whether to normalise the token states awaits the user.
+  - **Review guide:** Part A now gives every experiment's architecture,
+    step by step, with its code.
+  - **Checks:**
+    - full suite 401 passed;
+    - every arm and view of the table trains end to end on the CPU (slow
+      tests, 11 passed);
+    - the real-tokenizer JSON test passes;
+    - ruff clean.
+

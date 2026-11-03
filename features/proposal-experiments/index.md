@@ -22,7 +22,7 @@ transformer, within the budget? And do the command nodes alone suffice
 
 | # | Arm (`qwen_fusion`) | View (`graphs.views`) | What it tests (the proposal) | Built |
 |---|---|---|---|---|
-| 1 | `qwen_dense` | `none` | a transformer from the DINOv3 patches to the action head, no graph | new view; evaluation without Qwen |
+| 1 | `patch_transformer` | `none` | a transformer from the DINOv3 patches to the action head, no graph | new module (`patch_fusion`) and view; evaluation without Qwen |
 | 2 | `qwen_dense` | `full` | a fully connected transformer over the graph's nodes, edges ignored | E5's arm A |
 | 2a | `qwen_dense` | `commands` | 2 with the command nodes only | existing view (E5's test 2 view) |
 | 3 | `qwen_dense` | `full_phrases` | 2 with each command head merged with its arguments | new view |
@@ -109,21 +109,31 @@ The experiments are too costly to repeat for data that was not kept (user,
 | Skip the paid timing run; check the cost estimates against the first results as they land | "Budget" below |
 | Run nothing until the user has reviewed every module built | [review-guide.md](./review-guide.md) |
 | Keep every piece of data a later analysis could need, at no added cost; all 30 trials on video | "What each evaluation records"; `evaluation.worker`, `evaluation.agent` |
+| Success is a kill within the 600-tick episode; kills by tick 300 are also counted, for comparison with published numbers only | `proposal.EVALUATION` comment; the evaluation's `successes` and `successes_within_published` |
+| Experiment 1 is another transformer over the same patches, with the other experiments' parameter count, feeding the action head in the graph module's place | `patch_fusion.PatchTransformer` (review-guide.md, Part A) |
+| Parameter counts are matched between all experiments, and no parameter is wasted | `PolicyConfig.used_parameters_only`; `qwen_fusion.matched_ffn_width` |
+| A JSON document numbers nodes that share a label | `json_document.node_names` |
+| The JSON arm reads Qwen3-Embedding's contextual output for every token of the document, plus the `<\|endoftext\|>` summary token | **not built yet** (interpretation 3) |
 
 ## The agent's interpretations, awaiting the user's review
 
 These turn the proposal's words into mechanisms. None is decided until the
 user confirms it.
 
-1. **Experiment 1 is arm A's module with no Qwen node** (view `none`).
-   - The action node attends to the 576 patches for 4 rounds. The patches
-     stay fixed sources, as in every arm.
-   - So the only difference from experiment 2 is the graph: one variable.
+1. **Experiment 1** (the user's design, 2026-11-03; first built as arm A's
+   module with no Qwen node, which left 16.8M of its parameters unused):
+   `patch_fusion.PatchTransformer`, in the graph module's place.
+   - The agent's choices: arm A's round structure (4 rounds, two token
+     types with their own norms and feed-forwards); every patch updated in
+     each round; the last round updating the action alone.
    - It has no task signal. No E5 arm has a task token; the task reaches
      System 1 only through Qwen's nodes. So this policy cannot tell sheep
      from zombie, and that is part of what experiment 1 measures.
-   - It is evaluated without Qwen (`stages.evaluate.NO_QWEN`), since its
-     answers would be thrown away.
+   - It is evaluated without Qwen (`stages.evaluate.NO_QWEN`).
+   - Compute: all 577 tokens pass through its feed-forwards each round,
+     where experiment 2's module passes about 10 nodes. Its training
+     probably costs 2–3× experiment 2's, an estimate to check on the first
+     run.
 2. **Experiment 3 merges each head with its arguments, keeping everything
    else** (`views._merge_arguments`).
    - The merged node is the one test 1's `phrases` view makes.
@@ -137,8 +147,40 @@ user confirms it.
    - **Length:** triples take 61% of the tokens of the form with keys. Over
      the training ticks, a document is 259 tokens on average and 989 at
      most (`scripts/json_lengths.py`).
-   - **Token vectors:** each token's row of Qwen3-Embedding's input
-     embeddings, frozen and without context.
+   - **Example**, the full view at step 10 of training clip `6xx-048017`
+     (a sheep clip; one triple per line here, one JSON list in the document):
+
+     ```
+     ["task: kill sheep", "has_part", "subgoal: attack sheep"]
+     ["subgoal: attack sheep", "targets", "object: sheep"]
+     ["subgoal: attack sheep", "needs", "object: wooden axe"]
+     ["location: in front", "location_of", "object: sheep"]
+     ["direction: right", "direction_of", "command: turn camera"]
+     ["direction: up", "direction_of", "command: turn camera"]
+     ["location: in front", "guides", "command: turn camera"]
+     ["screen", "shows", "object: sheep"]
+     ["screen", "shows", "object: wooden axe"]
+     ["screen", "shows", "location: in front"]
+     ["subgoal: attack sheep", "informs", "action"]
+     ["object: sheep", "readout", "action"]
+     ["object: wooden axe", "readout", "action"]
+     ["command: turn camera", "controls", "action"]
+     ["command: jump", "controls", "action"]
+     ["command: sprint", "controls", "action"]
+     ```
+
+     Its commands view (experiment 4a) keeps the two `direction_of`
+     triples, a `shows` triple from the screen to each command, and the
+     three `controls` triples.
+   - **Labels repeated in a tick** are numbered ("command: click #2"; user,
+     2026-11-03): 7.0% of training ticks had two nodes of one label.
+   - **Token vectors, being changed:** today each token's row of
+     Qwen3-Embedding's input embeddings, frozen and without context. The
+     user's design replaces them with Qwen3-Embedding's contextual output
+     for every token of the document, plus the `<|endoftext|>` summary token
+     (the token the other arms' node vectors are). Whether the token states
+     are L2-normalised, as the summary and the other arms' vectors are,
+     awaits the user (status.md, 2026-11-03).
    - **Positions:** a learned position embedding (2,048 positions; longer
      documents are cut). A token's type vector is itself, and every token
      is of the "belief" kind.
@@ -155,8 +197,18 @@ user confirms it.
      - Changing this would be a GAT variant, not the cited GAT.
      - A test pins the property
        (`test_the_gat_reads_an_edge_type_only_where_edges_compete`).
-5. **Parameter matching:** each matched arm's feed-forward width is chosen
-   to reach B's count (A 3,713, GAT 2,303, JSON 3,585, against B's 1,024).
+5. **Parameter matching** (review-guide.md, Part A):
+   - **Yardstick:** E5's graph transformer B, as trained (36,250,624
+     parameters).
+   - **Matched widths:** each module's feed-forward width is chosen to
+     reach it: patch transformer 3,905, plain transformer 3,777, JSON 3,649,
+     GAT 2,303.
+   - **Every parameter is used** (`used_parameters_only`):
+     - E5's dense arms created edge features they never read (0.53M);
+     - every E5 module updated its nodes in the last round, which nothing
+       read afterwards. In B that was 5.0M of 36.25M, whose used parameters
+       were 31.26M.
+     - The proposal's modules build neither.
 6. **Graph tables:** experiments 2, 2a, 3a and 5/5a read the tables E5
    trained on (`E5_VIEW_GRAPHS`): the same annotation, and code unchanged
    for those views. The new views' tables are built from the same annotation

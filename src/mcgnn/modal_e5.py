@@ -727,8 +727,9 @@ E5_TRAIN_TIMEOUT = 2 * 3600  # arm A is estimated at about 52 min, near training
 # attending to every node instead of along Qwen's edges (user, 2026-10-15).
 E5_GRAPH_LAYERS = {"qwen_dense": 4, "qwen_transformer": 4, "qwen_gcn": 4}
 # The proposal's arms (features/proposal-experiments/index.md): the "four-layer GAT" of
-# experiment 5 (user, 2026-11-03), and the JSON arm at A's depth, whose module it is.
-E5_GRAPH_LAYERS |= {"qwen_gat": 4, "qwen_json": 4}
+# experiment 5 (user, 2026-11-03), and the JSON arm and experiment 1's patch transformer at
+# A's depth.
+E5_GRAPH_LAYERS |= {"qwen_gat": 4, "qwen_json": 4, "patch_transformer": 4}
 # The graph tables of the structure tests' views (graphs.views; user, 2026-10-15), built from
 # stage 3's annotation (the same rows as E5_GRAPHS) by ``e5_train`` on first need. Listed
 # here once built (status.md), so evaluation reads the table its arm was trained on.
@@ -751,6 +752,10 @@ def split_arm(spec: str) -> tuple[str, str]:
     # The JSON arm reads a document's tokens in order; any other arm reads a graph's nodes.
     if (arm == "qwen_json") != is_json(view):
         raise ValueError(f"{spec!r}: the qwen_json arm reads the JSON views, and only it does")
+    # Experiment 1's transformer reads no graph: the "none" view, and no other arm reads it
+    # (a graph module given no node would leave its node parameters unused).
+    if (arm == "patch_transformer") != (view == "none"):
+        raise ValueError(f"{spec!r}: patch_transformer reads the none view, and only it does")
     return arm, view
 
 

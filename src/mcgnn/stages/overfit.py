@@ -76,6 +76,7 @@ def overfit(
         camera_head=cfg.camera_head,
         fusion=cfg.fusion,
         graph_layers=cfg.graph_layers,
+        used_parameters_only=cfg.used_parameters_only,
     )
     policy = Policy(replace(pcfg, dropout=0.0)).to(device)  # no dropout: a pure fit
     opt = torch.optim.AdamW(policy.parameters(), lr=cfg.lr, weight_decay=0.0)

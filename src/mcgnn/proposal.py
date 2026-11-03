@@ -37,7 +37,7 @@ class Experiment:
 
 EXPERIMENTS = {
     "1": Experiment(
-        "qwen_dense", "none",
+        "patch_transformer", "none",
         "a transformer from the DINOv3 patches to the action head, with no graph",
     ),
     "2": Experiment(
@@ -61,10 +61,13 @@ EXPERIMENTS = {
 
 SEED = 0  # one training seed per experiment, as in E5
 
-# The evaluation every experiment gets (user, 2026-11-03: 600 ticks; the rest as E5's runs):
-# the two kill tasks, 30 trials each in its own world (the same worlds for every arm),
-# 600-tick episodes with successes within the published 300-tick cap reported from the
-# same trials, no command history, 8 simulators, and every trial on video.
+# The evaluation every experiment gets (user, 2026-11-03; the rest as E5's runs): the two
+# kill tasks, 30 trials each in its own world (the same worlds for every arm), no command
+# history, 8 simulators, and every trial on video.
+# Success is a kill within the 600-tick episode (user, 2026-11-03): the evaluation's
+# ``successes``. Its ``successes_within_published`` also counts, from the same trials, the
+# kills by tick 300 (the benchmark's published cap), only for comparison with published
+# numbers.
 EVALUATION = {
     "tasks": "kill_entity:sheep,kill_entity:zombie",
     "trials": 30,

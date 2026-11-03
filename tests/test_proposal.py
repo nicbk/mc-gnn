@@ -25,8 +25,12 @@ def test_each_ablation_changes_only_the_view_of_its_experiment():
     for ablation, base in pairs.items():
         assert proposal.EXPERIMENTS[ablation].arm == proposal.EXPERIMENTS[base].arm
     assert proposal.EXPERIMENTS["2a"].view == proposal.EXPERIMENTS["5a"].view == "commands"
-    # Experiments 1, 2 and 3 are one module, reading less or differently merged graphs.
-    assert {proposal.EXPERIMENTS[n].arm for n in ("1", "2", "2a", "3", "3a")} == {"qwen_dense"}
+    # Experiments 2 and 3 are one module, reading less or differently merged graphs;
+    # experiment 1 is the transformer over the patches, reading no graph.
+    assert {proposal.EXPERIMENTS[n].arm for n in ("2", "2a", "3", "3a")} == {"qwen_dense"}
+    assert (proposal.EXPERIMENTS["1"].arm, proposal.EXPERIMENTS["1"].view) == (
+        "patch_transformer", "none",
+    )  # fmt: skip
 
 
 def test_every_experiment_is_a_valid_e5_arm_with_four_rounds():
@@ -42,6 +46,10 @@ def test_every_experiment_is_a_valid_e5_arm_with_four_rounds():
         split_arm("qwen_dense:full_json")  # a document is read by the JSON arm only
     with pytest.raises(ValueError, match="qwen_json"):
         split_arm("qwen_json:full")
+    with pytest.raises(ValueError, match="patch_transformer"):
+        split_arm("qwen_dense:none")  # a graph module with no node to read
+    with pytest.raises(ValueError, match="patch_transformer"):
+        split_arm("patch_transformer:full")
     # The evaluation's settings are e5_evaluate's own arguments, and mean what they say.
     assert set(proposal.EVALUATION) <= set(inspect.signature(e5_eval_config).parameters)
     cfg = e5_eval_config(**proposal.EVALUATION)

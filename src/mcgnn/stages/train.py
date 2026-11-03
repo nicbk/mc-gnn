@@ -566,6 +566,7 @@ def run(
         camera_head=cfg.camera_head,
         fusion=cfg.fusion,
         graph_layers=cfg.graph_layers,
+        used_parameters_only=cfg.used_parameters_only,
         graph_view=cfg.graph_view,
         max_targets=int(data.targets[0]["kind"].shape[1]) if data.targets else 3,
         instructions=cfg.instructions,

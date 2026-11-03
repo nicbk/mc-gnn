@@ -592,3 +592,21 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     Redeployed before 3a's new attempt started; 2's resumed correctly (40
     trials kept).
   - 2a is rerunning all 60 trials (about $6 more).
+- **2026-11-03 18:40 UTC: the 30 s windows are under-sampled in training (found, not fixed; awaiting the user).**
+  - `stages/train.py` draws **one 16-step window per clip per epoch**,
+    whatever the clip's length (`starts = rng.integers(0, clip_steps -
+    width + 1)`, unchanged since the initial commit). It was written when
+    every clip was a 24-step GameWAM clip; nothing was changed when the
+    261 training windows of 150 steps (30 s) were added on 2026-10-14, and
+    no decision about their sampling was recorded.
+  - Effect over the 12 epochs (simulated with these lengths): a 24-step
+    clip has 98% of its steps trained on, each about 8 times; a 150-step
+    window has **72%** (5th percentile 59%), each about 1.3 times. The
+    windows are 14% of the training footage but 2.6% of the samples.
+  - Every proposal arm and every E5 arm trained with the same sampler, so
+    the comparisons between them stand; all of them saw little of the
+    windows' searching and chasing.
+  - A fix (e.g. each clip cut into ⌈steps/16⌉ windows at a random offset
+    per epoch, so every step is trained on once an epoch) changes the
+    training data, so it needs every compared arm retrained, and about
+    20% more samples per epoch. The user's decision.

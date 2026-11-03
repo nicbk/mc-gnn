@@ -104,9 +104,19 @@ def evaluate(experiment: str) -> None:
 
 # ---- DINOv3's CLS token over the cached training data (stages.cls_extract) ----------------
 # The CLS of every cached decision step, one GPU container per extraction shard, on the GPU
-# the extraction itself used (the same numerics: its re-encoded patches are checked against
-# the cache). Cached by key; a finished shard is skipped on a rerun.
+# the extraction itself used (EXTRACTION_GPUS: the same numerics; its re-encoded patches are
+# checked against the cache). Cached by key; a finished shard is skipped on a rerun.
 CLS_SHARD_TIMEOUT_S = 30 * 60  # the extraction's shards took about 5-10 min each
+# The GPU type each extraction ran on. bfloat16 numerics differ between GPU types: on
+# 2026-11-03 the A100 re-encoded the A100 extractions' patches exactly (share 1.0, largest
+# difference 0) and the gate clips' patches on 76% of values only, because those were
+# encoded on an L4 (their shards' recorded costs match the L4's rate, not the A100's; the
+# L4 was SHARD_RES's GPU until 2026-10-12). The records do not name the GPU.
+EXTRACTION_GPUS = {
+    "b9ddf4c6d365d39bfbd39852c1702ccd946817b5ab9785dd828a3916ddbcb51a": "L4",  # gate clips
+    "812311e6c4655f610ab0ba761cf4d381d79033cdc546763ba69392ae27e37f48": "A100-80GB",  # kills
+    "5f1cae0fb75f1c017ed71d7aef21de556565d2a0a718f988d9cbbf330511e1ac": "A100-80GB",  # windows
+}
 
 
 def cls_sources() -> list[tuple[Any, str, str]]:
@@ -199,7 +209,10 @@ def extract_cls(cfg: Any, pack_key: str, extract_key: str) -> dict[str, Any]:
         return existing
     out.mkdir(parents=True, exist_ok=True)
     started, attempts = modal_app._begin_attempt(out)
-    shards = list(cls_shard.starmap([(cfg, pack_key, extract_key, k) for k in range(cfg.n_shards)]))
+    on_its_gpu = cls_shard.with_options(gpu=EXTRACTION_GPUS[extract_key])  # the same numerics
+    shards = list(
+        on_its_gpu.starmap([(cfg, pack_key, extract_key, k) for k in range(cfg.n_shards)])
+    )
     modal_app.volume.reload()
     summary = {
         "n_steps": sum(s["n_steps"] for s in shards),

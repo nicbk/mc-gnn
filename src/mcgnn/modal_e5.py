@@ -45,6 +45,7 @@ VLLM_VERSION = "0.30.0"
 vllm_image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install(f"vllm=={VLLM_VERSION}", "pillow")
+    .pip_install_from_requirements("locks/vllm-image.txt")  # as built on the user's workspace
     .add_local_python_source("mcgnn")
 )
 SYSTEM2_MODEL = "Qwen/Qwen3.5-9B"

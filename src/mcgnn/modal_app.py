@@ -85,6 +85,10 @@ base_image = (
     # MineStudio's dependencies then move torch to 2.8.0 and numpy to 1.26.4
     # (seen in the 2026-10-11 build); every run record lists the versions used.
     .pip_install(*SIM_PACKAGES)
+    # Last: every package at the version the user's workspace built in October 2026
+    # (locks/image.txt). A no-op there; a workspace building afresh gets the same versions,
+    # which an evaluation checks against its training run (run_environment.MATCHED_PACKAGES).
+    .pip_install_from_requirements("locks/image.txt")
 )
 image = base_image.add_local_python_source("mcgnn", ignore=package_ignore)
 # Evaluation also needs MineStudio's game engine. Downloading it at build time

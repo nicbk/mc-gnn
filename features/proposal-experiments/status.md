@@ -381,3 +381,63 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     - Experiments 2 and 5 save about 27 and 29 GB at 16.
   - **Spend so far today** (Modal billing report): user $1.64, teammate
     $0.05.
+  - **The CLS stage, second launch: complete** (`modal_proposal.cls`;
+    about $3.45 in all, the stopped A100 attempt included).
+    - Every extraction's re-encoded patches equalled the cache (share 1.0,
+      largest difference 0).
+    - Steps as expected before launch: 136,341, 140,377 and 44,905.
+    - Keys: `b025823e…`, `e438e51e…` and `1b3ec6c9…`.
+  - **Graph tables, all built** (`modal_proposal::tables`):
+
+    | Table | Key | Notes |
+    |---|---|---|
+    | `full+structure` | `57125afe8692e93d` | 460 s; equal to `d0ad0ece` but for the encodings |
+    | `commands+structure` | `b2efcf18b80dc4b8` | |
+    | `commands_json` | `727e67fa8f36aa22` | 1,050 s; longest document 528 tokens |
+    | `full_json` | `f52f9cedf6e48422` | 3,118 s, $0.97; longest document 1,014 tokens |
+
+  - **Two failures found on the paid runs, each fixed and tested before
+    relaunching:**
+    - **Every training died building its policy** (about 4 min each, about
+      $1.20 for three).
+      - PyG's first import happened inside `torch.device("meta")`, where on
+        the images' torch 2.8.0 `torch._dynamo` fails to import. Torch 2.14,
+        used locally, does not.
+      - Fixed (`fabrics._import_fabrics`).
+      - Then the fabric, CLS, live-graph and end-to-end tests were run inside
+        the training image itself, and passed. The slowest end-to-end cases
+        ran out of the container's time on its CPU.
+    - **Experiment 4 crashed in its first validation** (a CUDA illegal
+      memory access, about $2).
+      - 32 windows of documents up to 1,014 tokens in one forward pass
+        overflow a kernel's 32-bit indexing.
+      - Validation now runs in training's micro-batches (`stages.train`,
+        tested to give the same metrics).
+  - **Trained** (`proposal.TRAINED`):
+
+    | Experiment | Best val loss | Wall time | Cost | GPU |
+    |---|---|---|---|---|
+    | 2 | 5.765 | 36 min | $3.70 | H100 |
+    | 5 | 5.758 | 41 min | $4.31 | H200 (Modal's choice for "H100") |
+    | 2a | 5.664 | 29 min | $3.01 | H100 |
+    | 5a | 5.601 | 32 min | $3.29 | H100 |
+
+    - Every run: 10,119 training and 1,390 validation windows; the
+      validation loss falls in every epoch but the last one or two.
+    - Experiment 1: 711 s an epoch (about 2.45 h, about $15).
+    - Experiment 4: relaunched with the validation fix.
+    - Not launched, for the budget: 3, 3a, 4a. Their trainings would pass
+      the user's $50 on the user's workspace.
+  - **Evaluations: blocked on the teammate's workspace.**
+    - Experiments 2 and 5 failed at start-up: Hugging Face refuses DINOv3
+      (`facebook/dinov3-vitl16-pretrain-lvd1689m`, a gated repository) to
+      the token in the teammate's `huggingface` secret (403, "gated repo").
+    - Both apps were stopped; nothing is left running there ($0.38 spent).
+    - Not done without the user, since each moves the user's access into an
+      account the user does not control:
+      - copying the user's token into the teammate's secret;
+      - copying the gated weights to the teammate's Volume.
+    - The fix that needs neither: the teammate accepts DINOv3's terms on
+      Hugging Face with the account whose token is in their Modal secret.
+    - Ready for it: 2, 5, 2a and 5a are copied to the teammate's Volume,
+      with their tables.

@@ -1159,7 +1159,11 @@ def trained_graphs_key(train_key: str) -> str:
     cpu=modal_app.COORD_RES.cpu,
     memory=modal_app.COORD_RES.memory_mb,
     nonpreemptible=modal_app.COORD_RES.nonpreemptible,
-    timeout=E5_EVAL_TIMEOUT + 600,
+    # The coordinator only waits. Its stop also counts the time the evaluation waits for a
+    # GPU, which on 2026-11-03 passed 2 h and stopped three evaluations mid-run. The GPU
+    # container keeps its own E5_EVAL_TIMEOUT from when it starts; waiting here costs about
+    # $0.06 an hour (modal_app.COORD_RES).
+    timeout=E5_EVAL_TIMEOUT + 9 * 3600,
     retries=0,
 )
 def e5_evaluate(

@@ -583,3 +583,12 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     of Qwen's GPU. Stopped by hand, so the respawn could not run beside it.
   - **Respawned 2, 2a, 3, 3a and 5** (calls in evaluation-calls.txt). Each
     resumes from its finished trials; 5 only writes its record.
+- **2026-11-03 17:25 UTC: the resume fix was still not enough.**
+  - 2a's and 3's respawns read their attempt counter as 1: the earlier
+    attempts' starts never reached the Volume. Their respawns began at
+    trial 0 and overwrote 35 and 1 finished trials.
+  - Fixed: an evaluation now always resumes. Its directory is keyed by
+    every input, and a finished one returns its record without running.
+    Redeployed before 3a's new attempt started; 2's resumed correctly (40
+    trials kept).
+  - 2a is rerunning all 60 trials (about $6 more).

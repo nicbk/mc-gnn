@@ -484,3 +484,19 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     - The user authorized training 3 and 3a (user's workspace) and
       evaluating them on the teammate's, and raised the teammate limit to
       $50. Trainings launched 13:15 UTC (keys `3ade494b…`, `781230a4…`).
+  - **2026-11-03, 13:05–14:10 UTC:**
+    - **The evaluations of 4, 5a and 2 stopped mid-run, about 13:05.** The
+      cloud session's container was reclaimed, and with it went the local
+      `modal run --detach` clients. 4 had 46 of 60 trials.
+    - **Fix:** `scripts/spawn_evaluations.py` spawns the same `e5_evaluate`
+      calls on the deployed app (`modal deploy`), which outlives the
+      launcher. Each run resumes from the trials finished before (same
+      key).
+    - All seven evaluations (2, 2a, 3, 3a, 4, 5, 5a) are spawned there.
+      They were waiting for L4 capacity at 14:10.
+    - **Trained:**
+      - 3: val 5.768, $3.41;
+      - 3a: val 5.649, $3.06.
+      - Both have 10,119 / 1,390 windows and are copied to the teammate's
+        Volume.
+    - **Spend:** user $57.86 (training is over); teammate $8.70.

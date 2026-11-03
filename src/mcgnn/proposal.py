@@ -98,6 +98,10 @@ TRAINED: dict[str, str] = {
 EVALUATED: dict[str, tuple[str, str]] = {
     # sheep 7/30 (6 by tick 300), zombie 26/30 (15 by 300); $0.81, no Qwen
     "1": ("nicbk", "67e282cd291fa4e398db3fdb95933ebaa75b1c585333e87ee59083400f8e604f"),
+    # sheep 14/30 (11 by 300), zombie 21/30 (13 by 300); second attempt (the first's trials lost)
+    "4": ("koa-lanakila-chang", "5d85ea3c32a747f054c27dbb305a24b9f8e170dced2a805cf0f97c898bcfb6b6"),
+    # sheep 12/30 (12 by 300), zombie 16/30 (11 by 300); second attempt (the first's trials lost)
+    "5a": ("koa-lanakila-chang", "7b13d3a0c6d6307107ebf276f7d794d8f82bcb0dceede53783594f1dd249cbb8"),
 }
 
 

@@ -547,3 +547,22 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     have waited for an L4 since 13:46: only two evaluations have run at once
     on the teammate's workspace all day.
   - **Spend:** teammate $13.05.
+- **2026-11-03 16:03 UTC (hourly check): 4 and 5a evaluated** (teammate's
+  workspace, L4 + Qwen; `proposal.EVALUATED`).
+
+  | Exp | Sheep (600 / by 300) | Zombie (600 / by 300) | Deaths (zombie trials) |
+  |---|---|---|---|
+  | 1 (patches, no Qwen) | 7/30 / 6 | 26/30 / 15 | 1 |
+  | 4 (JSON) | 14/30 / 11 | 21/30 / 13 | 8 |
+  | 5a (structure, commands) | 12/30 / 12 | 16/30 / 11 | 11 |
+
+  - Each success equals the game's kill statistic for the target, in all
+    60 trials of each run (the last `world.jsonl` entry per trial). No
+    trial errored; Qwen's ticks had 0 errors.
+  - Wilson 95%: 4 sheep 0.30–0.64, zombie 0.52–0.83; 5a sheep 0.25–0.58,
+    zombie 0.36–0.70.
+  - The records' `cost_usd_est` (4: $11.06, 5a: $9.71) counts from the
+    first attempt's start, waiting included, so it overstates. The
+    teammate's billed total for the day is $20.73.
+  - Now running: 2 (4/60), 2a (2/60), 5 (26/60). 3a has started; 3 is
+    queued.

@@ -343,3 +343,41 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
       stage has run would remove this.
     - **The training sign flips draw from torch's global generator, as
       dropout does.** The run is still deterministic for its seed.
+
+- **2026-11-03, night (the user's go-ahead: "go ahead with all the stages";
+  up to $50 on the user's workspace and $40 on the teammate's; a run in
+  progress may pass its threshold, but no new run starts past it):**
+  - **Images pinned** (`locks/`, commit `b229c2d`).
+    - Each image's last layer installs `pip freeze` of the user's cached
+      image.
+    - The user's images rebuilt with identical packages (203 and 204).
+    - The teammate's image now has all 203 at the same versions, plus 6
+      unrelated extras (httpx, uv and similar).
+  - **The teammate's workspace:** Qwen3.5-9B fetched (19.3 GB, $0.005); both
+    images built.
+  - **The CLS stage, first launch: the alignment check stopped it.**
+    - The two A100 extractions re-encoded exactly (share 1.0, largest
+      difference 0) and finished: `e438e51e…` (kill supplement) and
+      `1b3ec6c9…` (windows).
+    - Every shard of the gate clips (`b9ddf4c6…`) matched on about 76% of
+      values (largest difference 19–25). Each stopped at its 4th batch.
+    - The cause: that extraction ran on an L4. Its shards' recorded costs fit
+      the L4's rate, not the A100's; the L4 was the shards' GPU until
+      2026-10-12. bfloat16 numerics differ between GPU types.
+    - Fix (`09fa425`, `modal_proposal.EXTRACTION_GPUS`): each extraction's CLS
+      runs on its own extraction's GPU type. Relaunched for the gate clips on
+      L4s.
+  - **Graph tables** (`modal_proposal::tables`, all at once):
+    - `none` `f50218162dd2b630` (0 texts);
+    - `full_phrases` `c4111438658f58f4` (15,112 texts, 33 nodes a tick at
+      most);
+    - the JSON and structure tables were waiting for L4 capacity ("waiting
+      to be scheduled on a GPU_L4 worker").
+  - **Micro-batches** (`modal_e5.E5_MICRO_BATCH`, an agent's choice; the
+    gradient is unchanged).
+    - On the CPU, experiment 1's fabric saves about 105 GB of activations
+      per 16 windows, more than an H100 holds. It now runs 4 windows per
+      forward pass, and the JSON arms 8.
+    - Experiments 2 and 5 save about 27 and 29 GB at 16.
+  - **Spend so far today** (Modal billing report): user $1.64, teammate
+    $0.05.

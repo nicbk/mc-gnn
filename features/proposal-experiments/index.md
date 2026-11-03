@@ -35,6 +35,7 @@ transformer and the action head and gives the head one vector per step.
 | 4a | `gps_json` | `commands_json` | 4 with the command nodes only |
 | 5 | `gps_structure` | `full` | 2's graph transformer told the graph's structure (local message passing, structural encodings, attention biases) |
 | 5a | `gps_structure` | `commands` | 5 with the command nodes only |
+| 6 | `tconv_temporal` | `full` | a graph transformer along Qwen's edges with no base transformer and no vision skip, over the current graph and the previous three (section "Experiment 6") |
 
 Experiments 2 and 5 read the same tokens with the same kind of rounds; 5 adds
 the structure. That is the contrast the proposal's hypothesis 2 asks about
@@ -279,6 +280,93 @@ user confirms it.
      position, in place of the learned token;
    - it is stored in the patches' int8 format, and quantised the same way
      live.
+
+## Experiment 6 (decided 2026-11-03, after the results of 1–5)
+
+**Why:** in every arm so far the agent attacks any mob it sees, and cannot
+turn back to a mob that has left the view (the user, from the rollout
+videos). The hypothesis: the graph holds information the arms do not use,
+because vision reaches the action without passing through it. Experiment 6
+forces vision through Qwen's graph and links each graph to the previous
+ones. The architecture and the graph change together, for budget (user:
+"ideally we would change one at a time"), so a difference from 1–5 cannot be
+attributed to either alone.
+
+**Decisions (user, 2026-11-03):**
+
+| Decision | Where it is implemented |
+|---|---|
+| PyG's `TransformerConv` along Qwen's edges (as E5's arm B), parameter-matched to the other experiments | `fabrics.temporal.TemporalGraphFabric` |
+| No base transformer: the DINOv3 patches and CLS go straight into the graph, so the action does not start from a summary of the screen and the patches are not mixed with each other first | `mcgnn.policy` (`NO_ROUTER_ARMS`) |
+| No patch → action edge. Patches reach the action only through Qwen's graph | `TemporalGraphFabric` |
+| If the patches have no path to the action (Qwen linked vision to nothing), they feed the graph's task node | `TemporalGraphFabric` |
+| Only if the graph has no task node: a task node from the task string, linked to the action (the last-case backup) | `TemporalGraphFabric`; the string is `graphs.annotate.task_sentence`, what Qwen is told |
+| The current graph and the previous three. A node has a temporal edge to the same node in the next graph, and each graph's action node to the next graph's | `TemporalGraphFabric` |
+| Option B, recurrent: a step reads the previous graph's **final** node states, computed earlier in the same window, so its past arrives in one hop and 4 rounds suffice | `TemporalGraphFabric` |
+| 4 rounds, as every other arm | `modal_e5.E5_GRAPH_LAYERS` |
+| Edge features enter the attention as TransformerConv does: added to the key and to the value; no edge tokens | PyG's `TransformerConv` |
+| The temporal stack over the 16 steps' action outputs and the heads are unchanged | `mcgnn.policy` |
+| Everything else as experiments 1–5: data, sampler, recipe, seed 0, the `full` view's graph table, Qwen, the evaluation | `proposal.EXPERIMENTS["6"]` |
+
+**The agent's interpretations, awaiting the user's review:**
+
+1. **Which past graph.** Step *t* links to step *t − 5*: Qwen answers every
+   5 steps, so that step holds the previous graph. Its states already hold
+   *t − 10* and *t − 15* in turn. A step with fewer than 5 steps before it in
+   the window has no past graph. Evaluation recomputes the 16-step window
+   every step (`evaluation.agent`), so it sees the same.
+2. **The same node:** the same kind (belief or command), type word and text.
+   A node links to every node of the previous graph that matches it.
+3. **The CLS token** is one more source beside the 576 patches. It goes
+   wherever the patches go (Qwen's vision links, the task-node fallback),
+   with a learned edge vector in place of a screen position; it does not
+   follow slot links.
+4. **The action node** starts from a learned vector. TransformerConv's
+   `root_weight` stays on: the action's own state then carries only what
+   reached it through the graph.
+5. **Temporal edge features:** one learned vector per kind (node → next
+   node, action → next action).
+6. **The backup task node:** `text_proj(the task sentence's vector)` plus a
+   learned vector; its edges to and from the patches and to the action have
+   learned vectors. Its vector is embedded as an evaluation embeds a new
+   string (`text_embedding.TextVectors`).
+7. **Parameter matching:** the whole policy's count matches experiments
+   2–5's (about 60.50M). The base transformer's parameters move into the
+   fabric's feed-forward width.
+8. **The readout fallback stays** (`graphs.assemble`: a node with no path to
+   the action gets its own edge to it). So a node Qwen links to vision but
+   to nothing else reaches the action in two hops. Not decided; the user
+   asked about it on 2026-11-03 and it is unchanged pending an answer.
+
+9. **Several task nodes:** unrouted patches feed every task node of the
+   graph. **Backup task nodes have no temporal links** (they are rebuilt from
+   the same sentence each step).
+10. **Dropout** (the policy's, 0.1, as experiments 1–5's fabrics) on each
+    round's conv output and feed-forward output.
+11. **The learned vectors** (the action's start, the CLS and fallback edge
+    vectors, the backup's, the temporal edges') start at small random values
+    (std 0.02, as the policy's learned positions), not zero: a zero input gives
+    the weights it meets no gradient.
+
+**Found while building (2026-11-03), raised with the user, not changed:** a
+`TransformerConv` attends over a node's incoming edges of one relation, and a
+softmax over a single edge is always 1. Every action node has exactly one past
+action, so the `past_action → action` relation's query and key weights (about
+1.05M parameters per round, 4.2M in all, 7% of the policy) never get a
+gradient. The same holds for `past_qwen → qwen` wherever a label occurs once
+in the previous graph. The value, edge and root weights of both relations are
+used. `tests/test_temporal_fabric.py` asserts exactly this set and no other.
+
+**Measured locally (2026-11-03, CPU, the trained size, a median-sized graph):**
+the fabric saves 4.4 GB of activations per 2 windows (arm B: 4.8 GB), so the
+default micro-batch of 16 windows fits an H100 as arm B's did; its forward and
+backward take about two thirds of arm B's time. The policy has 60,501,562
+parameters (experiment 2: 60,500,038). A small policy overfits one batch
+(loss 14.3 → 0.14 in 300 steps; chance 13.9).
+
+**Not decided by anyone (data-shaping, awaiting review):** the commands in
+the training graphs are still written from the next second's footage (as in
+every arm), and no command dropout is used.
 
 ## Budget
 

@@ -51,7 +51,13 @@ class GraphBatch:
       be millions of rows per batch;
     - ``slot_index`` ``(2, S)`` patch → qwen (a slot's patches);
     - ``qa_index`` ``(2, A)`` qwen → action, ``qa_type`` ``(A,)``;
-    - ``has_graph`` ``(G,)`` bool: the step held a graph.
+    - ``has_graph`` ``(G,)`` bool: the step held a graph;
+    - ``qwen_is_task`` ``(Q,)`` bool: the node's type word is "task" (experiment 6
+      sends unrouted patches to the task node, ``fabrics.temporal``);
+    - ``task_text`` ``(G, TEXT_DIM)`` float32 or None: the vector of each step's
+      task sentence, as Qwen is told it (``graphs.annotate.task_sentence``). Set by
+      the caller, not by ``collate``, which does not know the task; only
+      experiment 6 reads it (its backup task node).
 
     For the proposal's fabrics (``mcgnn.fabrics``), which read every edge as a token:
 
@@ -93,6 +99,8 @@ class GraphBatch:
     enc_distance: npt.NDArray[np.int8] | None = None
     enc_direction: npt.NDArray[np.int8] | None = None
     enc_path: npt.NDArray[np.int16] | None = None
+    qwen_is_task: npt.NDArray[np.bool_] | None = None
+    task_text: npt.NDArray[np.float32] | None = None
 
 
 def collate(table: GraphTable, ticks: Int) -> GraphBatch:
@@ -136,10 +144,12 @@ def collate(table: GraphTable, ticks: Int) -> GraphBatch:
             return np.concatenate(parts[key], axis=-1).astype(np.int64)
         return np.zeros((rows, 0) if rows else (0,), dtype=np.int64)
 
+    qwen_type = cat("qwen_type")
+    task_word = table.texts.index("task") if "task" in table.texts else -1
     return GraphBatch(
         n_graphs=len(flat),
         qwen_text=cat("qwen_text"),
-        qwen_type=cat("qwen_type"),
+        qwen_type=qwen_type,
         qwen_kind=cat("qwen_kind"),
         qwen_graph=cat("qwen_graph"),
         qwen_row=cat("qwen_row"),
@@ -154,6 +164,7 @@ def collate(table: GraphTable, ticks: Int) -> GraphBatch:
         slot_link=cat("slot_link"),
         slot_patch_link=cat("slot_patch_link"),
         **(_stacked_encodings(parts) if table.structure else {}),
+        qwen_is_task=qwen_type == task_word,
     )
 
 

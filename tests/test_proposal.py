@@ -12,8 +12,12 @@ from mcgnn.qwen_fusion import QWEN_ARMS
 
 
 def test_the_table_holds_the_experiments_the_user_chose():
-    """Experiments 1-5 and their (a) ablations; no (b) ablation (user, 2026-11-03)."""
-    assert list(proposal.EXPERIMENTS) == ["1", "2", "2a", "3", "3a", "4", "4a", "5", "5a"]
+    """Experiments 1-5 and their (a) ablations; no (b) ablation (user, 2026-11-03); then
+    experiment 6, decided after their results (user, 2026-11-03)."""
+    assert list(proposal.EXPERIMENTS) == ["1", "2", "2a", "3", "3a", "4", "4a", "5", "5a", "6"]
+    assert (proposal.EXPERIMENTS["6"].arm, proposal.EXPERIMENTS["6"].view) == (
+        "tconv_temporal", "full",
+    )  # fmt: skip
     for e in proposal.EXPERIMENTS.values():
         assert e.arm in QWEN_ARMS
         assert e.view in GRAPH_VIEWS

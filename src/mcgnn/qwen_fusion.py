@@ -70,7 +70,13 @@ E5_ARMS = ("qwen_dense", "qwen_transformer", "qwen_gcn")
 # The proposal's arms (features/proposal-experiments/index.md), built on PyTorch Geometric's
 # GPSConv by ``mcgnn.fabrics`` (``build_fusion``). Every arm in ``QWEN_ARMS`` reads a graph
 # table through the same training and evaluation pipeline (the patch arm an empty one).
-FABRIC_ARMS = ("gps_patches", "gps_graph", "gps_json", "gps_structure")
+FABRIC_ARMS = ("gps_patches", "gps_graph", "gps_json", "gps_structure", "tconv_temporal")
+# Arms with no base transformer in front (experiment 6): the policy hands them the projected
+# patches and CLS and the window's length (``mcgnn.policy``).
+NO_ROUTER_ARMS = ("tconv_temporal",)
+# Arms that read each step's task sentence (``QwenGraph.task_text``): experiment 6's backup
+# task node, for a step whose graph has no task node. Training and evaluation both attach it.
+TASK_TEXT_ARMS = ("tconv_temporal",)
 QWEN_ARMS = E5_ARMS + FABRIC_ARMS
 N_KINDS = 2  # belief, command (graphs.tensors.NODE_KINDS)
 RELATIONS = (
@@ -103,6 +109,13 @@ class QwenGraph:
     qa_type: torch.Tensor  # (A, TEXT_DIM)
     # The proposal's fabrics only (``mcgnn.fabrics.inputs``); E5's arms do not read it.
     fabric: FabricInputs | None = None
+    # Experiment 6 only (``fabrics.temporal``): each node's text and type-word indices
+    # (``GraphTable.texts``; the same string has the same index across a batch's steps), and
+    # whether its type word is "task"; per graph, the task sentence's vector (or None).
+    text_id: torch.Tensor | None = None  # (Q,) int64
+    type_id: torch.Tensor | None = None  # (Q,) int64
+    is_task: torch.Tensor | None = None  # (Q,) bool
+    task_text: torch.Tensor | None = None  # (G, TEXT_DIM)
 
     def graphs(self, first: int, stop: int, patches: int = PATCHES) -> QwenGraph:
         """Graphs ``first … stop - 1`` only, renumbered from 0 (a micro-batch's steps).
@@ -110,29 +123,62 @@ class QwenGraph:
         Nodes and edges of other graphs are dropped; every index is shifted so
         graph ``first`` becomes graph 0, as ``collate`` would have numbered it.
         """
-        keep = (self.graph >= first) & (self.graph < stop)  # (Q,)
+        ids = torch.arange(first, stop, device=self.graph.device)
+        return self.select(ids, patches, contiguous=(first, stop))
+
+    def select(
+        self, ids: torch.Tensor, patches: int = PATCHES, contiguous: tuple[int, int] | None = None
+    ) -> QwenGraph:
+        """Graphs ``ids`` only (``(K,)`` int64, distinct), renumbered: ``ids[k]`` becomes ``k``.
+
+        Nodes keep their relative order. ``contiguous``: ``(first, stop)`` when
+        ``ids`` is that range, which experiment 5's per-graph encodings need
+        (they are sliced by range); other selections refuse a table with them.
+        """
+        dev = self.graph.device
+        ends = [ids, self.graph, self.qa_index[1], self.slot_index[0] // patches]
+        n_graphs = 1 + max((int(t.max()) for t in ends if t.numel()), default=-1)
+        new_graph = torch.full((max(n_graphs, 1),), -1, dtype=torch.long, device=dev)
+        new_graph[ids] = torch.arange(len(ids), device=dev)
+        keep = new_graph[self.graph] >= 0  # (Q,)
         new_id = torch.cumsum(keep.long(), 0) - 1  # a kept node's new index
         qq = keep[self.qq_index[0]]  # both ends share a graph
         vision = keep[self.vision_node]
         slot = keep[self.slot_index[1]]
         qa = keep[self.qa_index[0]]
+        slot_patch = self.slot_index[0, slot]
+        fabric = None
+        if self.fabric is not None:
+            if self.fabric.encodings is not None and contiguous is None:
+                raise ValueError("graphs with encodings can only be sliced by a range")
+            first, stop = contiguous if contiguous is not None else (0, 0)
+            fabric = self.fabric.graphs(first, stop, keep, new_id, slot)
+
+        def nodes(t: torch.Tensor | None) -> torch.Tensor | None:
+            return None if t is None else t[keep]
+
         return QwenGraph(
             text=self.text[keep],
             type=self.type[keep],
             kind=self.kind[keep],
-            graph=self.graph[keep] - first,
+            graph=new_graph[self.graph[keep]],
             qq_index=new_id[self.qq_index[:, qq]],
             qq_type=self.qq_type[qq],
             vision_node=new_id[self.vision_node[vision]],
             vision_type=self.vision_type[vision],
             slot_index=torch.stack(
-                [self.slot_index[0, slot] - first * patches, new_id[self.slot_index[1, slot]]]
+                [
+                    new_graph[slot_patch // patches] * patches + slot_patch % patches,
+                    new_id[self.slot_index[1, slot]],
+                ]
             ),
-            qa_index=torch.stack([new_id[self.qa_index[0, qa]], self.qa_index[1, qa] - first]),
+            qa_index=torch.stack([new_id[self.qa_index[0, qa]], new_graph[self.qa_index[1, qa]]]),
             qa_type=self.qa_type[qa],
-            fabric=self.fabric.graphs(first, stop, keep, new_id, slot)
-            if self.fabric is not None
-            else None,
+            fabric=fabric,
+            text_id=nodes(self.text_id),
+            type_id=nodes(self.type_id),
+            is_task=nodes(self.is_task),
+            task_text=None if self.task_text is None else self.task_text[ids],
         )
 
 
@@ -178,17 +224,21 @@ def matched_ffn_width(d: int, heads: int, layers: int) -> int:
     return 2 * d + max(0, round((b - a) / per_unit))
 
 
-def build_fusion(d: int, heads: int, layers: int, arm: str, dropout: float = 0.0) -> nn.Module:
+def build_fusion(
+    d: int, heads: int, layers: int, arm: str, dropout: float = 0.0, extra: int = 0
+) -> nn.Module:
     """The module of ``arm`` (any of ``QWEN_ARMS``), called ``module(patches, summary, graph)``.
 
     E5's arms are ``QwenGraphFusion`` (no dropout, as trained); the proposal's
-    are ``mcgnn.fabrics`` modules, with the base transformer's ``dropout``.
+    are ``mcgnn.fabrics`` modules, with the base transformer's ``dropout``. An arm
+    in ``NO_ROUTER_ARMS`` is called ``module(patches, cls, graph, steps)`` and is
+    given the absent base transformer's parameter count as ``extra``.
     """
     if arm in E5_ARMS:
         return QwenGraphFusion(d, heads, layers, arm)
     from mcgnn.fabrics import build_fabric
 
-    return build_fabric(d, heads, layers, arm, dropout)
+    return build_fabric(d, heads, layers, arm, dropout, extra)
 
 
 class QwenGraphFusion(nn.Module):
@@ -387,4 +437,8 @@ def to_device(
         qa_index=ids(batch.qa_index),
         qa_type=texts[ids(batch.qa_type)].float(),
         fabric=FabricInputs.from_batch(batch, dev),
+        text_id=ids(batch.qwen_text),
+        type_id=ids(batch.qwen_type),
+        is_task=None if batch.qwen_is_task is None else ids(batch.qwen_is_task),
+        task_text=None if batch.task_text is None else ids(batch.task_text).float(),
     )

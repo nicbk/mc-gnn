@@ -53,11 +53,11 @@ from mcgnn.data_card import data_card
 from mcgnn.features.quantize import dequantize
 from mcgnn.objectives import BCCounts, CameraLookup, bc_terms, eval_sums
 from mcgnn.policy import Policy, PolicyConfig
-from mcgnn.qwen_fusion import QWEN_ARMS, QwenGraph, to_device
+from mcgnn.qwen_fusion import QWEN_ARMS, TASK_TEXT_ARMS, QwenGraph, to_device
 from mcgnn.targets import batch as target_batch
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
 
     from mcgnn.configs.train import TrainConfig
@@ -86,6 +86,9 @@ class Shards:
     # table row each step reads (-1: no graph).
     graph_table: GraphTable | None = None
     graph_tick: list[npt.NDArray[np.int64]] | None = None
+    # Experiment 6 (``qwen_fusion.TASK_TEXT_ARMS``): per clip, its task sentence's vector
+    # ``(N_clips, TEXT_DIM)`` float32 (``add_task_text``).
+    graph_task_text: npt.NDArray[np.float32] | None = None
     # The proposal's runs: per shard DINOv3's CLS token of every step, in the patches' int8
     # format with one token, (N_steps, 1, D) and (N_steps, 1) scales (stages.cls_extract).
     # A batch puts it before the patches, as token 0 (``_gather``).
@@ -113,6 +116,22 @@ def add_graphs(data: Shards, table: GraphTable, period: int) -> npt.NDArray[np.b
         annotated[clip] = True
     data.graph_table, data.graph_tick = table, ticks
     return annotated
+
+
+def add_task_text(data: Shards, texts: Sequence[str], vectors: npt.NDArray[Any]) -> None:
+    """Give every clip its task sentence's vector, in place (experiment 6's backup task node).
+
+    The sentence is what Qwen is told (``graphs.annotate.task_sentence``). Its
+    vector comes as an evaluation's would (``text_embedding.TextVectors``): the
+    table's stored vector if the table holds the string, else embedded with the
+    same recipe and rounded to float16. ``texts``, ``vectors``: the graph table's.
+    """
+    from mcgnn.graphs.annotate import task_sentence
+    from mcgnn.text_embedding import TextVectors, embed
+
+    sentences = sorted({task_sentence(e) for e in data.events})
+    by_sentence = dict(zip(sentences, TextVectors(texts, vectors, embed)(sentences), strict=True))
+    data.graph_task_text = np.stack([by_sentence[task_sentence(e)] for e in data.events])
 
 
 def add_instructions(data: Shards, period: int, actions: bool = False) -> None:
@@ -320,6 +339,8 @@ def _gather(
             ]
         )  # (B, W) table rows
         graph["graph"] = collate(data.graph_table, steps)
+        if data.graph_task_text is not None:  # one row per step, in (window, step) order
+            graph["graph"].task_text = np.repeat(data.graph_task_text[clips], width, axis=0)
     return {
         **graph,
         **targets,
@@ -601,7 +622,10 @@ def run(
             raise ValueError(f"graph table holds the {table.view!r} view, the arm reads "
                              f"{cfg.graph_view!r}")  # fmt: skip
         usable = add_graphs(data, table, period)
-        texts = torch.from_numpy(np.load(graphs[1]).astype(np.float32)).to(device)
+        stored = np.load(graphs[1])
+        if cfg.fusion in TASK_TEXT_ARMS:
+            add_task_text(data, table.texts, stored)
+        texts = torch.from_numpy(stored.astype(np.float32)).to(device)
         if is_json(table.view):
             # One vector per token occurrence (graphs.json_vectors), beside the table:
             # about 35 GB for the full view, kept in float16 on the CPU and gathered

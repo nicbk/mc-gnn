@@ -62,6 +62,13 @@ EXPERIMENTS = {
         "structural encodings, attention biases)",
     ),
     "5a": Experiment("gps_structure", "commands", "experiment 5 with the command nodes only"),
+    # Decided after 1-5's results (user, 2026-11-03; index.md, "Experiment 6").
+    "6": Experiment(
+        "tconv_temporal", "full",
+        "a graph transformer along Qwen's edges with no base transformer and no vision skip: "
+        "the patches reach the action only through Qwen's graph, which is linked to the "
+        "previous three",
+    ),
 }  # fmt: skip
 
 SEED = 0  # one training seed per experiment, as in E5
@@ -101,7 +108,10 @@ EVALUATED: dict[str, tuple[str, str]] = {
     # sheep 14/30 (11 by 300), zombie 21/30 (13 by 300); second attempt (the first's trials lost)
     "4": ("koa-lanakila-chang", "5d85ea3c32a747f054c27dbb305a24b9f8e170dced2a805cf0f97c898bcfb6b6"),
     # sheep 12/30 (12 by 300), zombie 16/30 (11 by 300); second attempt (the first's trials lost)
-    "5a": ("koa-lanakila-chang", "7b13d3a0c6d6307107ebf276f7d794d8f82bcb0dceede53783594f1dd249cbb8"),
+    "5a": (
+        "koa-lanakila-chang",
+        "7b13d3a0c6d6307107ebf276f7d794d8f82bcb0dceede53783594f1dd249cbb8",
+    ),
     # sheep 13/30 (13 by 300), zombie 14/30 (10 by 300); resumed from 40 finished trials
     "2": ("koa-lanakila-chang", "06ed9295d204481eba3e3a7e07006221f871363d06b6b37e113fbdeccb2a770d"),
     # sheep 12/30 (11 by 300), zombie 14/30 (11 by 300); record written on its respawn

@@ -90,11 +90,16 @@ class LiveGraphs:
         self.calls = 0  # ticks answered (one per due slot)
         self.seconds = 0.0  # wall time inside ``answer``
         self.tick_errors = 0  # ticks kept as invalid after a defect (``LiveEpisode.record``)
+        # Experiment 6 (``qwen_fusion.TASK_TEXT_ARMS``): attach each step's task sentence vector
+        # to the graphs (its backup task node). Set by the agent from the checkpoint's arm.
+        self.task_text = False
+        self._task: dict[int, str] = {}  # per slot: the task sentence Qwen is told
 
     def start(self, slot: int, event_key: str, episode_id: str) -> None:
         """A new episode in ``slot``: Qwen starts from the first memory."""
+        self._task[slot] = task_sentence(event_key)
         self.episodes[slot] = LiveEpisode(
-            episode_id, task_sentence(event_key), self.period, self.history_ticks,
+            episode_id, self._task[slot], self.period, self.history_ticks,
             view=self.view, structure=self.structure,
         )  # fmt: skip
         self._texts.pop(slot, None)
@@ -158,7 +163,10 @@ class LiveGraphs:
             parts = self._node_vectors[slot]
             rows = np.concatenate(parts) if parts else np.zeros((0, TEXT_DIM), np.float16)
             node_vectors = torch.from_numpy(rows)
-        return to_device(collate(episode.table, ticks[None]), self._texts[slot], node_vectors)
+        batch = collate(episode.table, ticks[None])
+        if self.task_text:  # the same vector as training's (``stages.train.add_task_text``)
+            batch.task_text = np.repeat(self.vectors([self._task[slot]]), len(ticks), axis=0)
+        return to_device(batch, self._texts[slot], node_vectors)
 
     def log(self, slot: int) -> dict[str, Any]:
         """The slot's held tick (its row's step) and whether a graph is held, for the step log."""

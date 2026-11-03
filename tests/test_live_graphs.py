@@ -242,7 +242,7 @@ def test_agent_reads_the_held_graph_as_training_would(tmp_path: Path, monkeypatc
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("arm", ["qwen_gcn", "gps_structure"])
+@pytest.mark.parametrize("arm", ["qwen_gcn", "gps_structure", "tconv_temporal"])
 def test_evaluation_steps_slots_in_lockstep_and_logs_every_tick(tmp_path: Path, monkeypatch, arm):
     """The coordinator end to end with fake workers (no simulator): Qwen's ticks of slots
     that overlap are answered in one batch, every trial's ticks are logged, each tick
@@ -262,8 +262,10 @@ def test_evaluation_steps_slots_in_lockstep_and_logs_every_tick(tmp_path: Path, 
     from mcgnn.policy import Policy, PolicyConfig
     from mcgnn.stages import evaluate
 
-    # E5's arm C, and experiment 5's fabric, which reads the CLS token and its structure.
-    fabric = arm == "gps_structure"
+    # E5's arm C; experiment 5's fabric, which reads the CLS token and its structure; and
+    # experiment 6's, which reads the CLS with no base transformer, and the task sentence.
+    fabric = arm in ("gps_structure", "tconv_temporal")
+    structure = arm == "gps_structure"
     cfg = PolicyConfig(n_tasks=1, feature_dim=8, d_model=16, heads=2, fusion=arm,
                        cls_token=fabric)  # fmt: skip
     torch.save({"policy": Policy(cfg).state_dict(), "config": asdict(cfg), "vocab": ["<none>"],
@@ -282,8 +284,8 @@ def test_evaluation_steps_slots_in_lockstep_and_logs_every_tick(tmp_path: Path, 
 
     graphs = tmp_path / "graphs"
     graphs.mkdir()
-    table = build([], structure=fabric)
-    if fabric:  # PyG's transforms import on first use; not while the slots' timing is measured
+    table = build([], structure=structure)
+    if structure:  # PyG's transforms import on first use; not while the slots' timing is measured
         from mcgnn.graphs.structure import encode
 
         encode(0, np.zeros((0, 2), dtype=np.int64))
@@ -385,6 +387,30 @@ def test_an_episode_with_no_graph_yet_still_gives_the_policy_an_input():
     graph = live.graph(0, 16)
     assert graph.text.shape == (0, DIM)
     assert episode.graph_ticks(16).tolist() == [-1]
+
+
+def test_experiment_6_reads_the_task_sentence_as_training_embeds_it():
+    """The backup task node's text (user, 2026-11-03): each step's graph carries the vector of
+    the sentence Qwen is told, from the same ``TextVectors`` training uses
+    (``stages.train.add_task_text``); other arms' graphs carry none."""
+    import torch
+
+    from mcgnn.evaluation.live_graphs import LiveGraphs
+    from mcgnn.graphs.annotate import task_sentence
+    from mcgnn.text_embedding import DIM, TextVectors
+
+    sentence = task_sentence("kill_entity:sheep")
+    stored = np.full((1, DIM), 0.5, dtype=np.float16)
+    # Qwen's node texts are new strings (embedded as ones); the sentence is stored.
+    vectors = TextVectors([sentence], stored, embedder=lambda t: np.ones((len(t), DIM)))
+    live = LiveGraphs(lambda i: answer_tick(_Engine(), i), vectors, 5, torch.device("cpu"))
+    live.start(0, "kill_entity:sheep", "e")
+    live.observe({0: _frame()}, {0: False})
+    assert live.graph(0, 16).task_text is None
+    live.task_text = True
+    graph = live.graph(0, 16)
+    assert graph.task_text is not None
+    assert torch.equal(graph.task_text, torch.full((1, DIM), 0.5))
 
 
 def test_a_tick_that_cannot_be_stored_is_kept_as_invalid_not_raised(monkeypatch):

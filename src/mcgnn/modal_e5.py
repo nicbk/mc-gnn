@@ -781,6 +781,8 @@ E5_GRAPH_LAYERS = {"qwen_dense": 4, "qwen_transformer": 4, "qwen_gcn": 4}
 # The proposal's fabrics (mcgnn.fabrics; features/proposal-experiments/index.md): 4 rounds
 # each, as E5's arms.
 E5_GRAPH_LAYERS |= {"gps_patches": 4, "gps_graph": 4, "gps_json": 4, "gps_structure": 4}
+# Experiment 6: 4 rounds as every other arm (user, 2026-11-03; its past arrives in one hop).
+E5_GRAPH_LAYERS["tconv_temporal"] = 4
 # The graph tables of the structure tests' views (graphs.views; user, 2026-10-15), built from
 # stage 3's annotation (the same rows as E5_GRAPHS) by ``e5_train`` on first need. Listed
 # here once built (status.md), so evaluation reads the table its arm was trained on.

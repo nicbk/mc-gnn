@@ -193,6 +193,7 @@ ARMS_AND_VIEWS = [
     ("gps_patches", "none"), ("gps_graph", "full"), ("gps_graph", "commands"),
     ("gps_graph", "full_phrases"), ("gps_graph", "phrases"), ("gps_json", "full_json"),
     ("gps_json", "commands_json"), ("gps_structure", "full"), ("gps_structure", "commands"),
+    ("tconv_temporal", "full"),
 ]  # fmt: skip
 
 
@@ -213,11 +214,21 @@ def _cls(tmp_path: Path, feats: Path) -> Path:
 @pytest.mark.slow
 @pytest.mark.parametrize(("arm", "view"), ARMS_AND_VIEWS)
 def test_e5_arms_train_on_annotated_clips_only_without_a_task_token(
-    tmp_path: Path, arm: str, view: str
+    tmp_path: Path, arm: str, view: str, monkeypatch: pytest.MonkeyPatch
 ):
     pytest.importorskip("minestudio", exc_type=ImportError)
     import mcgnn.stages.train as stage
+    import mcgnn.text_embedding
     from mcgnn.graphs.assemble import PATCHES
+    from mcgnn.qwen_fusion import FABRIC_ARMS, TASK_TEXT_ARMS
+
+    embedded: list[str] = []
+
+    def fake_embed(texts):  # experiment 6's task sentences, without loading the model
+        embedded.extend(texts)
+        return np.random.default_rng(len(texts)).standard_normal((len(texts), 1024))
+
+    monkeypatch.setattr(mcgnn.text_embedding, "embed", fake_embed)
 
     feats = tmp_path / "extract"
     write_shards(feats, tokens=PATCHES)  # the real patch grid: Qwen's slot links index it
@@ -231,9 +242,11 @@ def test_e5_arms_train_on_annotated_clips_only_without_a_task_token(
     data = stage.load([(feats, feats)])
     graphs = _graphs(tmp_path, data.clip_ids, unannotated=data.clip_ids[0], view=view,
                      structure=arm == "gps_structure")  # fmt: skip
-    fabric = arm.startswith("gps_")
+    fabric = arm in FABRIC_ARMS
+    # Experiment 6 links step t to step t - 5: a window of 8 steps has some such links.
+    window = 8 if arm in TASK_TEXT_ARMS else 4
     cfg = TrainConfig(
-        epochs=1, batch_size=2, micro_batch=1, warmup_steps=1, window_steps=4, fusion=arm,
+        epochs=1, batch_size=2, micro_batch=1, warmup_steps=1, window_steps=window, fusion=arm,
         exclude_events=(held,), graph_layers=4, graph_view=view, cls_token=fabric,
     )  # fmt: skip
     out = tmp_path / "train"
@@ -241,6 +254,12 @@ def test_e5_arms_train_on_annotated_clips_only_without_a_task_token(
     metrics = stage.run(cfg, [(feats, feats)], out, torch.device("cpu"), graphs=graphs,
                         cls_dirs=[_cls(tmp_path, feats)] if fabric else None)  # fmt: skip
     assert np.isfinite(metrics["best_val_loss"])
+    if arm in TASK_TEXT_ARMS:  # each event's task sentence, as Qwen is told it
+        from mcgnn.graphs.annotate import task_sentence
+
+        assert sorted(embedded) == sorted({task_sentence(e) for e in data.events})
+    else:
+        assert embedded == []
     unannotated = {data.clip_ids[0]}
     expected = [
         c for c, e, v in zip(data.clip_ids, data.events, data.is_val, strict=True)

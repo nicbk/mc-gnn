@@ -95,7 +95,7 @@ from mcgnn.features.quantize import roundtrip
 from mcgnn.fusion import Targets
 from mcgnn.guidance import guided
 from mcgnn.policy import Policy, PolicyConfig
-from mcgnn.qwen_fusion import QWEN_ARMS
+from mcgnn.qwen_fusion import QWEN_ARMS, TASK_TEXT_ARMS
 from mcgnn.targets.tracker import TargetSet, centroid, normalise_tokens
 
 if TYPE_CHECKING:
@@ -204,6 +204,8 @@ class Agent:
         if self.qwen and pointer is not None:
             raise ValueError("an E5 checkpoint reads Qwen's graphs, not a pointer's targets")
         self.live = live
+        if live is not None:
+            live.task_text = self.cfg.fusion in TASK_TEXT_ARMS  # experiment 6's backup task node
         self.targeted = self.cfg.fusion not in ("none", *QWEN_ARMS)  # E1-E4 grounded targets
 
     def start(self, slot: int, event_key: str, sampling_seed: int) -> None:

@@ -34,7 +34,7 @@ from mcgnn.actions import N_BUTTON_CLASSES, N_CAMERA_CLASSES
 from mcgnn.camera import CAMERA_HEADS, N_BINS
 from mcgnn.features.encoders import TOKENS_PER_STEP
 from mcgnn.fusion import FUSIONS, GraphFusion, Targets
-from mcgnn.qwen_fusion import QWEN_ARMS, QwenGraph, build_fusion
+from mcgnn.qwen_fusion import NO_ROUTER_ARMS, QWEN_ARMS, QwenGraph, build_fusion
 
 
 @dataclass(frozen=True)
@@ -207,7 +207,18 @@ class Policy(nn.Module):
             self.cls_pos = nn.Parameter(torch.zeros(1, 1, d))  # marks the CLS position
         else:
             self.task_embed = nn.Embedding(cfg.n_tasks, d)
-        self.router = router if router is not None else TransformerRouter(cfg)
+        # Experiment 6 has no base transformer (qwen_fusion.NO_ROUTER_ARMS): its graph reads the
+        # projected patches and CLS directly, and takes over the base transformer's parameters.
+        self.router: nn.Module | None = None
+        router_parameters = 0
+        if cfg.fusion in NO_ROUTER_ARMS:
+            if router is not None or not cfg.cls_token:
+                raise ValueError(f"{cfg.fusion!r} has no router and reads the CLS token")
+            # Counted on the CPU (6.3M at the trained size): a module built inside
+            # ``torch.device("meta")`` broke on the images' torch 2.8 (fabrics._import_fabrics).
+            router_parameters = sum(p.numel() for p in TransformerRouter(cfg).parameters())
+        else:
+            self.router = router if router is not None else TransformerRouter(cfg)
         self.temporal_pos = nn.Parameter(torch.zeros(1, cfg.max_steps, d))
         self.temporal = _encoder_stack(cfg, cfg.temporal_layers)
         self.tick_queries = nn.Parameter(torch.zeros(1, 1, cfg.ticks_per_step, d))
@@ -232,7 +243,9 @@ class Policy(nn.Module):
         if cfg.fusion in QWEN_ARMS:
             if cfg.instructions:
                 raise ValueError("E5's arms read Qwen's graph, not E4's instructions")
-            self.qwen = build_fusion(d, cfg.heads, cfg.graph_layers, cfg.fusion, cfg.dropout)
+            self.qwen = build_fusion(
+                d, cfg.heads, cfg.graph_layers, cfg.fusion, cfg.dropout, router_parameters
+            )
         elif cfg.fusion != "none":
             self.fusion = GraphFusion(
                 d, cfg.heads, cfg.graph_layers, cfg.max_targets, cfg.fusion, cfg.instructions,
@@ -291,6 +304,17 @@ class Policy(nn.Module):
                 targets = targets.blank()
             elif self.cfg.fusion == "feature":
                 tokens = tokens + self.fusion.patch_embedding(targets)
+        if self.router is None:  # experiment 6: no base transformer (NO_ROUTER_ARMS)
+            assert self.qwen is not None
+            if graph is None:
+                raise ValueError(f"fusion {self.cfg.fusion!r} needs Qwen's graph")
+            cls = self.project(cls_features) + self.cls_pos[:, 0]  # (B, S, d)
+            with torch.autocast(features.device.type, enabled=False):  # float32, as E4's graph
+                step_vectors = self.qwen(
+                    tokens.reshape(b * s, n_tok, -1).float(), cls.reshape(b * s, -1).float(),
+                    graph, s,
+                )  # fmt: skip
+            return self._heads(step_vectors, b, s, features.device, instruction)
         if self.cfg.cls_token:
             # The base transformer's first token: the step's CLS, projected as the patches are.
             first = (self.project(cls_features) + self.cls_pos)[:, :, None, :]  # (B, S, 1, d)
@@ -319,13 +343,24 @@ class Policy(nn.Module):
                     generator,
                     instruction.reshape(b * s, -1) if self.cfg.instructions else None,
                 )
+        return self._heads(step_vectors, b, s, features.device, instruction)
+
+    def _heads(
+        self,
+        step_vectors: torch.Tensor,
+        b: int,
+        s: int,
+        device: torch.device,
+        instruction: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """The temporal stack over ``(B * S, d)`` step vectors, then the heads (``forward``)."""
         steps = step_vectors.reshape(b, s, -1) + self.temporal_pos[:, :s]  # (B, S, d)
-        causal = torch.triu(torch.ones(s, s, dtype=torch.bool, device=features.device), diagonal=1)
+        causal = torch.triu(torch.ones(s, s, dtype=torch.bool, device=device), diagonal=1)
         steps = self.temporal(steps, mask=causal)  # (B, S, d)
         if self.instr_skip is not None:
             assert self.fusion is not None
             assert instruction is not None
-            with torch.autocast(features.device.type, enabled=False):
+            with torch.autocast(device.type, enabled=False):
                 per_step = instruction.reshape(b, s, -1)  # (B, S, slots)
                 vec = self.fusion.instruction_vectors(per_step).float().sum(2)  # (B, S, d)
             steps = steps + self.instr_skip(vec)

@@ -84,7 +84,11 @@ def test_a_slice_of_graphs_equals_collating_those_steps_alone():
     for name in vars(alone):
         if name == "fabric":  # the proposal's inputs: tests/test_fabrics.py
             continue
-        assert torch.equal(getattr(part, name), getattr(alone, name)), name
+        mine, theirs = getattr(part, name), getattr(alone, name)
+        if theirs is None:  # a field only some arms fill (e.g. task_text)
+            assert mine is None, name
+            continue
+        assert torch.equal(mine, theirs), name
     assert torch.equal(part.fabric.slot_link, alone.fabric.slot_link)
     assert torch.equal(part.fabric.slot_patch_link, alone.fabric.slot_patch_link)
 

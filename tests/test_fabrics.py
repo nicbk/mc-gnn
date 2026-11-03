@@ -11,7 +11,7 @@ from mcgnn.fabrics import TARGET_PARAMETERS, build_fabric, matched_width
 from mcgnn.graphs.assemble import PATCHES
 from mcgnn.graphs.batch import collate
 from mcgnn.graphs.tensors import build
-from mcgnn.qwen_fusion import FABRIC_ARMS, to_device
+from mcgnn.qwen_fusion import FABRIC_ARMS, NO_ROUTER_ARMS, to_device
 from mcgnn.text_embedding import DIM
 
 D, HEADS = 32, 4
@@ -68,7 +68,8 @@ def test_every_fabric_gives_one_vector_per_step_even_without_a_graph(arm):
     assert torch.isfinite(out).all()
 
 
-@pytest.mark.parametrize("arm", FABRIC_ARMS)
+# Experiment 6 is matched with the base transformer it replaces: tests/test_temporal_fabric.py.
+@pytest.mark.parametrize("arm", [a for a in FABRIC_ARMS if a not in NO_ROUTER_ARMS])
 def test_every_fabric_has_the_target_count_at_the_trained_size(arm):
     from mcgnn.fabrics import target_parameters
 

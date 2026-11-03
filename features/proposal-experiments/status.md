@@ -614,3 +614,34 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
   - **Decided (user, 2026-11-03): not fixed.** The budget is spent on the
     current results, so nothing is retrained for this. It stands as a known
     limitation of every arm's training data, to be stated with the results.
+- **2026-11-03 19:00–20:30 UTC: experiment 6 built and checked locally (free; nothing launched).**
+  - The design and the agent's interpretations are in index.md, "Experiment 6".
+  - **Built:** `fabrics.temporal.TemporalGraphFabric`; the policy's no-router
+    path (`qwen_fusion.NO_ROUTER_ARMS`); `QwenGraph.select` (which `graphs` now
+    calls) and its node text, type and task fields; each clip's task sentence
+    vector in training (`stages.train.add_task_text`) and at evaluation
+    (`LiveGraphs.task_text`, set by the agent); `proposal.EXPERIMENTS["6"]`.
+  - **Checks with known answers** (`tests/test_temporal_fabric.py`, 11 tests):
+    - a change to step 0 reaches steps 5, 10 and 15 and no other; a change to
+      step 15 reaches no earlier step;
+    - with Qwen's node cut off from the action, neither the patches nor the
+      CLS change the action (no skip, no summary start);
+    - without a vision link, the patches outside the slot (and the CLS) feed
+      the task node; with one, there is no fallback;
+    - a step without a task node gets the backup, which reads the task sentence;
+    - "the same node" pairs by kind, type and text, within a window only;
+    - a patch 4 hops out reaches the action with 4 rounds and not 3;
+    - windows batched together equal each alone;
+    - the whole policy matches experiment 2's count (60,501,562 against
+      60,500,038);
+    - every parameter gets a gradient but the single past action's attention
+      (index.md, "Found while building").
+  - The end-to-end training test (fake data, CPU) and the evaluation coordinator
+    test (fake simulators and Qwen) run experiment 6. **The full suite passes
+    (471 tests, slow ones included).**
+  - Activation memory, timing and the one-batch overfit: index.md.
+  - **Before anything is paid:** experiment 6 is not yet run in the Modal image
+    (torch 2.8 there, 2.14 here; a torch-version defect stopped every training on
+    2026-11-03). Redeploying the teammate's app with this code would also change
+    the evaluations' code hashes, so 2a's and 3's (still queued for L4s) would no
+    longer resume if respawned after it.

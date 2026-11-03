@@ -84,7 +84,9 @@ EVALUATION = {
 
 # Each experiment's training run key, filled in as its training finishes (status.md);
 # evaluation reads the policy from here, so it cannot pick up a run nobody recorded.
-TRAINED: dict[str, str] = {}
+TRAINED: dict[str, str] = {
+    "2": "b14bd792d87bb5f19bad5fa488ebaeff7b4a0d5a299dce9743680a970ecf5b05",  # val 5.765, $3.70
+}
 # Each experiment's evaluation: (workspace, evaluation key), filled in as it finishes.
 EVALUATED: dict[str, tuple[str, str]] = {}
 

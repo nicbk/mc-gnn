@@ -606,7 +606,8 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
   - Every proposal arm and every E5 arm trained with the same sampler, so
     the comparisons between them stand; all of them saw little of the
     windows' searching and chasing.
-  - A fix (e.g. each clip cut into ⌈steps/16⌉ windows at a random offset
-    per epoch, so every step is trained on once an epoch) changes the
-    training data, so it needs every compared arm retrained, and about
-    20% more samples per epoch. The user's decision.
+  - A fix (e.g. ⌊steps/16⌋ windows per clip per epoch, tiled from a
+    random offset: 1 for a short clip as now, 9 for a 30 s window, so
+    nearly every step is trained on once an epoch) changes the training
+    data, so it needs every compared arm retrained, and about 21% more
+    samples per epoch (261 × 8 extra). The user's decision.

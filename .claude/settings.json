@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv run modal secret create *)",
+      "Bash(/tmp/claude-0/-home-user-mc-gnn/5ada0d0d-f9d8-5b74-8572-56dca0cac7e2/scratchpad/bin/m2 secret create *)"
+    ]
+  }
+}

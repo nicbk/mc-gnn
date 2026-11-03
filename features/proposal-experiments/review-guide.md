@@ -25,9 +25,14 @@ One policy (`mcgnn/policy.py`, `Policy.forward`, line 244). Per decision step
    token is the "no task" index for every experiment, so the task reaches
    System 1 only through Qwen's nodes (experiment 1 has none).
 3. **The experiment's module** (line 294): `module(patches, summary, graph)`
-   returns one vector per step, the **action node's output**. This is the
-   only part that differs between experiments (below). It is built by
-   `qwen_fusion.build_fusion` (line 199).
+   returns **one vector per step** (`(d,)`), the action node's output. This
+   is the only part that differs between experiments (below). It is built
+   by `qwen_fusion.build_fusion` (line 199).
+   - **It is the only path to the action heads.** The heads never see the
+     576 patch vectors directly, in any experiment.
+   - Each module reads the router's patch outputs itself: the graph arms
+     through the patch → action edges or attention, experiment 1 through
+     its own attention.
 4. **Over time** (line 312): a 4-layer causal transformer over the steps' vectors.
 5. **The action heads** (line 323): 4 tick queries per step; an
    8,641-way button classifier and a 121-way camera classifier per tick.
@@ -45,10 +50,10 @@ One policy (`mcgnn/policy.py`, `Policy.forward`, line 244). Per decision step
 
 | Exp | Module | Feed-forward width | Parameters |
 |---|---|---|---|
-| 1 | patch transformer | 3,905 | 36,252,176 |
-| 2, 2a, 3, 3a | plain transformer over nodes | 3,777 | 36,248,075 |
-| 4, 4a | plain transformer over JSON tokens | 3,649 | 36,249,101 |
-| 5, 5a | GAT | 2,303 | 36,252,414 |
+| 1 | patch transformer | 4,464 | 36,252,176 |
+| 2, 2a, 3, 3a | plain transformer over nodes | 4,317 | 36,248,075 |
+| 4, 4a | plain transformer over JSON tokens | 4,244 | 36,247,052 |
+| 5, 5a | GAT | 2,962 | 36,252,414 |
 
 ## Experiment 1: a transformer over the patches, no graph
 
@@ -64,7 +69,9 @@ One policy (`mcgnn/policy.py`, `Policy.forward`, line 244). Per decision step
      **The patches are updated every round.**
   3. Round 4: the action token attends to all 577 tokens and is updated;
      the patches are not (line 105).
-  4. Output: the action token.
+  4. Output: **the action token alone**, one `(d,)` vector per step, the
+     same shape every module gives the action heads. The 576 updated patch
+     vectors stay inside the module.
 - **Checks:** `tests/test_qwen_fusion.py::test_experiment_1_updates_the_patches_and_ignores_the_graph`.
 
 ## Experiments 2, 2a, 3 and 3a: a plain transformer over Qwen's nodes
@@ -104,16 +111,26 @@ One policy (`mcgnn/policy.py`, `Policy.forward`, line 244). Per decision step
   - nodes named `"<type>: <text>"`, numbered where two share a label
     (`node_names`, line 73);
   - a real example is in [index.md](./index.md), "Experiment 4's document".
-- **Tokens:** the document is split by Qwen3-Embedding's tokenizer, and each
-  token is one input node (`token_graph`, line 103; `tensors.build`, line 178).
-  - **Being changed (user, 2026-11-03):** each token's input will be
-    Qwen3-Embedding's contextual output over the whole document, plus the
-    `<|endoftext|>` summary token. Today it is the token's static input
-    embedding (`text_embedding.token_vectors`, line 49). Not built yet;
-    index.md, interpretation 3.
+- **Tokens:** the document is split as Qwen3-Embedding's recipe splits a
+  text, ending with the `<|endoftext|>` the tokenizer appends (the summary
+  token). Each token is one input node, in order (`token_graph`;
+  `tensors.build`; `text_embedding.document_tokens`).
+- **Token vectors** (user, 2026-11-03): the same recipe as every other arm's
+  node vectors, applied at every token: Qwen3-Embedding-0.6B in float32, run
+  over the whole document, final hidden state, L2-normalised
+  (`text_embedding.Embedder.token_states`).
+  - The summary token's vector is exactly the recipe's vector of the
+    document. A test checks it against `embed`.
+  - One token string has a different vector in each document, so vectors
+    are stored per token occurrence (`node_vectors.npy`, written by
+    `graphs/json_vectors.py`). A batch looks a node's vector up by its row
+    (`qwen_fusion.to_device`).
+  - At evaluation, each new tick's document is embedded as it lands
+    (`evaluation/live_graphs.py`).
 - **Module:** the same `_dense` rounds as experiment 2, with the tokens as
-  the nodes. Each token adds a learned embedding of its position in the
-  document (line 410).
+  the nodes. A token starts as `text_proj(its vector)` plus a learned
+  embedding of its position in the document (`node_init`; line 410). It has
+  no type or kind.
 
 ## Experiments 5 and 5a: a four-layer GAT over the environment graph
 
@@ -173,22 +190,40 @@ One policy (`mcgnn/policy.py`, `Policy.forward`, line 244). Per decision step
   - **Check:** the merge rules in `_merge_arguments`' docstring.
   - **Tests:** `tests/test_graph_views.py`, the last four tests.
 
-## 3. The JSON document (experiment 4)
+## 3. The JSON document and its token vectors (experiment 4)
 
-- [`src/mcgnn/graphs/json_document.py`](../../src/mcgnn/graphs/json_document.py)
-  (new, about 90 lines).
-  - **What:** `document` writes the triples; `token_graph` turns the
-    document into token nodes.
-- [`src/mcgnn/graphs/tensors.py`](../../src/mcgnn/graphs/tensors.py), in
-  `build`.
-  - **What:** four lines apply the JSON form after assembly.
+- [`src/mcgnn/graphs/json_document.py`](../../src/mcgnn/graphs/json_document.py) (new).
+  - **What:**
+    - `node_names` (repeated labels numbered);
+    - `document` (the triples);
+    - `token_graph` (the tokens as nodes, the summary token kept last).
 - [`src/mcgnn/text_embedding.py`](../../src/mcgnn/text_embedding.py).
-  - **What:** `tokens` and `token_vectors` (the tokenizer and the input
-    embedding table of the same pinned model).
-- **Check:** the document's format and the agent's choices listed in
-  `json_document`'s docstring.
-- **Tests:** `tests/test_json_document.py`. Its slow test uses the real
-  tokenizer and checks that the tokens join back to the document.
+  - **What:** `document_tokens` and `Embedder.token_states` (the recipe at
+    every token).
+- [`src/mcgnn/graphs/json_vectors.py`](../../src/mcgnn/graphs/json_vectors.py) (new).
+  - **What:** one vector per node row of a JSON table.
+- [`src/mcgnn/graphs/tensors.py`](../../src/mcgnn/graphs/tensors.py) (`build`).
+  - **What:** four lines apply the JSON form after assembly.
+- [`src/mcgnn/graphs/batch.py`](../../src/mcgnn/graphs/batch.py) (`qwen_row`)
+  and `qwen_fusion.to_device`.
+  - **What:** a JSON node reads its vector by its row.
+- `stages/train.py`.
+  - **What:** loads `node_vectors.npy` for a JSON view.
+- `modal_e5.e5_graphs`.
+  - **What:** writes `node_vectors.npy` for a JSON view.
+- `modal_e5.e5_train_resources`.
+  - **What:** +48 GiB of memory for the JSON arms.
+- `evaluation/live_graphs.py`.
+  - **What:** embeds each new tick's document.
+- **Check:**
+  - the document's format;
+  - the agent's choices in `json_document`'s docstring;
+  - that the vectors are the other arms' recipe.
+- **Tests:**
+  - `tests/test_json_document.py`, including
+    `test_token_vectors_follow_the_recipe_and_the_summary_is_the_recipes_vector`
+    (slow, the real model);
+  - `tests/test_live_graphs.py::test_a_json_view_episode_reads_each_tokens_vector_over_its_document`.
 - **Measured:** `scripts/json_lengths.py`.
 
 ## 4. The modules: patch transformer, GAT and JSON (experiments 1, 4 and 5)

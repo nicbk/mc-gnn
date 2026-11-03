@@ -23,18 +23,21 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import torch
 
+from mcgnn.graphs import json_vectors
 from mcgnn.graphs.annotate import task_sentence
 from mcgnn.graphs.batch import collate
 from mcgnn.graphs.live import LiveEpisode, tick
 from mcgnn.graphs.prompts import HISTORY_TICKS
+from mcgnn.graphs.views import is_json
 from mcgnn.qwen_fusion import to_device
+from mcgnn.text_embedding import DIM as TEXT_DIM
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
-    import numpy as np
     import numpy.typing as npt
 
     from mcgnn.graphs.live import TickInput
@@ -54,14 +57,25 @@ class LiveGraphs:
         device: torch.device,
         history_ticks: int = HISTORY_TICKS,
         view: str = "full",
+        token_states: Callable[[Sequence[Sequence[str]]], list[npt.NDArray[np.float32]]]
+        | None = None,
     ):
         """``answer``: Qwen's tick (module docstring); ``vectors``: the run's text vectors.
 
         ``view``: the part of each graph the policy reads (``graphs.views``), the
         one it was trained on (``PolicyConfig.graph_view``; the agent checks).
+
+        ``token_states``: a JSON view only (``Embedder.token_states``): each new
+        tick's document tokens get their vectors over the document as the tick
+        lands, as training's were computed (``graphs.json_vectors``); kept per
+        slot, one row per node of the slot's table.
         """
+        if is_json(view) != (token_states is not None):
+            raise ValueError(f"the {view!r} view needs token_states exactly if it is a JSON view")
         self.answer = answer
         self.vectors = vectors
+        self.token_states = token_states
+        self._node_vectors: dict[int, list[npt.NDArray[np.float16]]] = {}  # per slot, per tick
         self.period = period
         self.history_ticks = history_ticks  # the choose call's history (``LiveEpisode``)
         self.view = view
@@ -79,6 +93,7 @@ class LiveGraphs:
             view=self.view,
         )  # fmt: skip
         self._texts.pop(slot, None)
+        self._node_vectors[slot] = []
 
     def observe(
         self, frames: dict[int, npt.NDArray[np.uint8]], menus: dict[int, bool]
@@ -97,18 +112,48 @@ class LiveGraphs:
             self.tick_errors += sum(self.episodes[s].errors for s in due) - before
             self.seconds += time.time() - started
             self.calls += len(due)
-            for slot in due:
-                table = self.episodes[slot].table
-                assert table is not None
-                self._texts[slot] = torch.from_numpy(self.vectors(table.texts)).to(self.device)
+            if self.token_states is not None:  # a JSON view: per-token vectors, no texts
+                self._embed_new_ticks(due)
+                for slot in due:
+                    self._texts[slot] = torch.zeros((0, TEXT_DIM), device=self.device)
+            else:
+                for slot in due:
+                    table = self.episodes[slot].table
+                    assert table is not None
+                    texts = self.vectors(table.texts)
+                    self._texts[slot] = torch.from_numpy(texts).to(self.device)
         return due
+
+    def _embed_new_ticks(self, slots: list[int]) -> None:
+        """Each slot's ticks not yet embedded (the one that just landed), in one batch.
+
+        A slot's table is rebuilt from all its rows at every tick, and earlier
+        ticks pack the same way each time, so their vectors are kept and only
+        the new tick's are computed. Rounded to float16, as training's stored
+        vectors are.
+        """
+        wanted: list[tuple[int, int]] = []  # (slot, tick)
+        for slot in slots:
+            table = self.episodes[slot].table
+            assert table is not None
+            done = len(self._node_vectors[slot])
+            wanted += [(slot, t) for t in range(done, len(table.steps))]
+        docs = [json_vectors.documents(self.episodes[s].table, [t])[0] for s, t in wanted]
+        assert self.token_states is not None
+        for (slot, _), vectors in zip(wanted, self.token_states(docs), strict=True):
+            self._node_vectors[slot].append(vectors.astype(np.float16))
 
     def graph(self, slot: int, window: int) -> QwenGraph:
         """The graphs of the slot's last ``window`` steps, as a batch of one window."""
         episode = self.episodes[slot]
         ticks = episode.graph_ticks(window)  # (S,)
         assert episode.table is not None
-        return to_device(collate(episode.table, ticks[None]), self._texts[slot])
+        node_vectors = None
+        if self.token_states is not None:  # a JSON view: one row per node of the table
+            parts = self._node_vectors[slot]
+            rows = np.concatenate(parts) if parts else np.zeros((0, TEXT_DIM), np.float16)
+            node_vectors = torch.from_numpy(rows)
+        return to_device(collate(episode.table, ticks[None]), self._texts[slot], node_vectors)
 
     def log(self, slot: int) -> dict[str, Any]:
         """The slot's held tick (its row's step) and whether a graph is held, for the step log."""

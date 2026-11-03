@@ -40,7 +40,9 @@ class GraphBatch:
     """``G`` graphs (one per decision step). ``Q`` qwen nodes in all.
 
     - ``qwen_text``, ``qwen_type``, ``qwen_kind`` ``(Q,)``; ``qwen_graph``
-      ``(Q,)``: the graph each node belongs to;
+      ``(Q,)``: the graph each node belongs to; ``qwen_row`` ``(Q,)``: each
+      node's row in the table's node arrays (the JSON arm's vectors are
+      stored per row, ``qwen_fusion.to_device``);
     - ``qq_index`` ``(2, E)`` qwen → qwen, ``qq_type`` ``(E,)``;
     - ``vision_node`` ``(V,)``: qwen nodes every patch of their graph feeds
       (``vision_type``); the model expands them to ``V × 576`` patch → qwen
@@ -56,6 +58,7 @@ class GraphBatch:
     qwen_type: Int
     qwen_kind: Int
     qwen_graph: Int
+    qwen_row: Int
     qq_index: Int
     qq_type: Int
     vision_node: Int
@@ -80,6 +83,7 @@ def collate(table: GraphTable, ticks: Int) -> GraphBatch:
         parts["qwen_type"].append(x["node_type"])
         parts["qwen_kind"].append(x["node_kind"])
         parts["qwen_graph"].append(np.full(n, g, dtype=np.int64))
+        parts["qwen_row"].append(np.arange(table.node_ptr[t], table.node_ptr[t + 1]))
         edges = x["edges"]
         parts["qq_index"].append(edges[:, :2].T + offset)
         parts["qq_type"].append(edges[:, 2])
@@ -106,6 +110,7 @@ def collate(table: GraphTable, ticks: Int) -> GraphBatch:
         qwen_type=cat("qwen_type"),
         qwen_kind=cat("qwen_kind"),
         qwen_graph=cat("qwen_graph"),
+        qwen_row=cat("qwen_row"),
         qq_index=cat("qq_index", 2),
         qq_type=cat("qq_type"),
         vision_node=cat("vision_node"),

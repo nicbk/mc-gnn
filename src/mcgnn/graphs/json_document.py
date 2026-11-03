@@ -23,13 +23,24 @@ the other arms' separate nodes do.
 Slot links are not written: experiment 2's plain transformer does not read
 them either.
 
-**The tokens** (``token_graph``): the document is split with the text
-encoder's own tokenizer (``text_embedding.tokens``), and each token becomes
-one node of a graph with no edges. A token's vector is its row of the
-encoder's input embeddings (``text_embedding.token_vectors``), and its
-position in the document is its order in the graph, which the JSON arm
-reads (``qwen_fusion``, ``qwen_json``). A document longer than
-``MAX_TOKENS`` is cut there.
+**The tokens** (``token_graph``): the document is split as Qwen3-Embedding's
+recipe splits a text (``text_embedding.document_tokens``), with the summary
+token ``<|endoftext|>`` the tokenizer appends, and each token becomes one
+node of a graph with no edges, in order. The JSON arm reads them so
+(``qwen_fusion``, ``qwen_json``):
+
+- **a token's vector** is its final hidden state in Qwen3-Embedding over the
+  whole document, L2-normalised (``text_embedding.Embedder.token_states``;
+  user, 2026-11-03): the recipe every other arm's node vectors come from,
+  at every position. The summary token's is exactly the recipe's vector of
+  the document;
+- **its position** is its order in the document (a learned embedding);
+- tokens have no type or kind of their own.
+
+A document longer than ``MAX_TOKENS`` is cut there, keeping its summary token
+last. Because a token's vector depends on its whole document, the vectors
+are stored per token occurrence (``node_vectors.npy`` beside the table,
+``modal_e5.e5_graphs``), not per distinct string as other tables' texts are.
 
 Agent's choices (2026-11-03), awaiting the user's review:
 
@@ -38,10 +49,8 @@ Agent's choices (2026-11-03), awaiting the user's review:
   the training ticks, ``scripts/json_lengths.py``);
 - the node label ``"<type>: <text>"``, and ``"screen"`` and ``"action"`` for
   the two node kinds System 1 adds;
-- the tokens' input embeddings (no context) rather than the encoder's
-  contextual outputs, which would have to be computed for every tick;
-- a token's type vector is its own token's vector (a token has no type of its
-  own), and every token is of the "belief" kind.
+- tokens are stored as nodes of kind 0 with their own string as their type
+  (the table's format); the JSON arm reads neither (``qwen_fusion``).
 """
 
 from __future__ import annotations
@@ -103,10 +112,13 @@ def document(graph: System1Graph) -> str:
 def token_graph(graph: System1Graph, tokenize: Callable[[str], list[str]]) -> System1Graph:
     """The document's tokens as a graph's nodes, in order, with no edges (module docstring).
 
-    ``tokenize``: text → the tokenizer's token strings (``text_embedding.tokens``),
-    each the name of one token in the encoder's vocabulary.
+    ``tokenize``: text → the tokenizer's token strings, the summary token last
+    (``text_embedding.document_tokens``). A document cut at ``MAX_TOKENS``
+    keeps its summary token as its last.
     """
     if not graph.nodes:
         return System1Graph([])  # no graph (the empty tick): no document either
-    pieces = tokenize(document(graph))[:MAX_TOKENS]
+    pieces = tokenize(document(graph))
+    if len(pieces) > MAX_TOKENS:
+        pieces = pieces[: MAX_TOKENS - 1] + pieces[-1:]
     return System1Graph([Node(f"t{i}", piece, piece) for i, piece in enumerate(pieces)])

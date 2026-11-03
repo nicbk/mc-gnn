@@ -123,6 +123,7 @@ def _graphs(
 ) -> tuple[Path, Path]:
     """A graph table for ``clips`` (ticks 0 and 5 of 8 steps), except ``unannotated``."""
     from mcgnn.graphs.tensors import build
+    from mcgnn.graphs.views import is_json
     from mcgnn.text_embedding import DIM as TEXT_DIM
 
     def row(clip: str, step: int) -> dict:
@@ -140,7 +141,13 @@ def _graphs(
 
     table = build([row(c, s) for c in clips if c != unannotated for s in (0, 5)], view)
     table.save(tmp_path / "graphs.npz")
-    vectors = np.random.default_rng(0).standard_normal((len(table.texts), TEXT_DIM))
+    rng = np.random.default_rng(0)
+    if is_json(view):  # one vector per token occurrence (graphs.json_vectors); no texts
+        node_vectors = rng.standard_normal((len(table.node_text), TEXT_DIM))
+        np.save(tmp_path / "node_vectors.npy", node_vectors.astype(np.float16))
+        vectors = np.zeros((0, TEXT_DIM))
+    else:
+        vectors = rng.standard_normal((len(table.texts), TEXT_DIM))
     np.save(tmp_path / "texts.npy", vectors.astype(np.float16))
     return tmp_path / "graphs.npz", tmp_path / "texts.npy"
 

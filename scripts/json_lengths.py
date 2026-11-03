@@ -5,7 +5,8 @@ transformer one token per node, so the document length sets its cost and
 its positional table (``json_document.MAX_TOKENS``). This rebuilds every
 tick's assembled graph from a stored table (``graphs.npz`` of the full or
 commands view), writes its document in the chosen form (triples) and in the
-form with keys, and prints the token counts of both.
+form with keys, and prints the token counts of both (each with the summary token the
+tokenizer appends, as the JSON arm reads it).
 
     python scripts/json_lengths.py path/to/graphs.npz [--every 10]
 
@@ -24,7 +25,7 @@ from mcgnn.graphs.assemble import System1Graph
 from mcgnn.graphs.json_document import ACTION, SCREEN, document, label
 from mcgnn.graphs.schema import Node
 from mcgnn.graphs.tensors import GraphTable
-from mcgnn.text_embedding import tokens
+from mcgnn.text_embedding import document_tokens
 
 
 def tick_graph(table: GraphTable, t: int) -> System1Graph:
@@ -72,8 +73,8 @@ def main() -> None:
         graph = tick_graph(table, t)
         if not graph.nodes:
             continue
-        triples.append(len(tokens(document(graph))))
-        keyed.append(len(tokens(keyed_document(graph))))
+        triples.append(len(document_tokens(document(graph))))
+        keyed.append(len(document_tokens(keyed_document(graph))))
     print(f"view {table.view}: {len(triples)} ticks with a graph")
     print(f"  triples (chosen): {describe(triples)}")
     print(f"  objects with keys: {describe(keyed)}")

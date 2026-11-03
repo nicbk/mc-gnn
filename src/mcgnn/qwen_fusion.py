@@ -48,8 +48,11 @@ The proposal's experiments (features/proposal-experiments/index.md; user,
   only: unlike B's, a GAT's messages are the source nodes alone.
 - ``qwen_json`` (experiment 4): A's plain transformer over the tokens of
   the graph's JSON document (``graphs.json_document``) in place of Qwen's
-  nodes, plus a learned embedding of each token's position in the document
-  (A's nodes are a set and need none; a document is a sequence).
+  nodes. A token starts as ``text_proj(its vector)`` plus a learned
+  embedding of its position in the document (A's nodes are a set and need
+  none; a document is a sequence). Its vector is Qwen3-Embedding's
+  normalised final state at that token over the whole document
+  (``to_device``'s ``node_vectors``); a token has no type or kind.
 
 **Parameter counts.** A, the GAT and the JSON arm each widen their
 feed-forward layers until their module has as many parameters as B's
@@ -261,8 +264,9 @@ class QwenGraphFusion(nn.Module):
             for i in range(layers)
         ]
         self.text_proj = nn.Linear(TEXT_DIM, d)
-        self.type_proj = nn.Linear(TEXT_DIM, d)
-        self.kind_embed = nn.Embedding(N_KINDS, d)
+        if arm != "qwen_json":  # a JSON token has no type or kind, only its vector and place
+            self.type_proj = nn.Linear(TEXT_DIM, d)
+            self.kind_embed = nn.Embedding(N_KINDS, d)
         self.offset_proj = nn.Linear(2, d)
         self.register_buffer("offsets", torch.from_numpy(offset_features()), persistent=False)
         if arm not in DENSE_ARMS or not used_only:
@@ -330,7 +334,9 @@ class QwenGraphFusion(nn.Module):
         )
 
     def node_init(self, graph: QwenGraph) -> torch.Tensor:
-        """``(Q, d)`` Qwen nodes' starting features."""
+        """``(Q, d)`` Qwen nodes' starting features (a JSON token's: its vector alone)."""
+        if self.arm == "qwen_json":  # its position is added in ``_dense``
+            return self.text_proj(graph.text)
         return self.text_proj(graph.text) + self.type_proj(graph.type) + self.kind_embed(graph.kind)
 
     def forward(
@@ -430,20 +436,36 @@ class QwenGraphFusion(nn.Module):
         return x["action"][:, 0]
 
 
-def to_device(batch: GraphBatch, texts: torch.Tensor) -> QwenGraph:
+def to_device(
+    batch: GraphBatch, texts: torch.Tensor, node_vectors: torch.Tensor | None = None
+) -> QwenGraph:
     """A collated batch on ``texts``' device, with every text index replaced by its vector.
 
     ``texts``: ``(N_texts, TEXT_DIM)`` the run's text table (``GraphTable.texts``
     embedded), already on the training device.
+
+    ``node_vectors``: the JSON views only (``graphs.json_document``):
+    ``(N_nodes, TEXT_DIM)`` one vector per node row of the table, because a
+    token's vector depends on its whole document, not on its string. Each
+    node's text vector is then its row's (gathered where ``node_vectors``
+    is, e.g. the CPU, then moved to ``texts``' device), and its type vector
+    is zeros (the JSON arm reads none).
     """
     dev = texts.device
 
     def ids(values: Any) -> torch.Tensor:
         return torch.from_numpy(values).to(dev)
 
+    if node_vectors is None:
+        text = texts[ids(batch.qwen_text)].float()
+        node_type = texts[ids(batch.qwen_type)].float()
+    else:
+        rows = torch.from_numpy(batch.qwen_row).to(node_vectors.device)
+        text = node_vectors[rows].to(dev).float()
+        node_type = torch.zeros_like(text)
     return QwenGraph(
-        text=texts[ids(batch.qwen_text)].float(),
-        type=texts[ids(batch.qwen_type)].float(),
+        text=text,
+        type=node_type,
         kind=ids(batch.qwen_kind),
         graph=ids(batch.qwen_graph),
         qq_index=ids(batch.qq_index),

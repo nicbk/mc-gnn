@@ -346,13 +346,18 @@ def _prefetch(
 
 
 def _to_device(
-    batch: dict[str, Any], device: torch.device, texts: torch.Tensor | None = None
+    batch: dict[str, Any],
+    device: torch.device,
+    texts: torch.Tensor | None = None,
+    node_vectors: torch.Tensor | None = None,
 ) -> dict[str, Any]:
     """Move a gathered batch to ``device``; tokens dequantised to float32 there.
 
     With targets, adds ``targets`` (``mcgnn.fusion.Targets``) and ``cursor``;
     with Qwen's graphs, ``graph`` (``mcgnn.qwen_fusion.QwenGraph``), its text
-    indices looked up in ``texts`` (the text table's vectors, on ``device``).
+    indices looked up in ``texts`` (the text table's vectors, on ``device``),
+    or for a JSON view its nodes' rows in ``node_vectors`` (on the CPU;
+    ``qwen_fusion.to_device``).
     """
     q = batch["q"].to(device, non_blocking=True)
     scale = batch["scale"].to(device, non_blocking=True)
@@ -369,7 +374,7 @@ def _to_device(
     if "graph" in batch:
         if texts is None:
             raise ValueError("a batch with Qwen's graphs needs the text vectors")
-        out["graph"] = to_device(batch["graph"], texts)
+        out["graph"] = to_device(batch["graph"], texts, node_vectors)
     if "t_kind" in batch:
         stacked = {k.removeprefix("t_"): v for k, v in batch.items() if k.startswith("t_")}
         out["targets"], out["cursor"] = target_batch.to_device(stacked, device)
@@ -435,6 +440,7 @@ def _evaluate(
     lookup: CameraLookup,
     device: torch.device,
     texts: torch.Tensor | None = None,
+    node_vectors: torch.Tensor | None = None,
 ) -> dict[str, float]:
     """Validation metrics over fixed windows of ``clips`` (see ``mcgnn.objectives``).
 
@@ -448,7 +454,7 @@ def _evaluate(
     generator = torch.Generator(device=device).manual_seed(VAL_GRAPH_SEED)  # graph_random arm
     with closing(_prefetch(plan, data, width)) as batches:
         for (batch_clips, _), raw in zip(plan, batches, strict=True):
-            b = _to_device(raw, device, texts)
+            b = _to_device(raw, device, texts, node_vectors)
             task = torch.from_numpy(task_ids[batch_clips]).to(device)
             with torch.autocast(device.type, dtype=torch.bfloat16):
                 bl, co = policy(
@@ -531,9 +537,11 @@ def run(
     if qwen != (graphs is not None):
         raise ValueError(f"fusion {cfg.fusion!r}: give Qwen's graphs exactly for E5's arms")
     texts: torch.Tensor | None = None
+    node_vectors: torch.Tensor | None = None  # a JSON view's per-token vectors (CPU)
     usable = np.ones(len(data.clip_ids), dtype=bool)
     if graphs is not None:
         from mcgnn.graphs.tensors import GraphTable
+        from mcgnn.graphs.views import is_json
 
         table = GraphTable.load(graphs[0])
         if table.view != cfg.graph_view:
@@ -541,6 +549,11 @@ def run(
                              f"{cfg.graph_view!r}")  # fmt: skip
         usable = add_graphs(data, table, period)
         texts = torch.from_numpy(np.load(graphs[1]).astype(np.float32)).to(device)
+        if is_json(table.view):
+            # One vector per token occurrence (graphs.json_vectors), beside the table:
+            # about 35 GB for the full view, kept in float16 on the CPU and gathered
+            # per batch (qwen_fusion.to_device).
+            node_vectors = torch.from_numpy(np.load(graphs[0].parent / "node_vectors.npy"))
     # E5 has no task token (the task reaches the policy through Qwen's nodes).
     events = [] if qwen else [e for e, v in zip(data.events, data.is_val, strict=True) if not v]
     vocab = ["<none>", *sorted(set(events))]
@@ -625,7 +638,7 @@ def run(
                     g["lr"] = _lr_at(epoch * steps_per_epoch + i, total, cfg)
                 sel = slice(i * cfg.batch_size, (i + 1) * cfg.batch_size)
                 task_np = np.where(drop[sel], 0, task_ids[order[sel]])
-                b = _to_device(raw, device, texts)
+                b = _to_device(raw, device, texts, node_vectors)
                 task = torch.from_numpy(task_np).to(device)
                 counts = BCCounts.from_batch(b, lookup)
                 opt.zero_grad(set_to_none=True)
@@ -651,7 +664,9 @@ def run(
                 opt.step()
         train_loss = float(loss_sum) / len(plan)  # waits for the GPU, so the timing is real
         val_started = time.time()
-        val = _evaluate(policy, data, val_clips, task_ids, width, lookup, device, texts)
+        val = _evaluate(
+            policy, data, val_clips, task_ids, width, lookup, device, texts, node_vectors
+        )
         history.append(
             {
                 "epoch": epoch,
@@ -672,7 +687,9 @@ def run(
         ):
             sel = np.array([c for c in val_clips if data.events[c] == event], dtype=np.int64)
             if len(sel) and cfg.camera_head == "joint":
-                m = _evaluate(policy, data, sel, task_ids, width, lookup, device, texts)
+                m = _evaluate(
+                    policy, data, sel, task_ids, width, lookup, device, texts, node_vectors
+                )
                 never = m["aim_never_move_err_deg"] or 1.0
                 watch[f"{short}_err_ratio"] = round(m["aim_step_err_deg"] / never, 4)
                 watch[f"{short}_dir_cos"] = m["aim_dir_cos"]
@@ -710,7 +727,9 @@ def run(
         if len(sel):
             per_event[event] = {
                 "n_val_clips": len(sel),
-                **_evaluate(policy, data, sel, task_ids, width, lookup, device, texts),
+                **_evaluate(
+                    policy, data, sel, task_ids, width, lookup, device, texts, node_vectors
+                ),
             }
     metrics = {
         "best_val_loss": best,

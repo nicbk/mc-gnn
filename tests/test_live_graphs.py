@@ -448,27 +448,60 @@ def test_evaluation_needs_qwen_for_every_view_but_none(tmp_path: Path):
                 _live_graphs(cfg, None, table_dir, __import__("torch").device("cpu"))
 
 
-def test_a_json_view_episode_reads_document_tokens_with_token_vectors(tmp_path: Path, monkeypatch):
+def test_a_json_view_episode_reads_each_tokens_vector_over_its_document(
+    tmp_path: Path, monkeypatch
+):
     """Experiment 4 at evaluation: the live table packs the document's tokens, as training's
-    does, and a token unseen in training gets its input-embedding row, not a text vector."""
+    does, and each new tick's tokens get their vectors over that tick's document, row by
+    row in the table's node order (graphs.json_vectors)."""
     import numpy as np
     import torch
 
+    import mcgnn.text_embedding as text_embedding
     from mcgnn.configs.evaluate import EvalConfig
     from mcgnn.graphs import tensors
     from mcgnn.stages.evaluate import _live_graphs
-    from mcgnn.text_embedding import DIM, token_vectors
 
-    monkeypatch.setattr(tensors, "tokens", lambda text: text.split(" "))  # no download
+    monkeypatch.setattr(tensors, "document_tokens", lambda text: [*text.split(" "), "<eos>"])
+    calls: list[int] = []
+
+    class _Embedder:
+        """Each token's vector: its position in its document, then the document's length."""
+
+        def token_states(self, documents):
+            calls.append(len(documents))
+            out = []
+            for doc in documents:
+                rows = np.zeros((len(doc), text_embedding.DIM), dtype=np.float32)
+                rows[:, 0] = np.arange(len(doc))
+                rows[:, 1] = len(doc)
+                out.append(rows)
+            return out
+
+    monkeypatch.setattr(text_embedding, "Embedder", _Embedder)
     episode = LiveEpisode("e", "kill a sheep", period=5, view="full_json")
     _run(episode, _Engine(), 6)
-    words = [episode.table.texts[i] for i in episode.table.node_text]
-    assert words[0].startswith('[["')  # the document, token by token
-    assert set(episode.table.node_kind.tolist()) == {0}
-    assert len(episode.table.edges) == len(episode.table.vision) == 0
     table = tensors.build(episode.rows, "full_json")
     table.save(tmp_path / "graphs.npz")
-    np.save(tmp_path / "texts.npy", np.zeros((len(table.texts), DIM), dtype=np.float16))
-    graphs = _live_graphs(EvalConfig(system2_prompt="graph"), object(), tmp_path,
+    np.save(tmp_path / "texts.npy", np.zeros((0, text_embedding.DIM), dtype=np.float16))
+    engine = _Engine()
+    graphs = _live_graphs(EvalConfig(system2_prompt="graph"),
+                          lambda data: serve(engine, data)["answers"], tmp_path,
                           torch.device("cpu"))  # fmt: skip
-    assert graphs.vectors.embedder is token_vectors
+    graphs.start(0, "kill_entity:sheep", "e0")
+    for s in range(11):  # ticks at steps 0, 5 and 10
+        graphs.observe({0: _frame(s)}, {0: False})
+    assert calls == [1, 1, 1]  # only the new tick's document, each time
+    graph = graphs.graph(0, 4)
+    live_table = graphs.episodes[0].table
+    held = graphs.episodes[0].graph_ticks(1)[0]  # the last tick (step 10)
+    n = int(np.diff(live_table.node_ptr)[held])
+    last = graph.text[graph.graph == 3]  # the window's last step reads that tick
+    assert torch.equal(last[:, 0], torch.arange(n, dtype=torch.float32))  # in document order
+    assert (last[:, 1] == n).all()
+    assert words_end_with_summary(live_table, held)
+
+
+def words_end_with_summary(table, t) -> bool:
+    texts = [table.texts[i] for i in table.tick(t)["node_text"]]
+    return texts[-1] == "<eos>" and texts[0].startswith('[["')

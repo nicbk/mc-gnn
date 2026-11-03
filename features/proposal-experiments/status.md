@@ -180,4 +180,48 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
       tests, 11 passed);
     - the real-tokenizer JSON test passes;
     - ruff clean.
+- **2026-11-03 (the user's review, second round: JSON token vectors built;
+  $0):**
+  - **Experiment 1's output** (user's question): one vector per step, the
+    action token's, the same shape every module gives the action heads. The
+    heads read no patch vectors directly in any experiment; each module reads
+    the router's patch outputs itself. No change was needed; the review
+    guide now says so.
+  - **The JSON arm's token vectors** (user: post-processed as the other
+    arms' Qwen embeddings are):
+    - every token's final hidden state in Qwen3-Embedding over its whole
+      document, L2-normalised, in float32: the recipe of `embed`, at every
+      position;
+    - the summary token (`<|endoftext|>`, appended by the tokenizer) is the
+      last node.
+    - **Built:**
+      - `text_embedding.document_tokens` and `Embedder.token_states`;
+      - `graphs/json_vectors.py`;
+      - `batch.qwen_row` and `to_device`'s `node_vectors`;
+      - training's `node_vectors.npy`;
+      - `e5_graphs`, which writes it for a JSON view (timeout raised to
+        90 min);
+      - the per-tick embedding in live evaluation.
+    - The JSON arm no longer has type or kind inputs.
+  - **Checked with the real model** (slow test):
+    - the summary token's vector equals `embed` of the document (within
+      1e-4);
+    - every vector has unit length;
+    - one token string gets different vectors in different documents.
+  - **Resources:**
+    - the JSON arms train with 48 GiB more memory (288 GiB), to hold the
+      full view's 35 GB of vectors beside the features (`e5_train_resources`;
+      about +$0.40 an hour);
+    - every training run's hard stop is now 3 hours (it was 2), for the
+      heavier experiment-1 and JSON modules;
+    - the Volume will hold about 45 GB more (full and commands views), still
+      within the free 1 TiB.
+  - **Feed-forward widths at the matched count**, last round trimmed: patch
+    transformer 4,464, plain transformer 4,317, JSON 4,244, GAT 2,962. Every
+    module is at 36.25M within 0.02%.
+  - **Checks:**
+    - full suite 402 passed;
+    - every arm and view trains end to end on the CPU (slow, 11 passed), the
+      JSON arms on per-token vectors;
+    - ruff clean.
 

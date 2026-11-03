@@ -473,7 +473,10 @@ OVERFIT_RES = Resources(cpu=8.0, memory_mb=64 * 1024, gpu="A100-80GB")  # as tra
     gpu=GRAPHS_RES.gpu,
     cpu=GRAPHS_RES.cpu,
     memory=GRAPHS_RES.memory_mb,
-    timeout=30 * 60,
+    # A table of short texts takes minutes. The full JSON view embeds about 17M tokens
+    # in float32 on the L4 (2e16 FLOPs, about 20 min at 20 TFLOPs): an hour and a half
+    # is the hard stop.
+    timeout=90 * 60,
     retries=0,
 )
 def e5_graphs(annotation_keys: str, view: str = "full") -> dict[str, Any]:
@@ -483,10 +486,14 @@ def e5_graphs(annotation_keys: str, view: str = "full") -> dict[str, Any]:
     combined (e.g. stage 3's shards). Every row is re-read from its raw answers
     with the current parser (``graphs.reparse``), assembled and packed
     (``graphs.tensors.build``) in the ``view`` (``graphs.views``); every
-    distinct text is embedded once (``mcgnn.text_embedding``). In a JSON view
-    (experiment 4, ``graphs.json_document``) the texts are document tokens,
-    and each gets its row of the encoder's input embeddings instead
-    (``text_embedding.token_vectors``). Writes ``graphs.npz`` and ``texts.npy``.
+    distinct text is embedded once (``mcgnn.text_embedding``). Writes
+    ``graphs.npz`` and ``texts.npy``.
+
+    A JSON view (experiment 4, ``graphs.json_document``) has no texts to
+    embed: its nodes are document tokens, each with its own vector over its
+    document (``graphs.json_vectors``), written as ``node_vectors.npy``
+    (``(N_nodes, 1024)`` float16, one row per node), and ``texts.npy`` is
+    empty.
 
         uv run modal run src/mcgnn/modal_e5.py::e5_graphs --annotation-keys <key>
     """
@@ -515,12 +522,20 @@ def e5_graphs(annotation_keys: str, view: str = "full") -> dict[str, Any]:
         with (OUT_ROOT / "annotations" / k / "records.jsonl").open() as f:
             rows += [reparse_row(json.loads(line)) for line in f]
     table = build(rows, view)
-    if is_json(view):
-        vectors = text_embedding.token_vectors(table.texts)
-    else:
-        vectors = text_embedding.embed(table.texts)
     out.mkdir(parents=True, exist_ok=True)
     table.save(out / "graphs.npz")
+    if is_json(view):
+        from mcgnn.graphs import json_vectors
+
+        node_vectors = np.lib.format.open_memmap(
+            out / "node_vectors.npy", mode="w+", dtype=np.float16,
+            shape=(len(table.node_text), text_embedding.DIM),
+        )  # fmt: skip
+        json_vectors.write(table, text_embedding.Embedder().token_states, node_vectors)
+        node_vectors.flush()
+        vectors = np.zeros((0, text_embedding.DIM), dtype=np.float32)
+    else:
+        vectors = text_embedding.embed(table.texts)
     np.save(out / "texts.npy", vectors.astype(np.float16))
     seconds = time.time() - started
     summary = {
@@ -718,7 +733,24 @@ E5_GRAPHS = "d0ad0ece0b1d4f53"  # stage 3's graph table (status.md, 2026-10-14)
 E5_HELD_OUT = ("kill_entity:zombie",)  # the held-out mob (user, 2026-10-14)
 E5_TRAIN_RES = Resources(cpu=8.0, memory_mb=240 * 1024, gpu="H100")  # every feature in memory:
 # the clips' 164 GB and the windows' 26 GB, with room to spare (training's default is 200 GB)
-E5_TRAIN_TIMEOUT = 2 * 3600  # arm A is estimated at about 52 min, near training's own 1 h
+# The hard stop of one training run. E5's arms took 24-57 min; the proposal's patch
+# transformer and JSON arms pass hundreds of tokens per step through their modules and are
+# expected at 2-3 times arm A's 28 min (index.md of proposal-experiments): 3 hours.
+E5_TRAIN_TIMEOUT = 3 * 3600
+# A JSON view's per-token vectors are held in memory beside the features (about 35 GB for
+# the full view, 10 GB for the commands view; graphs.json_vectors).
+JSON_EXTRA_MEMORY_MB = 48 * 1024
+
+
+def e5_train_resources(view: str) -> Resources:
+    """What one arm's training asks for: ``E5_TRAIN_RES``, with more memory for a JSON view."""
+    from dataclasses import replace
+
+    from mcgnn.graphs.views import is_json
+
+    if not is_json(view):
+        return E5_TRAIN_RES
+    return replace(E5_TRAIN_RES, memory_mb=E5_TRAIN_RES.memory_mb + JSON_EXTRA_MEMORY_MB)
 
 
 # Rounds of message passing per arm (user, 2026-10-15): 4 for the graph arms, the smallest
@@ -813,9 +845,13 @@ def e5_train(arms: str = "qwen_gcn", seed: int = 0, parallel: bool = True) -> di
     specs = {name: split_arm(name) for name in names}  # raises on an unknown arm or view
     graphs = {view: _view_graphs(view) for _, view in specs.values()}
     extracts = _e5_extracts()
-    fn = modal_app.train.with_options(
-        gpu=E5_TRAIN_RES.gpu, memory=E5_TRAIN_RES.memory_mb, timeout=E5_TRAIN_TIMEOUT
-    )
+    resources = {name: e5_train_resources(view) for name, (_, view) in specs.items()}
+    fns = {
+        name: modal_app.train.with_options(
+            gpu=res.gpu, memory=res.memory_mb, timeout=E5_TRAIN_TIMEOUT
+        )
+        for name, res in resources.items()
+    }
     out: dict[str, Any] = {}
 
     def report(arm: str, result: dict[str, Any]) -> None:
@@ -825,16 +861,16 @@ def e5_train(arms: str = "qwen_gcn", seed: int = 0, parallel: bool = True) -> di
         print("TRAINED", arm, json.dumps(out[arm]), flush=True)
 
     args = {
-        name: (e5_config(arm, seed, view), extracts, (), graphs[view], E5_TRAIN_RES)
+        name: (e5_config(arm, seed, view), extracts, (), graphs[view], resources[name])
         for name, (arm, view) in specs.items()
     }
     if parallel:
-        calls = {a: fn.spawn(*args[a]) for a in names}
+        calls = {a: fns[a].spawn(*args[a]) for a in names}
         for a in names:
             report(a, calls[a].get())
     else:
         for a in names:
-            report(a, fn.remote(*args[a]))
+            report(a, fns[a].remote(*args[a]))
     return out
 
 

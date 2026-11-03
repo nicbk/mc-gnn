@@ -229,7 +229,8 @@ def _live_graphs(
     from mcgnn.graphs import live
     from mcgnn.graphs.tensors import GraphTable
     from mcgnn.graphs.views import is_json
-    from mcgnn.text_embedding import TextVectors, token_vectors
+    from mcgnn.text_embedding import DIM as TEXT_DIM
+    from mcgnn.text_embedding import Embedder, TextVectors
 
     def ask_qwen(inputs: list[live.TickInput]) -> list[Any]:
         return live.decode_answers(service(live.encode_inputs(inputs)))
@@ -244,13 +245,18 @@ def _live_graphs(
         raise ValueError(f"the {table.view!r} view needs Qwen, and no System 2 service was given")
     else:
         answer = ask_qwen
-    # A JSON view's texts are tokens: a token not seen in training gets its row of the input
-    # embeddings, as training's tokens did (graphs.json_document), not a text vector.
-    embedder = token_vectors if is_json(table.view) else None
-    vectors = TextVectors(table.texts, np.load(graphs_dir / "texts.npy"), embedder)
+    if is_json(table.view):
+        # A JSON view's tokens get their vectors over each live document, as training's
+        # were computed (graphs.json_vectors): the same model and recipe, loaded once. Its
+        # table has no text vectors (texts.npy is empty).
+        vectors = TextVectors([], np.zeros((0, TEXT_DIM), dtype=np.float16))
+        token_states = Embedder().token_states
+    else:
+        vectors = TextVectors(table.texts, np.load(graphs_dir / "texts.npy"))
+        token_states = None
     return LiveGraphs(
         answer, vectors, cfg.system2_period_steps, device, cfg.system2_history_ticks,
-        view=table.view,
+        view=table.view, token_states=token_states,
     )  # fmt: skip
 
 

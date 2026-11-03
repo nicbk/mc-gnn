@@ -113,7 +113,8 @@ The experiments are too costly to repeat for data that was not kept (user,
 | Experiment 1 is another transformer over the same patches, with the other experiments' parameter count, feeding the action head in the graph module's place | `patch_fusion.PatchTransformer` (review-guide.md, Part A) |
 | Parameter counts are matched between all experiments, and no parameter is wasted | `PolicyConfig.used_parameters_only`; `qwen_fusion.matched_ffn_width` |
 | A JSON document numbers nodes that share a label | `json_document.node_names` |
-| The JSON arm reads Qwen3-Embedding's contextual output for every token of the document, plus the `<\|endoftext\|>` summary token | **not built yet** (interpretation 3) |
+| The JSON arm reads Qwen3-Embedding's contextual output for every token of the document, plus the `<\|endoftext\|>` summary token, post-processed as every other arm's vectors (L2-normalised final hidden states) | `text_embedding.Embedder.token_states`, `graphs.json_vectors` |
+| Experiment 1's module gives the action heads one vector per step, as every module does | `patch_fusion.PatchTransformer` (the action token's output) |
 
 ## The agent's interpretations, awaiting the user's review
 
@@ -174,16 +175,17 @@ user confirms it.
      three `controls` triples.
    - **Labels repeated in a tick** are numbered ("command: click #2"; user,
      2026-11-03): 7.0% of training ticks had two nodes of one label.
-   - **Token vectors, being changed:** today each token's row of
-     Qwen3-Embedding's input embeddings, frozen and without context. The
-     user's design replaces them with Qwen3-Embedding's contextual output
-     for every token of the document, plus the `<|endoftext|>` summary token
-     (the token the other arms' node vectors are). Whether the token states
-     are L2-normalised, as the summary and the other arms' vectors are,
-     awaits the user (status.md, 2026-11-03).
+   - **Token vectors** (user, 2026-11-03): the other arms' recipe at every
+     token. That is Qwen3-Embedding's final hidden state over the whole
+     document, L2-normalised; the `<|endoftext|>` summary token's vector is
+     the recipe's vector of the document.
+     - They are computed once for the training table (`node_vectors.npy`,
+       about 35 GB for the full view and 10 GB for the commands view; about
+       $0.30–0.50 of L4 time in `e5_graphs`).
+     - At evaluation, each tick's document is embedded live.
    - **Positions:** a learned position embedding (2,048 positions; longer
-     documents are cut). A token's type vector is itself, and every token
-     is of the "belief" kind.
+     documents are cut, keeping the summary token). A token has no type or
+     kind.
 4. **Experiment 5 is PyTorch Geometric's `GATConv`**, the GAT the proposal
    cites, along B's relations.
    - One convolution per relation, 8 heads, no self-loops (each round's
@@ -201,8 +203,8 @@ user confirms it.
    - **Yardstick:** E5's graph transformer B, as trained (36,250,624
      parameters).
    - **Matched widths:** each module's feed-forward width is chosen to
-     reach it: patch transformer 3,905, plain transformer 3,777, JSON 3,649,
-     GAT 2,303.
+     reach it: patch transformer 4,464, plain transformer 4,317, JSON 4,244,
+     GAT 2,962.
    - **Every parameter is used** (`used_parameters_only`):
      - E5's dense arms created edge features they never read (0.53M);
      - every E5 module updated its nodes in the last round, which nothing

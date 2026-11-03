@@ -40,7 +40,7 @@ from mcgnn.graphs.schema import Graph
 from mcgnn.graphs.slots import Slot
 from mcgnn.graphs.views import is_json
 from mcgnn.graphs.views import view as graph_view
-from mcgnn.text_embedding import tokens
+from mcgnn.text_embedding import document_tokens
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -176,7 +176,7 @@ def build(rows: Iterable[dict[str, Any]], view: str = "full") -> GraphTable:
         g = assemble(beliefs, commands, slots, FRAME_WIDTH, FRAME_HEIGHT)
         n_beliefs = len(beliefs.nodes)  # beliefs come first: kind 0, then commands: kind 1
         if is_json(view):  # the graph as one JSON document's tokens (experiment 4)
-            g = token_graph(g, tokens)
+            g = token_graph(g, document_tokens)
             n_beliefs = len(g.nodes)  # a token has no kind of its own: all are kind 0
         for i, node in enumerate(g.nodes):
             out["node_text"].append(texts(node.text))

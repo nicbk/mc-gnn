@@ -6,10 +6,13 @@ vector: left padding, the last token's hidden state, L2 normalisation, and no
 instruction prefix (texts are embedded as documents). The model and revision
 are pinned; a table records them beside its vectors.
 
-The JSON arm (the proposal's experiment 4, ``graphs.json_document``) reads
-tokens instead of texts: ``tokens`` splits a document with the same model's
-tokenizer, and ``token_vectors`` gives each token its row of the model's
-input embeddings.
+The JSON arm (the proposal's experiment 4, ``graphs.json_document``) reads a
+whole document's tokens instead of short texts, with the same recipe applied
+to every token (user, 2026-11-03): ``document_tokens`` splits the document as
+the recipe does (the tokenizer appends its ``<|endoftext|>``), and
+``Embedder.token_states`` gives every token its final hidden state over the
+whole document, L2-normalised. The last token's is exactly the recipe's
+vector of the document, as every other arm's node vector is of its text.
 """
 
 from __future__ import annotations
@@ -37,42 +40,19 @@ def _tokenizer():
     return AutoTokenizer.from_pretrained(MODEL, revision=REVISION)
 
 
-def tokens(text: str) -> list[str]:
-    """``text`` split by the encoder's tokenizer, as token strings (one per vocabulary entry).
+# Documents the JSON arm reads are at most a few thousand tokens (json_document.MAX_TOKENS);
+# they are embedded whole, never cut by the recipe's MAX_TOKENS for short texts.
+DOCUMENT_BATCH_TOKENS = 32_768  # tokens per forward pass when embedding many documents
 
-    For the JSON arm (``graphs.json_document``). No special tokens are added.
+
+def document_tokens(text: str) -> list[str]:
+    """``text`` as the recipe tokenizes it, as token strings, the appended summary token last.
+
+    The tokenizer appends ``<|endoftext|>``, whose final hidden state is the
+    recipe's vector of the whole text (``Embedder.__call__``).
     """
     tokenizer = _tokenizer()
-    return tokenizer.convert_ids_to_tokens(tokenizer(text, add_special_tokens=False)["input_ids"])
-
-
-def token_vectors(pieces: Sequence[str]) -> npt.NDArray[np.float32]:
-    """``(len(pieces), DIM)`` float32: each token's row of the encoder's input embeddings.
-
-    The JSON arm's word vectors (``graphs.json_document``): the vectors the
-    encoder starts from, before any context, so one token always has one
-    vector. Not normalised (the rows are used as stored). The table is loaded
-    once per process, on the CPU (``_input_embeddings``).
-    """
-    if len(pieces) == 0:
-        return np.zeros((0, DIM), dtype=np.float32)
-    tokenizer = _tokenizer()
-    ids = tokenizer.convert_tokens_to_ids(list(pieces))
-    unknown = [p for p, i in zip(pieces, ids, strict=True) if i is None]
-    if unknown:
-        raise KeyError(f"not tokens of {MODEL}: {unknown[:5]}")
-    return _input_embeddings()[ids]
-
-
-@functools.cache
-def _input_embeddings() -> npt.NDArray[np.float32]:
-    """``(vocabulary, DIM)`` float32: the pinned model's input embedding table (about 620 MB)."""
-    import torch
-    from transformers import AutoModel
-
-    model = AutoModel.from_pretrained(MODEL, revision=REVISION, dtype=torch.float32)
-    with torch.no_grad():
-        return model.get_input_embeddings().weight.numpy().copy()
+    return tokenizer.convert_ids_to_tokens(tokenizer(text)["input_ids"])
 
 
 def embed(texts: Sequence[str], batch_size: int = 256) -> npt.NDArray[np.float32]:
@@ -111,6 +91,43 @@ class Embedder:
             # Left padding puts every sequence's last token at the last position.
             vectors = F.normalize(hidden[:, -1], p=2, dim=1)
             out[start : start + len(chunk)] = vectors.float().cpu().numpy()
+        return out
+
+    def token_states(self, documents: Sequence[Sequence[str]]) -> list[npt.NDArray[np.float32]]:
+        """Each document's ``(len(doc), DIM)`` float32 token vectors, in order (the JSON arm).
+
+        ``documents``: token strings (``document_tokens``, possibly cut by the
+        caller), each ending with the summary token. Every token's final
+        hidden state over its whole document, L2-normalised: the recipe of
+        ``__call__`` (same model, float32, left padding, final layer,
+        normalisation) applied to every position instead of the last only.
+        Documents are batched by length, at most ``DOCUMENT_BATCH_TOKENS``
+        padded tokens per forward pass.
+        """
+        import torch
+        import torch.nn.functional as F
+
+        out: list[npt.NDArray[np.float32]] = [np.zeros((0, DIM), np.float32)] * len(documents)
+        ids = [self.tokenizer.convert_tokens_to_ids(list(doc)) for doc in documents]
+        order = sorted((i for i in range(len(ids)) if ids[i]), key=lambda i: len(ids[i]))
+        pad = self.tokenizer.pad_token_id
+        while order:
+            # The next documents (shortest first) while the padded batch stays in budget.
+            size = 1
+            while size < len(order) and (size + 1) * len(ids[order[size]]) <= DOCUMENT_BATCH_TOKENS:
+                size += 1
+            chunk, order = order[:size], order[size:]
+            width = max(len(ids[i]) for i in chunk)
+            # Left padding, as the recipe: every document's last token is at the last position.
+            input_ids = torch.tensor([[pad] * (width - len(ids[i])) + ids[i] for i in chunk])
+            mask = torch.tensor([[0] * (width - len(ids[i])) + [1] * len(ids[i]) for i in chunk])
+            with torch.inference_mode():
+                hidden = self.model(
+                    input_ids=input_ids.to(self.device), attention_mask=mask.to(self.device)
+                ).last_hidden_state  # (n, width, DIM)
+            vectors = F.normalize(hidden, p=2, dim=-1).float().cpu().numpy()
+            for row, i in enumerate(chunk):
+                out[i] = vectors[row, width - len(ids[i]) :]
         return out
 
 

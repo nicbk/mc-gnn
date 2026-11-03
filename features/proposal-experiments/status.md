@@ -515,9 +515,14 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
   call's state.
 - **Checked every hour** by the scheduled task "Watch proposal evaluations"
   (bound to this session), with these rules:
-  1. **A failed call** (e.g. its coordinator hit its 3 h 10 min stop while
-     queued) is spawned again. It resumes from its finished trials. Not
-     when the teammate's spend has reached its $50 limit.
+  1. **A failed call** (e.g. its coordinator hit its stop) is spawned
+     again. It resumes from its finished trials. Not when the teammate's
+     spend has reached its $50 limit.
+     - **First check that its evaluation container is gone.** A
+       coordinator's death does not always stop its evaluation: on
+       2026-11-03, 3's went on running. Two copies would write one
+       directory. The progress line has stopped moving, or `modal container
+       logs <id>` names the evaluation directory.
   2. **Stalled because Modal has no L4** ("waiting to be scheduled on a
      GPU_L4 worker"): wait. If no evaluation progresses for two checks in
      a row, ask the user whether to switch GPU type. That trades
@@ -566,3 +571,15 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     teammate's billed total for the day is $20.73.
   - Now running: 2 (4/60), 2a (2/60), 5 (26/60). 3a has started; 3 is
     queued.
+- **2026-11-03 17:01–17:15 UTC (hourly check):**
+  - **Every coordinator spawned at 13:46–13:58 hit its 3 h 10 min stop:**
+    2 (40/60 trials), 2a (35/60), 3 (1/60), 3a (37/60), and 5 (60/60, no
+    record). That stop counted the 2+ hours spent waiting for L4s.
+  - **Fixed:** the coordinator's stop is now 12 h 10 min (it only waits,
+    about $0.06 an hour). The GPU container keeps its own 3 h stop.
+    Redeployed.
+  - **Experiment 3's evaluation container outlived its coordinator.** In
+    nearly 2 h since 15:21 it had finished one trial: starved, most likely
+    of Qwen's GPU. Stopped by hand, so the respawn could not run beside it.
+  - **Respawned 2, 2a, 3, 3a and 5** (calls in evaluation-calls.txt). Each
+    resumes from its finished trials; 5 only writes its record.

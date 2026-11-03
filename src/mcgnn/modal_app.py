@@ -798,10 +798,12 @@ def evaluate(
         "hf_dir": str(VOLUME_ROOT / "hf-cache"),  # System 2 weights cached by the E2 probe
         "system2_function_id": system2_function_id,
         "graphs_dir": str(VOLUME_ROOT / "e5" / "graphs" / graphs_key) if graphs_key else "",
-        # A later attempt keeps the trials an earlier one finished (stages.evaluate, ``resume``).
-        # Without it, an attempt restarted after its launcher went away (2026-11-03) began
-        # again from trial 0 and overwrote the finished ones.
-        "resume": attempts > 1,
+        # Always keep the trials an earlier attempt finished (stages.evaluate, ``resume``): the
+        # directory is keyed by every input, so they are this evaluation's, and a finished one
+        # returns its record above without running. Restarted attempts once began at trial 0
+        # and overwrote them (2026-11-03): first with no resume at all, then with
+        # ``attempts > 1``, when an attempt's start had not reached the Volume.
+        "resume": True,
     }
     args_path = out / "args.json"
     args_path.write_text(json.dumps(args, indent=2))

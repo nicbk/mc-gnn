@@ -833,6 +833,15 @@ def _view_graphs(view: str, structure: bool = False) -> str:
     return built["key"]
 
 
+# Windows per forward pass where the fabric's activations would not fit an H100 at the
+# default 16 (the batch stays 64; gradients accumulate exactly, stages.train). Measured
+# on the CPU (2026-11-03, the autograd-saved tensors of one forward at the trained size):
+# experiment 1's fabric saves about 105 GB per 16 windows (577 tokens, MLPs 7,812 wide, in
+# float32); experiments 2 and 5 about 27 and 29 GB. The JSON fabric was not measured (its
+# tables were not built yet): up to about 990 tokens a step, so it gets 8 to be safe.
+E5_MICRO_BATCH = {"gps_patches": 4, "gps_json": 8}
+
+
 def e5_config(arm: str, seed: int = 0, view: str = "full") -> Any:
     """The training config of one E5 arm (``qwen_fusion.QWEN_ARMS``) reading ``view``."""
     from mcgnn.configs.train import TrainConfig
@@ -842,10 +851,11 @@ def e5_config(arm: str, seed: int = 0, view: str = "full") -> Any:
 
     # The proposal's fabrics read DINOv3's CLS as the base transformer's first token (user,
     # 2026-11-03); E5's arms the learned token they were trained with.
+    micro_batch = {"micro_batch": E5_MICRO_BATCH[arm]} if arm in E5_MICRO_BATCH else {}
     return TrainConfig(
         **{**HEADS_TRAIN, "epochs": E4_EPOCHS}, camera_head="joint", fusion=arm, seed=seed,
         exclude_events=E5_HELD_OUT, graph_layers=E5_GRAPH_LAYERS[arm], graph_view=view,
-        cls_token=arm in FABRIC_ARMS,
+        cls_token=arm in FABRIC_ARMS, **micro_batch,
     )  # fmt: skip
 
 

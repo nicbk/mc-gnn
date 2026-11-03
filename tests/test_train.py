@@ -119,8 +119,9 @@ def test_training_reads_several_extract_results(tmp_path: Path):
 
 
 def _graphs(
-    tmp_path: Path, clips: list[str], unannotated: str, view: str = "full"
-) -> tuple[Path, Path]:
+    tmp_path: Path, clips: list[str], unannotated: str, view: str = "full",
+    structure: bool = False,
+) -> tuple[Path, Path]:  # fmt: skip
     """A graph table for ``clips`` (ticks 0 and 5 of 8 steps), except ``unannotated``."""
     from mcgnn.graphs.tensors import build
     from mcgnn.graphs.views import is_json
@@ -139,7 +140,7 @@ def _graphs(
                         "problems": []},
         }  # fmt: skip
 
-    table = build([row(c, s) for c in clips if c != unannotated for s in (0, 5)], view)
+    table = build([row(c, s) for c in clips if c != unannotated for s in (0, 5)], view, structure)
     table.save(tmp_path / "graphs.npz")
     rng = np.random.default_rng(0)
     if is_json(view):  # one vector per token occurrence (graphs.json_vectors); no texts
@@ -153,13 +154,28 @@ def _graphs(
 
 
 # E5's arms on the full graph, and every arm and view of the proposal's experiments
-# (mcgnn.proposal.EXPERIMENTS; the JSON views tokenize with the real tokenizer).
+# (mcgnn.proposal.EXPERIMENTS; the JSON views tokenize with the real tokenizer). The
+# proposal's fabrics read the CLS token and, experiment 5, the structural encodings.
 ARMS_AND_VIEWS = [
     ("qwen_dense", "full"), ("qwen_transformer", "full"), ("qwen_gcn", "full"),
-    ("patch_transformer", "none"), ("qwen_dense", "commands"), ("qwen_dense", "full_phrases"),
-    ("qwen_dense", "phrases"), ("qwen_json", "full_json"), ("qwen_json", "commands_json"),
-    ("qwen_gat", "full"), ("qwen_gat", "commands"),
+    ("gps_patches", "none"), ("gps_graph", "full"), ("gps_graph", "commands"),
+    ("gps_graph", "full_phrases"), ("gps_graph", "phrases"), ("gps_json", "full_json"),
+    ("gps_json", "commands_json"), ("gps_structure", "full"), ("gps_structure", "commands"),
 ]  # fmt: skip
+
+
+def _cls(tmp_path: Path, feats: Path) -> Path:
+    """Random CLS results for every shard of ``feats`` (``stages.cls_extract``'s format)."""
+    out = tmp_path / "cls"
+    (out / "shards").mkdir(parents=True)
+    rng = np.random.default_rng(1)
+    for path in sorted((feats / "shards").glob("*.labels.npz")):
+        n = len(np.load(str(path).replace(".labels.npz", ".features.npy"), mmap_mode="r"))
+        name = path.name.replace(".labels.npz", "")
+        np.save(out / "shards" / f"{name}.cls.npy",
+                rng.integers(-127, 128, (n, 1, 32), dtype=np.int8))  # fmt: skip
+        np.save(out / "shards" / f"{name}.cls_scales.npy", np.full((n, 1), 0.01, np.float16))
+    return out
 
 
 @pytest.mark.slow
@@ -181,14 +197,17 @@ def test_e5_arms_train_on_annotated_clips_only_without_a_task_token(
     arrays["events"][1] = held  # one training clip becomes a zombie kill
     np.savez(shard, **arrays)
     data = stage.load([(feats, feats)])
-    graphs = _graphs(tmp_path, data.clip_ids, unannotated=data.clip_ids[0], view=view)
+    graphs = _graphs(tmp_path, data.clip_ids, unannotated=data.clip_ids[0], view=view,
+                     structure=arm == "gps_structure")  # fmt: skip
+    fabric = arm.startswith("gps_")
     cfg = TrainConfig(
         epochs=1, batch_size=2, micro_batch=1, warmup_steps=1, window_steps=4, fusion=arm,
-        exclude_events=(held,), graph_layers=4, graph_view=view,
+        exclude_events=(held,), graph_layers=4, graph_view=view, cls_token=fabric,
     )  # fmt: skip
     out = tmp_path / "train"
     out.mkdir()
-    metrics = stage.run(cfg, [(feats, feats)], out, torch.device("cpu"), graphs=graphs)
+    metrics = stage.run(cfg, [(feats, feats)], out, torch.device("cpu"), graphs=graphs,
+                        cls_dirs=[_cls(tmp_path, feats)] if fabric else None)  # fmt: skip
     assert np.isfinite(metrics["best_val_loss"])
     unannotated = {data.clip_ids[0]}
     expected = [

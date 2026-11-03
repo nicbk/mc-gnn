@@ -242,7 +242,8 @@ def test_agent_reads_the_held_graph_as_training_would(tmp_path: Path, monkeypatc
 
 
 @pytest.mark.slow
-def test_evaluation_steps_slots_in_lockstep_and_logs_every_tick(tmp_path: Path, monkeypatch):
+@pytest.mark.parametrize("arm", ["qwen_gcn", "gps_structure"])
+def test_evaluation_steps_slots_in_lockstep_and_logs_every_tick(tmp_path: Path, monkeypatch, arm):
     """The coordinator end to end with fake workers (no simulator): Qwen's ticks of slots
     that overlap are answered in one batch, every trial's ticks are logged, each tick
     crosses the encode/decode boundary, and the outcomes are counted."""
@@ -261,7 +262,10 @@ def test_evaluation_steps_slots_in_lockstep_and_logs_every_tick(tmp_path: Path, 
     from mcgnn.policy import Policy, PolicyConfig
     from mcgnn.stages import evaluate
 
-    cfg = PolicyConfig(n_tasks=1, feature_dim=8, d_model=16, heads=2, fusion="qwen_gcn")
+    # E5's arm C, and experiment 5's fabric, which reads the CLS token and its structure.
+    fabric = arm == "gps_structure"
+    cfg = PolicyConfig(n_tasks=1, feature_dim=8, d_model=16, heads=2, fusion=arm,
+                       cls_token=fabric)  # fmt: skip
     torch.save({"policy": Policy(cfg).state_dict(), "config": asdict(cfg), "vocab": ["<none>"],
                 "window_steps": 4}, tmp_path / "policy.pt")  # fmt: skip
 
@@ -278,10 +282,17 @@ def test_evaluation_steps_slots_in_lockstep_and_logs_every_tick(tmp_path: Path, 
 
     graphs = tmp_path / "graphs"
     graphs.mkdir()
-    table = build([])
+    table = build([], structure=fabric)
+    if fabric:  # PyG's transforms import on first use; not while the slots' timing is measured
+        from mcgnn.graphs.structure import encode
+
+        encode(0, np.zeros((0, 2), dtype=np.int64))
     table.save(graphs / "graphs.npz")
     np.save(graphs / "texts.npy", np.zeros((0, text_embedding.DIM), dtype=np.float16))
     monkeypatch.setattr(agent_module, "FrozenEncoder", _Encoder)
+    monkeypatch.setattr(agent_module, "cls_and_patches",
+                        lambda encoder, frames: (torch.zeros(len(frames), 8),
+                                                 torch.zeros(len(frames), 576, 8)))  # fmt: skip
     monkeypatch.setattr(text_embedding, "Embedder", _Embedder)
     monkeypatch.setattr(worker, "serve", serve_fake_trials)
     engine = _Engine()
@@ -384,11 +395,11 @@ def test_a_tick_that_cannot_be_stored_is_kept_as_invalid_not_raised(monkeypatch)
     calls = {"n": 0}
     real_build = live_module.build
 
-    def flaky(rows, view="full"):
+    def flaky(rows, view="full", structure=False):
         calls["n"] += 1
         if calls["n"] == 2:  # the second tick's first packing
             raise ValueError("planted")
-        return real_build(rows, view)
+        return real_build(rows, view, structure)
 
     monkeypatch.setattr(live_module, "build", flaky)
     episode = LiveEpisode("e", "Kill a sheep.", period=5)

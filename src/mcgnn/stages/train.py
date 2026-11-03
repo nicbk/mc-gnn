@@ -86,6 +86,11 @@ class Shards:
     # table row each step reads (-1: no graph).
     graph_table: GraphTable | None = None
     graph_tick: list[npt.NDArray[np.int64]] | None = None
+    # The proposal's runs: per shard DINOv3's CLS token of every step, in the patches' int8
+    # format with one token, (N_steps, 1, D) and (N_steps, 1) scales (stages.cls_extract).
+    # A batch puts it before the patches, as token 0 (``_gather``).
+    cls: list[npt.NDArray[np.int8]] | None = None
+    cls_scales: list[npt.NDArray[np.float16]] | None = None
 
 
 def add_graphs(data: Shards, table: GraphTable, period: int) -> npt.NDArray[np.bool_]:
@@ -136,7 +141,11 @@ def add_instructions(data: Shards, period: int, actions: bool = False) -> None:
     data.instruction = out
 
 
-def load(sources: list[tuple[Path, ...]], only: set[str] | None = None) -> Shards:
+def load(
+    sources: list[tuple[Path, ...]],
+    only: set[str] | None = None,
+    cls_dirs: list[Path] | None = None,
+) -> Shards:
     """Read every shard of each ``(extract result, camera labels[, targets])`` directory tuple.
 
     Large sequential reads, in parallel. Each labels and targets file is
@@ -146,12 +155,17 @@ def load(sources: list[tuple[Path, ...]], only: set[str] | None = None) -> Shard
     ``only``: keep just these clips (by id). Each shard's features are then
     memory-mapped and only those clips' rows copied, so a small subset (e.g.
     an annotated sample) loads in minutes instead of reading every shard.
+
+    ``cls_dirs``: one per source, the CLS results of its extraction
+    (``stages.cls_extract``); each shard's CLS is checked against its step count.
     """
-    pairs: list[tuple[Path, Path, Path | None]] = []
+    pairs: list[tuple[Path, Path, Path | None, Path | None]] = []
     with_targets = {len(src) == 3 for src in sources}
     if len(with_targets) != 1:
         raise ValueError("give targets for every source or for none")
-    for features_dir, labels_dir, *targets_dir in sources:
+    if cls_dirs is not None and len(cls_dirs) != len(sources):
+        raise ValueError(f"{len(cls_dirs)} CLS results for {len(sources)} sources")
+    for i, (features_dir, labels_dir, *targets_dir) in enumerate(sources):
         found = sorted((features_dir / "shards").glob("shard-*.labels.npz"))
         if not found:
             raise FileNotFoundError(f"no shards under {features_dir / 'shards'}")
@@ -162,12 +176,15 @@ def load(sources: list[tuple[Path, ...]], only: set[str] | None = None) -> Shard
                 targets_dir[0] / "shards" / path.name.replace(".labels.npz", ".targets.npz")
                 if targets_dir
                 else None,
+                cls_dirs[i] / "shards" / path.name.replace(".labels.npz", ".cls.npy")
+                if cls_dirs is not None
+                else None,
             )
             for path in found
         ]
 
-    def read(pair: tuple[Path, Path, Path | None]) -> dict[str, Any]:
-        path, degrees, targets = pair
+    def read(pair: tuple[Path, Path, Path | None, Path | None]) -> dict[str, Any]:
+        path, degrees, targets, cls = pair
         base = str(path).removesuffix(".labels.npz")
         with np.load(path) as z:
             out = {name: z[name] for name in z.files}
@@ -182,6 +199,11 @@ def load(sources: list[tuple[Path, ...]], only: set[str] | None = None) -> Shard
                 out["targets"] = {name: z[name] for name in z.files}
             if len(out["targets"]["kind"]) != len(out["camera"]):
                 raise ValueError(f"{targets} does not match {path}")
+        if cls is not None:
+            out["cls"] = np.load(cls, mmap_mode=mode)
+            out["cls_scales"] = np.load(str(cls).replace(".cls.npy", ".cls_scales.npy"))
+            if len(out["cls"]) != len(out["camera"]) or len(out["cls_scales"]) != len(out["cls"]):
+                raise ValueError(f"{cls} does not match {path}")
         return out if only is None else _keep_clips(out, only)
 
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -199,6 +221,8 @@ def load(sources: list[tuple[Path, ...]], only: set[str] | None = None) -> Shard
         is_val=np.concatenate([p["is_val"] for p in parts]),
         clip_ids=[str(c) for p in parts for c in p["clip_ids"]],
         targets=[p["targets"] for p in parts] if with_targets == {True} else None,
+        cls=[p["cls"] for p in parts] if cls_dirs is not None else None,
+        cls_scales=[p["cls_scales"] for p in parts] if cls_dirs is not None else None,
     )
 
 
@@ -209,7 +233,8 @@ def _keep_clips(shard: dict[str, Any], only: set[str]) -> dict[str, Any]:
         [np.arange(shard["starts"][i], shard["starts"][i] + shard["n_steps"][i]) for i in keep]
         or [np.zeros(0, dtype=np.int64)]
     )
-    per_step = ("features", "scales", "camera_deg", "buttons", "camera", "gui_open")
+    per_step = ("features", "scales", "camera_deg", "buttons", "camera", "gui_open", "cls",
+                "cls_scales")  # fmt: skip
     out = {k: np.ascontiguousarray(shard[k][rows]) for k in per_step if k in shard}
     for k in ("clip_ids", "events", "is_val", "n_steps"):
         out[k] = shard[k][keep]
@@ -251,8 +276,15 @@ def _gather(
     for clip, start in zip(clips.tolist(), starts.tolist(), strict=True):
         shard = int(data.clip_shard[clip])
         rows = slice(int(data.clip_start[clip]) + start, int(data.clip_start[clip]) + start + width)
-        out["q"].append(data.features[shard][rows])
-        out["scale"].append(data.scales[shard][rows])
+        if data.cls is not None and data.cls_scales is not None:
+            # The CLS first, as token 0 of every step: (W, 1 + T, D) and (W, 1 + T).
+            out["q"].append(np.concatenate([data.cls[shard][rows], data.features[shard][rows]], 1))
+            out["scale"].append(
+                np.concatenate([data.cls_scales[shard][rows], data.scales[shard][rows]], 1)
+            )
+        else:
+            out["q"].append(data.features[shard][rows])
+            out["scale"].append(data.scales[shard][rows])
         out["buttons"].append(data.buttons[shard][rows])
         out["camera"].append(data.camera[shard][rows])
         out["camera_deg"].append(data.camera_deg[shard][rows])
@@ -511,17 +543,22 @@ def run(
     device: torch.device,
     commit: Callable[[], None] = lambda: None,
     graphs: tuple[Path, Path] | None = None,
+    cls_dirs: list[Path] | None = None,
 ) -> dict[str, object]:
     """Train on ``(extract result, camera labels)`` pairs; keep the best checkpoint.
 
     ``commit`` persists the checkpoints after every epoch (the Volume's commit).
     ``graphs``: E5's arms only: the annotation's ``GraphTable`` (``.npz``) and its
     text vectors (``.npy``, one row per ``GraphTable.texts``).
+    ``cls_dirs``: with ``cfg.cls_token``, each source's CLS results
+    (``stages.cls_extract``), read as every step's token 0.
     Returns the metrics written to ``metrics.json`` (without the per-epoch history).
     """
     torch.manual_seed(cfg.seed)
     loaded_at = time.time()
-    data = load(sources)
+    if cfg.cls_token != (cls_dirs is not None):
+        raise ValueError("give the CLS results exactly when the config reads the CLS token")
+    data = load(sources, cls_dirs=cls_dirs)
     load_seconds = round(time.time() - loaded_at, 1)
     period = TargetConfig().period_steps  # System 2's tick: targets and instructions
     if cfg.instructions:
@@ -579,8 +616,8 @@ def run(
         camera_head=cfg.camera_head,
         fusion=cfg.fusion,
         graph_layers=cfg.graph_layers,
-        used_parameters_only=cfg.used_parameters_only,
         graph_view=cfg.graph_view,
+        cls_token=cfg.cls_token,
         max_targets=int(data.targets[0]["kind"].shape[1]) if data.targets else 3,
         instructions=cfg.instructions,
         instruction_skip=cfg.instruction_skip,

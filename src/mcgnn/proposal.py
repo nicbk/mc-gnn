@@ -25,7 +25,7 @@ from dataclasses import dataclass
 class Experiment:
     """One experiment: the arm, the view it reads, and what it tests (the proposal's words)."""
 
-    arm: str  # qwen_fusion.QWEN_ARMS
+    arm: str  # qwen_fusion.FABRIC_ARMS (mcgnn.fabrics)
     view: str  # graphs.views.GRAPH_VIEWS
     tests: str
 
@@ -37,26 +37,31 @@ class Experiment:
 
 EXPERIMENTS = {
     "1": Experiment(
-        "patch_transformer", "none",
+        "gps_patches", "none",
         "a transformer from the DINOv3 patches to the action head, with no graph",
     ),
     "2": Experiment(
-        "qwen_dense", "full",
-        "a fully connected transformer over the graph's nodes, ignoring its edges",
+        "gps_graph", "full",
+        "a fully connected transformer over the graph's nodes and edges, without their "
+        "connectivity",
     ),
-    "2a": Experiment("qwen_dense", "commands", "experiment 2 with the command nodes only"),
+    "2a": Experiment("gps_graph", "commands", "experiment 2 with the command nodes only"),
     "3": Experiment(
-        "qwen_dense", "full_phrases",
+        "gps_graph", "full_phrases",
         "experiment 2 with each command head merged with its arguments into one node",
     ),
-    "3a": Experiment("qwen_dense", "phrases", "experiment 3 with the command nodes only"),
+    "3a": Experiment("gps_graph", "phrases", "experiment 3 with the command nodes only"),
     "4": Experiment(
-        "qwen_json", "full_json",
+        "gps_json", "full_json",
         "a fully connected transformer over the graph written as one JSON document",
     ),
-    "4a": Experiment("qwen_json", "commands_json", "experiment 4 with the command nodes only"),
-    "5": Experiment("qwen_gat", "full", "a four-layer GAT over the environment graph"),
-    "5a": Experiment("qwen_gat", "commands", "experiment 5 with the command nodes only"),
+    "4a": Experiment("gps_json", "commands_json", "experiment 4 with the command nodes only"),
+    "5": Experiment(
+        "gps_structure", "full",
+        "experiment 2's graph transformer told the graph's structure (local message passing, "
+        "structural encodings, attention biases)",
+    ),
+    "5a": Experiment("gps_structure", "commands", "experiment 5 with the command nodes only"),
 }  # fmt: skip
 
 SEED = 0  # one training seed per experiment, as in E5

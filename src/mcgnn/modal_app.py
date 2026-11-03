@@ -399,6 +399,18 @@ def _extract_key(cfg: FeatureConfig, pack_key: str) -> str:
     return runs.cache_key("extract", cfg, runs.stage_code_hash("mcgnn.stages.extract"), pack_key)
 
 
+def cls_key(extract_key: str) -> str:
+    """The key of the CLS result aligned to ``extract_key`` (``mcgnn.stages.cls_extract``).
+
+    The extract key already covers its config and inputs; the CLS stage's own
+    code is the rest.
+    """
+    return runs.cache_key(
+        "cls", {"extract": extract_key}, runs.stage_code_hash("mcgnn.stages.cls_extract"),
+        extract_key,
+    )  # fmt: skip
+
+
 @app.function(
     volumes={VOLUME_MOUNT: volume},
     secrets=[hf_secret],
@@ -532,25 +544,34 @@ def train_key(
     extract_keys: tuple[str, ...],
     targets_keys: tuple[str, ...] = (),
     graphs_key: str = "",
+    cls_keys: tuple[str, ...] = (),
 ) -> str:
-    """The cache key of ``train(cfg, extract_keys, targets_keys, graphs_key)``."""
-    upstream = _train_upstream(extract_keys, targets_keys, graphs_key)
+    """The cache key of ``train(cfg, extract_keys, targets_keys, graphs_key, cls_keys=...)``."""
+    upstream = _train_upstream(extract_keys, targets_keys, graphs_key, cls_keys)
     return runs.cache_key("train", cfg, runs.stage_code_hash("mcgnn.stages.train"), upstream)
 
 
 def _train_upstream(
-    extract_keys: tuple[str, ...], targets_keys: tuple[str, ...], graphs_key: str = ""
+    extract_keys: tuple[str, ...],
+    targets_keys: tuple[str, ...],
+    graphs_key: str = "",
+    cls_keys: tuple[str, ...] = (),
 ) -> str:
-    """The training run's upstream, as recorded: extract keys, then targets, then graphs.
+    """The training run's upstream, as recorded: extract keys, targets, CLS, then graphs.
 
-    The targets keys and the graph table (E5) are added only when given, so
-    earlier keys are unchanged.
+    The targets keys, the CLS results (the proposal's runs) and the graph table
+    (E5) are added only when given, so earlier keys are unchanged. The graph
+    table stays last: ``modal_e5.trained_graphs_key`` reads it from there.
     """
     if targets_keys and len(targets_keys) != len(extract_keys):
         raise ValueError("give one targets key per extract key")
+    if cls_keys and len(cls_keys) != len(extract_keys):
+        raise ValueError("give one CLS key per extract key")
     upstream = "+".join(extract_keys)
     if targets_keys:
         upstream += "|targets:" + "+".join(targets_keys)
+    if cls_keys:
+        upstream += "|cls:" + "+".join(cls_keys)
     if graphs_key:
         upstream += "|graphs:" + graphs_key
     return upstream
@@ -572,6 +593,7 @@ def train(
     targets_keys: tuple[str, ...] = (),
     graphs_key: str = "",
     res: Resources = TRAIN_RES,
+    cls_keys: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Stage 3 (GPU): train the behavioural-cloning policy on one or more extract results.
 
@@ -585,13 +607,15 @@ def train(
     are read from (``modal_e5.e5_graphs``, under ``e5/graphs/<key>``).
     ``res``: the resources the caller requested with ``with_options`` (for
     the cost estimate; the defaults are this function's own).
+    ``cls_keys``: with ``cfg.cls_token``, one CLS result per extract result,
+    in the same order (``modal_proposal.extract_cls``).
     """
     import torch
 
     from mcgnn.stages import train as stage
 
-    upstream = _train_upstream(extract_keys, targets_keys, graphs_key)
-    key = train_key(cfg, extract_keys, targets_keys, graphs_key)
+    upstream = _train_upstream(extract_keys, targets_keys, graphs_key, cls_keys)
+    key = train_key(cfg, extract_keys, targets_keys, graphs_key, cls_keys)
     out = _result_dir(key)
     if (existing := runs.read_record(out)) is not None:
         return existing
@@ -623,9 +647,17 @@ def train(
     if graphs_key:
         table = VOLUME_ROOT / "e5" / "graphs" / graphs_key
         graphs = (table / "graphs.npz", table / "texts.npy")
+    cls_dirs = None
+    if cls_keys:
+        for k, extract in zip(cls_keys, extract_keys, strict=True):
+            cls_record = runs.read_record(_result_dir(k))
+            if cls_record is None or cls_record.get("upstream") != extract:
+                raise FileNotFoundError(f"no completed CLS result {k} for extract {extract}")
+        cls_dirs = [_result_dir(k) for k in cls_keys]
     summary = stage.run(
-        cfg, sources, out, torch.device(TRAIN_DEVICE), commit=volume.commit, graphs=graphs
-    )
+        cfg, sources, out, torch.device(TRAIN_DEVICE), commit=volume.commit, graphs=graphs,
+        cls_dirs=cls_dirs,
+    )  # fmt: skip
     summary = {**summary, "encoder": encoder, "ticks_per_step": ticks, "extract_keys": extract_keys}
     return _finish(key, "train", cfg, upstream, started, summary, res, attempts)
 

@@ -53,7 +53,7 @@ class TrainConfig:
     graph_layers: int = 2
     # Which part of Qwen's graph E5's arm reads (PolicyConfig.graph_view; graphs.views).
     graph_view: str = "full"
-    # The graph module builds only parameters its output depends on
-    # (PolicyConfig.used_parameters_only): on for every new run (2026-11-03); E5's runs
-    # were trained without it.
-    used_parameters_only: bool = True
+    # The base transformer's first token is DINOv3's CLS token instead of the learned task
+    # token (PolicyConfig.cls_token; the proposal's runs, user, 2026-11-03). Needs the CLS
+    # results of every extraction (stages.cls_extract).
+    cls_token: bool = False

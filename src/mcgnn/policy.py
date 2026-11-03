@@ -62,11 +62,11 @@ class PolicyConfig:
     # E5's structure tests (mcgnn.graphs.views.GRAPH_VIEWS): which part of Qwen's graph the
     # arm reads; "full" for arms A-C and for every checkpoint saved before the field.
     graph_view: str = "full"
-    # Build only the graph-module parameters the action's output depends on
-    # (qwen_fusion.QwenGraphFusion, used_only): every training since the proposal's
-    # experiments sets it (TrainConfig.used_parameters_only). False is E5's modules as
-    # trained, so their checkpoints, saved before the field, still load.
-    used_parameters_only: bool = False
+    # The proposal's runs (user, 2026-11-03): the base transformer's first token is DINOv3's
+    # CLS token, projected as the patches are, plus a learned position, instead of the
+    # learned task token; ``features`` then carry the CLS as token 0 of every step
+    # (stages.cls_extract, features.cls). False for every checkpoint saved before the field.
+    cls_token: bool = False
     # E4-min: a text instruction node in the graph (mcgnn.instructions); needs a fusion arm.
     instructions: bool = False
     # E4-min, second policy: the instruction's vector also goes straight to the action
@@ -201,7 +201,12 @@ class Policy(nn.Module):
         d = cfg.d_model
         self.project = nn.Linear(cfg.feature_dim, d)
         self.spatial_pos = nn.Parameter(torch.zeros(1, cfg.tokens_per_step, d))
-        self.task_embed = nn.Embedding(cfg.n_tasks, d)
+        if cfg.cls_token:
+            if cfg.fusion not in QWEN_ARMS:
+                raise ValueError("the CLS token replaces the task token: Qwen's arms only")
+            self.cls_pos = nn.Parameter(torch.zeros(1, 1, d))  # marks the CLS position
+        else:
+            self.task_embed = nn.Embedding(cfg.n_tasks, d)
         self.router = router if router is not None else TransformerRouter(cfg)
         self.temporal_pos = nn.Parameter(torch.zeros(1, cfg.max_steps, d))
         self.temporal = _encoder_stack(cfg, cfg.temporal_layers)
@@ -227,9 +232,7 @@ class Policy(nn.Module):
         if cfg.fusion in QWEN_ARMS:
             if cfg.instructions:
                 raise ValueError("E5's arms read Qwen's graph, not E4's instructions")
-            self.qwen = build_fusion(
-                d, cfg.heads, cfg.graph_layers, cfg.fusion, used_only=cfg.used_parameters_only
-            )
+            self.qwen = build_fusion(d, cfg.heads, cfg.graph_layers, cfg.fusion, cfg.dropout)
         elif cfg.fusion != "none":
             self.fusion = GraphFusion(
                 d, cfg.heads, cfg.graph_layers, cfg.max_targets, cfg.fusion, cfg.instructions,
@@ -253,7 +256,9 @@ class Policy(nn.Module):
         """Predict action logits.
 
         Args:
-            features: ``(B, S, tokens_per_step, feature_dim)`` encoder tokens.
+            features: ``(B, S, tokens_per_step, feature_dim)`` encoder tokens; with
+                ``cfg.cls_token``, ``(B, S, 1 + tokens_per_step, feature_dim)``, the
+                CLS first.
             task_ids: ``(B,)`` int64 task indices (0 = no task).
             targets: per-step grounded targets (``mcgnn.fusion.Targets``);
                 required when ``cfg.fusion`` is not ``"none"``.
@@ -270,6 +275,9 @@ class Policy(nn.Module):
             pitch logits, then 11 yaw logits); ``flow``, the conditioning
             ``(B, S, d)`` for ``FlowCameraHead.loss`` and ``.sample``.
         """
+        if self.cfg.cls_token:
+            # Token 0 of every step is DINOv3's CLS (stages.cls_extract); the rest the patches.
+            cls_features, features = features[:, :, 0], features[:, :, 1:]
         b, s, n_tok, _ = features.shape
         if s > self.cfg.max_steps:
             raise ValueError(f"sequence of {s} steps exceeds max_steps={self.cfg.max_steps}")
@@ -283,9 +291,13 @@ class Policy(nn.Module):
                 targets = targets.blank()
             elif self.cfg.fusion == "feature":
                 tokens = tokens + self.fusion.patch_embedding(targets)
-        task_vec = self.task_embed(task_ids)  # (B, d)
-        task = task_vec[:, None, None, :].expand(b, s, 1, -1)  # (B, S, 1, d)
-        routed = self.router(torch.cat([task, tokens], dim=2).reshape(b * s, n_tok + 1, -1))
+        if self.cfg.cls_token:
+            # The base transformer's first token: the step's CLS, projected as the patches are.
+            first = (self.project(cls_features) + self.cls_pos)[:, :, None, :]  # (B, S, 1, d)
+        else:
+            task_vec = self.task_embed(task_ids)  # (B, d)
+            first = task_vec[:, None, None, :].expand(b, s, 1, -1)  # (B, S, 1, d)
+        routed = self.router(torch.cat([first, tokens], dim=2).reshape(b * s, n_tok + 1, -1))
         if self.qwen is not None:
             if graph is None:
                 raise ValueError(f"fusion {self.cfg.fusion!r} needs Qwen's graph")

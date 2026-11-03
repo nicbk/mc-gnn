@@ -89,6 +89,7 @@ from mcgnn.actions import VPTActionCodec
 from mcgnn.camera import N_BINS, CameraTables, decode_degrees
 from mcgnn.configs.targets import TrackerConfig
 from mcgnn.evaluation.search import Search
+from mcgnn.features.cls import cls_and_patches
 from mcgnn.features.encoders import FrozenEncoder
 from mcgnn.features.quantize import roundtrip
 from mcgnn.fusion import Targets
@@ -246,9 +247,14 @@ class Agent:
         """
         slots = sorted(frames)
         # The same int8 round trip as the cached training tokens (mcgnn.features.quantize).
-        features = roundtrip(
-            self.encoder.patch_tokens(np.stack([frames[s] for s in slots]))
-        )  # (N, T, D)
+        stacked = np.stack([frames[s] for s in slots])
+        if self.cfg.cls_token:
+            # DINOv3's CLS as token 0, as training's batches hold it (stages.cls_extract):
+            # the same forward pass, each token quantised with its own scale.
+            cls, patches = cls_and_patches(self.encoder, stacked)
+            features = roundtrip(torch.cat([cls[:, None], patches], dim=1))  # (N, 1 + T, D)
+        else:
+            features = roundtrip(self.encoder.patch_tokens(stacked))  # (N, T, D)
         if self.targeted:
             feats = normalise_tokens(features, self.tracker_cfg.centre).cpu()
             self._update_targets(slots, frames, feats)
@@ -435,15 +441,17 @@ class Agent:
         """
         probs = torch.softmax(button_logits, dim=-1)  # (ticks, classes)
         chosen = probs.gather(-1, buttons[:, None].to(probs.device))[:, 0]
+        # Probabilities to 4 significant figures: among 8,641 classes a chosen one can be far
+        # below 1e-4, which 4 decimal places would log as 0.
         out: dict[str, list[Any]] = {
             "button_class": buttons.tolist(),
-            "button_p": [round(float(v), 4) for v in chosen],
+            "button_p": [_significant(v) for v in chosen],
             "button_entropy": [round(float(v), 4) for v in _entropy(probs)],
         }
         if self.cfg.camera_head == "joint":
             camera = torch.softmax(camera_out.float(), dim=-1)
             out["camera_entropy"] = [round(float(v), 4) for v in _entropy(camera)]
-            out["camera_p_max"] = [round(float(v), 4) for v in camera.max(-1).values]
+            out["camera_p_max"] = [_significant(v) for v in camera.max(-1).values]
         return out
 
     def _log_step(
@@ -564,3 +572,8 @@ def _tick_action(action: dict[str, Any]) -> dict[str, Any]:
     if camera is not None:
         out["camera"] = [round(float(v), 2) for v in np.asarray(camera).reshape(-1)[:2]]
     return out
+
+
+def _significant(value: Any, digits: int = 4) -> float:
+    """``value`` as a float rounded to ``digits`` significant figures."""
+    return float(f"{float(value):.{digits}g}")

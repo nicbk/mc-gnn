@@ -256,7 +256,7 @@ def _live_graphs(
         token_states = None
     return LiveGraphs(
         answer, vectors, cfg.system2_period_steps, device, cfg.system2_history_ticks,
-        view=table.view, token_states=token_states,
+        view=table.view, token_states=token_states, structure=table.structure,
     )  # fmt: skip
 
 

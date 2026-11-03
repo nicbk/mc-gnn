@@ -225,3 +225,70 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
       JSON arms on per-token vectors;
     - ruff clean.
 
+- **2026-11-03 (the user's review, third round: CLS token, GPS fabrics for every
+  experiment, structure for experiment 5; built and checked locally; $0):**
+  - **Decided by the user** (index.md, "Decisions"):
+    - DINOv3's CLS token, extracted over the existing training data, is the
+      base transformer's first token;
+    - every fabric is PyG's `GPSConv`;
+    - experiments 2–3a read the graph's nodes and edges as tokens, with no
+      connectivity and no positional encoding;
+    - experiment 5 is the same graph transformer told the structure:
+      `GINEConv` local message passing, random-walk and Laplacian encodings,
+      distance, direction and path-encoding attention biases, all in
+      experiment 5 only;
+    - no GAT.
+  - **Built:**
+    - `features/cls.py`, `stages/cls_extract.py`, and the CLS functions in
+      `modal_proposal.py`;
+    - the CLS through training, the policy and the agent;
+    - `graphs/structure.py`, and the encodings in tables and batches;
+    - `fabrics/` (layer, tokens, patches, graph, inputs);
+    - E5's `qwen_fusion` restored to its trained form;
+    - the retired modules removed: `patch_fusion`, the GAT and JSON arms in
+      `qwen_fusion`, `used_parameters_only`.
+  - **Checks:**
+    - **The cached features' keys are unchanged** (b9ddf4c6, 812311e6,
+      5f1cae0f, recomputed from the code): the extraction stage's code is
+      untouched.
+    - **Every fabric** is at E5's B count (36,250,624) within 0.01%, every
+      parameter used (gradient test).
+    - **The wiring known answer:**
+      - experiment 2's fabric cannot tell "attack → sheep, avoid → zombie"
+        from the swap; experiment 5's can;
+      - order invariance without positional encodings;
+      - micro-batch slices equal their steps collated alone.
+    - **Encodings, known values:**
+      - a – e – b path: distances 2 and 1, all four directions, the path
+        through e;
+      - return probabilities 1/2 at a and 1 at e at step 2.
+      - 3.2 ms a tick, about 3.5 min for the full table; 32 tokens a step on
+        average, 63 at most.
+    - **The CLS stage on fakes:**
+      - stored row for row;
+      - refuses another clip order and a cache of other frames, writing
+        nothing;
+      - a finished shard is skipped.
+    - **Full suite:** 409 passed. **Slow tests:** 20 passed, including every
+      arm and view training end to end with the CLS (experiment 5 with
+      encodings), and the evaluation coordinator running experiment 5 live.
+    - Ruff clean.
+  - **Found and fixed on the way:**
+    - PyG's `GPSConv` builds its local norm even without a local conv; it is
+      no longer built there.
+    - The step log rounded probabilities to 4 decimals, logging an untrained
+      policy's chosen-button probability (below 1e-4 among 8,641 classes) as
+      0. It now keeps 4 significant figures.
+  - **Quote for the CLS stage** (not launched):
+    - one A100-80GB container per extraction shard, as the extraction used
+      (14 shards: 8, 4 and 2);
+    - the same decoding and encoding as the extraction, which cost $1.58,
+      $1.34 and $0.51 by its records: **about $3.40**, about 10 min wall
+      time;
+    - hard stop 30 min per shard;
+    - storage about 0.3 GB.
+  - **Expected outputs:**
+    - `n_steps` 136,341, 140,377 and 44,905;
+    - `patch_values_equal_share` of 1.0 on every shard (the same GPU type and
+      batches);
+    - the stage stops itself below 0.99.

@@ -27,7 +27,7 @@ row-major indices into the encoder's 18 × 32 grid (``assemble.PATCHES``).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
@@ -38,6 +38,7 @@ from mcgnn.graphs.assemble import assemble
 from mcgnn.graphs.json_document import token_graph
 from mcgnn.graphs.schema import Graph
 from mcgnn.graphs.slots import Slot
+from mcgnn.graphs.structure import ENCODING_DIM, PATH_EDGES
 from mcgnn.graphs.views import is_json
 from mcgnn.graphs.views import view as graph_view
 from mcgnn.text_embedding import document_tokens
@@ -90,6 +91,23 @@ class GraphTable:
     slot_patch_ptr: Int
     slot_patches: Int
     view: str = "full"  # the part of each tick's graph packed (``graphs.views``)
+    # Experiment 5's structural encodings of each tick's token graph (``graphs.structure``),
+    # present when built with ``structure=True`` (empty otherwise, and in every table saved
+    # before them). Per tick ``t`` with ``n_t`` tokens: rows ``[tok_ptr[t], tok_ptr[t + 1])``
+    # of ``enc_node`` ``(Σ n_t, ENCODING_DIM)``, and the ``n_t × n_t`` pairs, row-major,
+    # ``[pair_ptr[t], pair_ptr[t + 1])`` of ``enc_distance``, ``enc_direction`` (int8) and
+    # ``enc_path`` ``(Σ n_t², PATH_EDGES)`` int16.
+    structure: bool = False
+    tok_ptr: Int = field(default_factory=lambda: np.zeros(1, np.int64))
+    enc_node: npt.NDArray[np.float16] = field(
+        default_factory=lambda: np.zeros((0, ENCODING_DIM), np.float16)
+    )
+    pair_ptr: Int = field(default_factory=lambda: np.zeros(1, np.int64))
+    enc_distance: npt.NDArray[np.int8] = field(default_factory=lambda: np.zeros(0, np.int8))
+    enc_direction: npt.NDArray[np.int8] = field(default_factory=lambda: np.zeros(0, np.int8))
+    enc_path: npt.NDArray[np.int16] = field(
+        default_factory=lambda: np.zeros((0, PATH_EDGES), np.int16)
+    )
 
     @cached_property
     def clip_rows(self) -> dict[str, list[int]]:
@@ -135,6 +153,7 @@ class GraphTable:
         values["texts"] = [str(t) for t in values["texts"]]
         values["clip_ids"] = [str(c) for c in values["clip_ids"]]
         values["view"] = str(values.get("view", "full"))  # tables saved before views: full
+        values["structure"] = bool(values.get("structure", False))  # tables before encodings
         return cls(**values)
 
 
@@ -148,8 +167,13 @@ class _Texts:
         return self.index.setdefault(text, len(self.index))
 
 
-def build(rows: Iterable[dict[str, Any]], view: str = "full") -> GraphTable:
+def build(
+    rows: Iterable[dict[str, Any]], view: str = "full", structure: bool = False
+) -> GraphTable:
     """Assemble and pack annotation rows (``TickRecord.to_json``), sorted by (clip, step).
+
+    ``structure``: also store each tick's structural encodings (experiment 5,
+    ``graphs.structure``), computed on its token graph after packing.
 
     The footage subgraph is the training commands (``row["written"]``); the
     slots are the tick's own (``row["slots"]``, frame pixels). ``view``: which
@@ -197,7 +221,7 @@ def build(rows: Iterable[dict[str, Any]], view: str = "full") -> GraphTable:
         shape = (len(values), width) if width else (len(values),)
         return np.array(values, dtype=np.int64).reshape(shape)
 
-    return GraphTable(
+    table = GraphTable(
         texts=list(texts.index),
         clip_ids=[r["clip_id"] for r in ordered],
         steps=ints([r["step"] for r in ordered]),
@@ -218,6 +242,45 @@ def build(rows: Iterable[dict[str, Any]], view: str = "full") -> GraphTable:
         slot_patches=ints(out["slot_patches"]),
         view=view,
     )
+    if structure:
+        add_structure(table)
+    return table
+
+
+def add_structure(table: GraphTable) -> None:
+    """Compute and store every tick's structural encodings in ``table``, in place."""
+    from mcgnn.graphs import structure as st
+
+    parts: dict[str, list[np.ndarray]] = {"node": [], "distance": [], "direction": [], "path": []}
+    tok_ptr, pair_ptr = [0], [0]
+    for t in range(len(table.clip_ids)):
+        enc = tick_encodings(table, t)
+        n = len(enc.node)
+        parts["node"].append(enc.node.astype(np.float16))
+        parts["distance"].append(enc.distance.reshape(-1))
+        parts["direction"].append(enc.direction.reshape(-1))
+        parts["path"].append(enc.path.reshape(-1, st.PATH_EDGES))
+        tok_ptr.append(tok_ptr[-1] + n)
+        pair_ptr.append(pair_ptr[-1] + n * n)
+    table.structure = True
+    table.tok_ptr = np.array(tok_ptr, dtype=np.int64)
+    table.pair_ptr = np.array(pair_ptr, dtype=np.int64)
+    if parts["node"]:
+        table.enc_node = np.concatenate(parts["node"])
+        table.enc_distance = np.concatenate(parts["distance"])
+        table.enc_direction = np.concatenate(parts["direction"])
+        table.enc_path = np.concatenate(parts["path"])
+
+
+def tick_encodings(table: GraphTable, t: int) -> Any:
+    """Tick ``t``'s token graph and its encodings (``graphs.structure.encode``)."""
+    from mcgnn.graphs import structure as st
+
+    x = table.tick(t)
+    pairs, _ = st.incidence(
+        len(x["node_text"]), x["edges"], x["vision"], x["slot_node"], x["action"]
+    )
+    return st.encode(len(x["node_text"]), pairs)
 
 
 def step_ticks(

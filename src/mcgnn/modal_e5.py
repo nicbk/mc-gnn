@@ -479,7 +479,7 @@ OVERFIT_RES = Resources(cpu=8.0, memory_mb=64 * 1024, gpu="A100-80GB")  # as tra
     timeout=90 * 60,
     retries=0,
 )
-def e5_graphs(annotation_keys: str, view: str = "full") -> dict[str, Any]:
+def e5_graphs(annotation_keys: str, view: str = "full", structure: bool = False) -> dict[str, Any]:
     """System 1's graph table and text vectors for annotation runs, cached by key.
 
     ``annotation_keys``: comma-separated ``e5_annotate`` keys whose records are
@@ -507,6 +507,8 @@ def e5_graphs(annotation_keys: str, view: str = "full") -> dict[str, Any]:
     keys = [k.strip() for k in annotation_keys.split(",") if k.strip()]
     config = {"annotations": keys, "text_model": text_embedding.MODEL,
               "text_revision": text_embedding.REVISION, "view": view}  # fmt: skip
+    if structure:  # only then, so the keys of tables without encodings are as they were
+        config["structure"] = True
     code = (
         runs.stage_code_hash("mcgnn.graphs.tensors")
         + runs.stage_code_hash("mcgnn.graphs.reparse")
@@ -521,7 +523,7 @@ def e5_graphs(annotation_keys: str, view: str = "full") -> dict[str, Any]:
     for k in keys:
         with (OUT_ROOT / "annotations" / k / "records.jsonl").open() as f:
             rows += [reparse_row(json.loads(line)) for line in f]
-    table = build(rows, view)
+    table = build(rows, view, structure)
     out.mkdir(parents=True, exist_ok=True)
     table.save(out / "graphs.npz")
     if is_json(view):
@@ -576,7 +578,7 @@ def e5_overfit(graphs_key: str, steps: int = 300, windows: int = 16) -> dict[str
 
     from mcgnn.configs.train import TrainConfig
     from mcgnn.modal_s2 import data_keys
-    from mcgnn.qwen_fusion import QWEN_ARMS
+    from mcgnn.qwen_fusion import E5_ARMS
     from mcgnn.stages.overfit import overfit
 
     started = time.time()
@@ -587,7 +589,7 @@ def e5_overfit(graphs_key: str, steps: int = 300, windows: int = 16) -> dict[str
         for k in data_keys()["extracts"]
     ]
     results = {}
-    for arm in QWEN_ARMS:
+    for arm in E5_ARMS:  # the proposal's fabrics are checked by their own tests
         cfg = TrainConfig(fusion=arm)
         r = overfit(cfg, sources, graphs, torch.device("cuda"), steps, windows)
         results[arm] = {k: v for k, v in r.items() if k != "history"}
@@ -758,10 +760,9 @@ def e5_train_resources(view: str) -> Resources:
 # (scripts/graph_reach.py); arm A the same 4 rounds, so that it differs from B only in
 # attending to every node instead of along Qwen's edges (user, 2026-10-15).
 E5_GRAPH_LAYERS = {"qwen_dense": 4, "qwen_transformer": 4, "qwen_gcn": 4}
-# The proposal's arms (features/proposal-experiments/index.md): the "four-layer GAT" of
-# experiment 5 (user, 2026-11-03), and the JSON arm and experiment 1's patch transformer at
-# A's depth.
-E5_GRAPH_LAYERS |= {"qwen_gat": 4, "qwen_json": 4, "patch_transformer": 4}
+# The proposal's fabrics (mcgnn.fabrics; features/proposal-experiments/index.md): 4 rounds
+# each, as E5's arms.
+E5_GRAPH_LAYERS |= {"gps_patches": 4, "gps_graph": 4, "gps_json": 4, "gps_structure": 4}
 # The graph tables of the structure tests' views (graphs.views; user, 2026-10-15), built from
 # stage 3's annotation (the same rows as E5_GRAPHS) by ``e5_train`` on first need. Listed
 # here once built (status.md), so evaluation reads the table its arm was trained on.
@@ -781,25 +782,33 @@ def split_arm(spec: str) -> tuple[str, str]:
     view = view or "full"
     if arm not in QWEN_ARMS or view not in GRAPH_VIEWS:
         raise ValueError(f"unknown arm {spec!r}: arms {QWEN_ARMS}, views {GRAPH_VIEWS}")
-    # The JSON arm reads a document's tokens in order; any other arm reads a graph's nodes.
-    if (arm == "qwen_json") != is_json(view):
-        raise ValueError(f"{spec!r}: the qwen_json arm reads the JSON views, and only it does")
-    # Experiment 1's transformer reads no graph: the "none" view, and no other arm reads it
-    # (a graph module given no node would leave its node parameters unused).
-    if (arm == "patch_transformer") != (view == "none"):
-        raise ValueError(f"{spec!r}: patch_transformer reads the none view, and only it does")
+    # The JSON fabric reads a document's tokens in order; every other arm a graph's nodes.
+    if (arm == "gps_json") != is_json(view):
+        raise ValueError(f"{spec!r}: gps_json reads the JSON views, and only it does")
+    # Experiment 1's fabric reads no graph: the "none" view, and no other arm reads it.
+    if (arm == "gps_patches") != (view == "none"):
+        raise ValueError(f"{spec!r}: gps_patches reads the none view, and only it does")
     return arm, view
 
 
-def _view_graphs(view: str) -> str:
-    """The graph table key of ``view``: listed, else built now from stage 3's annotation."""
-    if view in E5_VIEW_GRAPHS:
+def reads_structure(arm: str) -> bool:
+    """Whether ``arm`` reads its table's structural encodings (experiment 5)."""
+    return arm == "gps_structure"
+
+
+def _view_graphs(view: str, structure: bool = False) -> str:
+    """The graph table key of ``view``: listed, else built now from stage 3's annotation.
+
+    ``structure``: a table with the structural encodings (experiment 5), never
+    one of the listed ones (built before encodings existed).
+    """
+    if view in E5_VIEW_GRAPHS and not structure:
         return E5_VIEW_GRAPHS[view]
     record = runs.read_record(OUT_ROOT / "graphs" / E5_GRAPHS)
     if record is None:
         raise FileNotFoundError(f"no record for the full graph table {E5_GRAPHS}")
-    built = e5_graphs.remote(",".join(record["config"]["annotations"]), view)
-    print("VIEW_GRAPHS", view, json.dumps(built), flush=True)
+    built = e5_graphs.remote(",".join(record["config"]["annotations"]), view, structure)
+    print("VIEW_GRAPHS", view, "structure" if structure else "", json.dumps(built), flush=True)
     return built["key"]
 
 
@@ -808,10 +817,14 @@ def e5_config(arm: str, seed: int = 0, view: str = "full") -> Any:
     from mcgnn.configs.train import TrainConfig
     from mcgnn.modal_app import HEADS_TRAIN
     from mcgnn.modal_s2 import E4_EPOCHS
+    from mcgnn.qwen_fusion import FABRIC_ARMS
 
+    # The proposal's fabrics read DINOv3's CLS as the base transformer's first token (user,
+    # 2026-11-03); E5's arms the learned token they were trained with.
     return TrainConfig(
         **{**HEADS_TRAIN, "epochs": E4_EPOCHS}, camera_head="joint", fusion=arm, seed=seed,
         exclude_events=E5_HELD_OUT, graph_layers=E5_GRAPH_LAYERS[arm], graph_view=view,
+        cls_token=arm in FABRIC_ARMS,
     )  # fmt: skip
 
 
@@ -843,7 +856,10 @@ def e5_train(arms: str = "qwen_gcn", seed: int = 0, parallel: bool = True) -> di
     """
     names = [a.strip() for a in arms.split(",") if a.strip()]
     specs = {name: split_arm(name) for name in names}  # raises on an unknown arm or view
-    graphs = {view: _view_graphs(view) for _, view in specs.values()}
+    graphs = {
+        (view, reads_structure(arm)): _view_graphs(view, reads_structure(arm))
+        for arm, view in specs.values()
+    }
     extracts = _e5_extracts()
     resources = {name: e5_train_resources(view) for name, (_, view) in specs.items()}
     fns = {
@@ -860,8 +876,19 @@ def e5_train(arms: str = "qwen_gcn", seed: int = 0, parallel: bool = True) -> di
         out[arm] = {k: result.get(k, result.get("summary", {}).get(k)) for k in keep}
         print("TRAINED", arm, json.dumps(out[arm]), flush=True)
 
+    def cls_keys(cfg: Any) -> tuple[str, ...]:  # the CLS result of each extraction, if read
+        return tuple(modal_app.cls_key(k) for k in extracts) if cfg.cls_token else ()
+
+    configs = {name: e5_config(arm, seed, view) for name, (arm, view) in specs.items()}
     args = {
-        name: (e5_config(arm, seed, view), extracts, (), graphs[view], resources[name])
+        name: (
+            configs[name],
+            extracts,
+            (),
+            graphs[view, reads_structure(arm)],
+            resources[name],
+            cls_keys(configs[name]),
+        )
         for name, (arm, view) in specs.items()
     }
     if parallel:

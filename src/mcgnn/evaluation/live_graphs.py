@@ -59,6 +59,7 @@ class LiveGraphs:
         view: str = "full",
         token_states: Callable[[Sequence[Sequence[str]]], list[npt.NDArray[np.float32]]]
         | None = None,
+        structure: bool = False,
     ):
         """``answer``: Qwen's tick (module docstring); ``vectors``: the run's text vectors.
 
@@ -69,12 +70,16 @@ class LiveGraphs:
         tick's document tokens get their vectors over the document as the tick
         lands, as training's were computed (``graphs.json_vectors``); kept per
         slot, one row per node of the slot's table.
+
+        ``structure``: each tick's table also carries its structural encodings
+        (experiment 5; ``graphs.structure``), as the training table did.
         """
         if is_json(view) != (token_states is not None):
             raise ValueError(f"the {view!r} view needs token_states exactly if it is a JSON view")
         self.answer = answer
         self.vectors = vectors
         self.token_states = token_states
+        self.structure = structure
         self._node_vectors: dict[int, list[npt.NDArray[np.float16]]] = {}  # per slot, per tick
         self.period = period
         self.history_ticks = history_ticks  # the choose call's history (``LiveEpisode``)
@@ -90,7 +95,7 @@ class LiveGraphs:
         """A new episode in ``slot``: Qwen starts from the first memory."""
         self.episodes[slot] = LiveEpisode(
             episode_id, task_sentence(event_key), self.period, self.history_ticks,
-            view=self.view,
+            view=self.view, structure=self.structure,
         )  # fmt: skip
         self._texts.pop(slot, None)
         self._node_vectors[slot] = []

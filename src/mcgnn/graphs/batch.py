@@ -20,7 +20,8 @@ moves them to the device. Text indices refer to ``GraphTable.texts``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from functools import cache
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
@@ -51,6 +52,19 @@ class GraphBatch:
     - ``slot_index`` ``(2, S)`` patch → qwen (a slot's patches);
     - ``qa_index`` ``(2, A)`` qwen → action, ``qa_type`` ``(A,)``;
     - ``has_graph`` ``(G,)`` bool: the step held a graph.
+
+    For the proposal's fabrics (``mcgnn.fabrics``), which read every edge as a token:
+
+    - ``slot_link`` ``(L,)``: the qwen node of each slot link, one per link,
+      and ``slot_patch_link`` ``(S,)``: the link each ``slot_index`` column
+      belongs to;
+    - with a table built with ``structure=True`` (experiment 5), each graph's
+      encodings (``graphs.structure``), graph by graph: ``tok_count`` ``(G,)``;
+      ``enc_node`` ``(ΣT, ENCODING_DIM)`` and ``enc_graph`` ``(ΣT,)``; per token
+      pair, row-major per graph, ``pair_graph``, ``pair_i``, ``pair_j`` (local
+      tokens), ``enc_distance``, ``enc_direction`` ``(ΣT²,)`` and ``enc_path``
+      ``(ΣT², PATH_EDGES)`` (local tokens, -1 none). A step without a graph
+      has the two tokens (action, screen) and their encodings.
     """
 
     n_graphs: int
@@ -67,6 +81,18 @@ class GraphBatch:
     qa_index: Int
     qa_type: Int
     has_graph: npt.NDArray[np.bool_]
+    slot_link: Int
+    slot_patch_link: Int
+    structure: bool = False
+    tok_count: Int | None = None
+    enc_node: npt.NDArray[np.float16] | None = None
+    enc_graph: Int | None = None
+    pair_graph: Int | None = None
+    pair_i: Int | None = None
+    pair_j: Int | None = None
+    enc_distance: npt.NDArray[np.int8] | None = None
+    enc_direction: npt.NDArray[np.int8] | None = None
+    enc_path: npt.NDArray[np.int16] | None = None
 
 
 def collate(table: GraphTable, ticks: Int) -> GraphBatch:
@@ -74,7 +100,10 @@ def collate(table: GraphTable, ticks: Int) -> GraphBatch:
     flat = np.asarray(ticks, dtype=np.int64).reshape(-1)
     parts: dict[str, list[Int]] = {k: [] for k in GraphBatch.__dataclass_fields__}
     offset = 0  # qwen nodes so far
+    links = 0  # slot links so far
     for g, t in enumerate(flat.tolist()):
+        if table.structure:
+            _add_encodings(parts, table, t, g)
         if t < 0:
             continue
         x = table.tick(t)
@@ -94,6 +123,9 @@ def collate(table: GraphTable, ticks: Int) -> GraphBatch:
             parts["slot_index"].append(
                 np.stack([covered + g * PATCHES, np.full(len(covered), node + offset)])
             )
+            parts["slot_link"].append(np.array([node + offset]))
+            parts["slot_patch_link"].append(np.full(len(covered), links))
+            links += 1
         action = x["action"]
         parts["qa_index"].append(np.stack([action[:, 0] + offset, np.full(len(action), g)]))
         parts["qa_type"].append(action[:, 1])
@@ -119,7 +151,50 @@ def collate(table: GraphTable, ticks: Int) -> GraphBatch:
         qa_index=cat("qa_index", 2),
         qa_type=cat("qa_type"),
         has_graph=flat >= 0,
+        slot_link=cat("slot_link"),
+        slot_patch_link=cat("slot_patch_link"),
+        **(_stacked_encodings(parts) if table.structure else {}),
     )
+
+
+def _add_encodings(parts: dict[str, list[Any]], table: GraphTable, t: int, g: int) -> None:
+    """Graph ``g``'s encodings (tick ``t``'s, or an empty step's for -1), appended to ``parts``."""
+    if t >= 0:
+        node = table.enc_node[table.tok_ptr[t] : table.tok_ptr[t + 1]]
+        rows = slice(table.pair_ptr[t], table.pair_ptr[t + 1])
+        distance, direction = table.enc_distance[rows], table.enc_direction[rows]
+        path = table.enc_path[rows]
+    else:
+        node, distance, direction, path = _empty_step()
+    n = len(node)
+    parts["tok_count"].append(np.array([n]))
+    parts["enc_node"].append(node)
+    parts["enc_graph"].append(np.full(n, g))
+    parts["pair_graph"].append(np.full(n * n, g))
+    parts["pair_i"].append(np.repeat(np.arange(n), n))
+    parts["pair_j"].append(np.tile(np.arange(n), n))
+    parts["enc_distance"].append(distance)
+    parts["enc_direction"].append(direction)
+    parts["enc_path"].append(path)
+
+
+@cache
+def _empty_step() -> tuple[np.ndarray, ...]:
+    """The encodings of a step with no graph: the action and the screen, unconnected."""
+    from mcgnn.graphs.structure import PATH_EDGES, encode
+
+    enc = encode(0, np.zeros((0, 2), dtype=np.int64))
+    return (enc.node.astype(np.float16), enc.distance.reshape(-1), enc.direction.reshape(-1),
+            enc.path.reshape(-1, PATH_EDGES))  # fmt: skip
+
+
+def _stacked_encodings(parts: dict[str, list[Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {"structure": True}
+    for key in ("tok_count", "enc_graph", "pair_graph", "pair_i", "pair_j"):
+        out[key] = np.concatenate(parts[key]).astype(np.int64)
+    for key in ("enc_node", "enc_distance", "enc_direction", "enc_path"):
+        out[key] = np.concatenate(parts[key])
+    return out
 
 
 def vision_edges(

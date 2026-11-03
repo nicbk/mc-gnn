@@ -20,28 +20,44 @@ transformer, within the budget? And do the command nodes alone suffice
 
 ## The experiments
 
-| # | Arm (`qwen_fusion`) | View (`graphs.views`) | What it tests (the proposal) | Built |
-|---|---|---|---|---|
-| 1 | `patch_transformer` | `none` | a transformer from the DINOv3 patches to the action head, no graph | new module (`patch_fusion`) and view; evaluation without Qwen |
-| 2 | `qwen_dense` | `full` | a fully connected transformer over the graph's nodes, edges ignored | E5's arm A |
-| 2a | `qwen_dense` | `commands` | 2 with the command nodes only | existing view (E5's test 2 view) |
-| 3 | `qwen_dense` | `full_phrases` | 2 with each command head merged with its arguments | new view |
-| 3a | `qwen_dense` | `phrases` | 3 with the command nodes only | E5's test 1 |
-| 4 | `qwen_json` | `full_json` | a fully connected transformer over the graph as one JSON document | new arm and view |
-| 4a | `qwen_json` | `commands_json` | 4 with the command nodes only | new view |
-| 5 | `qwen_gat` | `full` | a four-layer GAT over the environment graph | new arm |
-| 5a | `qwen_gat` | `commands` | 5 with the command nodes only | new arm, existing view |
+Every experiment's fabric is built from PyTorch Geometric's `GPSConv`
+(`mcgnn.fabrics`; user, 2026-11-03). Each fabric sits between the shared base
+transformer and the action head and gives the head one vector per step.
+
+| # | Arm (`mcgnn.fabrics`) | View (`graphs.views`) | What it tests (the proposal) |
+|---|---|---|---|
+| 1 | `gps_patches` | `none` | a transformer from the DINOv3 patches to the action head, no graph |
+| 2 | `gps_graph` | `full` | a fully connected transformer over the graph's nodes and edges, without their connectivity |
+| 2a | `gps_graph` | `commands` | 2 with the command nodes only |
+| 3 | `gps_graph` | `full_phrases` | 2 with each command head merged with its arguments |
+| 3a | `gps_graph` | `phrases` | 3 with the command nodes only |
+| 4 | `gps_json` | `full_json` | a fully connected transformer over the graph written as one JSON document |
+| 4a | `gps_json` | `commands_json` | 4 with the command nodes only |
+| 5 | `gps_structure` | `full` | 2's graph transformer told the graph's structure (local message passing, structural encodings, attention biases) |
+| 5a | `gps_structure` | `commands` | 5 with the command nodes only |
+
+Experiments 2 and 5 read the same tokens with the same layers; 5 adds the
+structure and nothing else. That is the contrast the proposal's hypothesis 2
+asks about (user, 2026-11-03). The architectures, step by step with their
+code, are in [review-guide.md](./review-guide.md), Part A.
 
 Shared by every experiment, unchanged from E5's runs
-([e5-results](../system2-graph/e5-results/index.md), "Setup"):
+([e5-results](../system2-graph/e5-results/index.md), "Setup") except where marked:
 
 - **Data:**
   - DINOv3 ViT-L features;
   - 15.3 hours of training footage (kill 51%, craft 30%, mine 19%);
   - zombie clips excluded from training.
+- **New: DINOv3's CLS token** is the base transformer's first token, in
+  place of a learned token (user, 2026-11-03).
+  - The cached features kept only the 576 patches, so a separate stage
+    re-encodes the same frames and keeps the CLS
+    (`stages.cls_extract`; quoted in status.md).
+  - It checks that the patches it re-encodes equal the cache before storing
+    anything.
 - **Training:**
   - E5's recipe (`modal_e5.e5_config`): 12 epochs, batch 64, seed 0;
-  - 4 rounds of message passing;
+  - 4 rounds in every fabric;
   - one H100 per arm.
 - **Qwen:**
   - Qwen3.5-9B at the pinned revision, instruct decoding;
@@ -49,15 +65,13 @@ Shared by every experiment, unchanged from E5's runs
 - **Evaluation** (`proposal.EVALUATION`):
   - sheep and zombie, 30 trials each, each in its own world (the same worlds
     for every arm);
-  - **600-tick episodes**, with successes within the published 300-tick cap
-    reported from the same trials;
+  - **600-tick episodes**: success is a kill within them. Kills by tick 300,
+    the published cap, are also reported from the same trials;
   - no command history, 8 simulators, every trial on video.
 - **Parameters:**
-  - every arm's graph module has graph transformer B's parameter count
-    (36.25M), within 0.02%;
-  - the plain transformer, GAT and JSON arms widen their feed-forward layers
-    to reach it (`qwen_fusion.matched_ffn_width`);
-  - the whole policy is about 60.5M, as in E5.
+  - every fabric has E5's graph transformer B's count (36,250,624) within
+    0.01%, set through its MLP width (`fabrics.matched_width`);
+  - every parameter is used, which a test checks by gradients.
 
 ## What each evaluation records
 
@@ -102,39 +116,41 @@ The experiments are too costly to repeat for data that was not kept (user,
 | Decision | Where it is implemented |
 |---|---|
 | Run experiments 1–5 and the (a) ablations; skip every (b) ablation (beliefs only) | `proposal.EXPERIMENTS` |
-| Evaluate to 600 ticks | `proposal.EVALUATION["max_steps"]` |
+| Evaluate to 600 ticks; success is a kill within them (kills by tick 300 also reported, for published comparisons only) | `proposal.EVALUATION`; the evaluation's `successes` and `successes_within_published` |
 | Train every arm on the current code (with the loss fix `3b72750`); reuse no E5 run | `proposal.py` docstring; `TRAINED` starts empty |
 | Split the cost: use $40 of the teammate's credits; the user covers the rest | "Budget" below |
 | The teammate's workspace has a payment method (added by the teammate) | needed for its GPU functions (status.md of system2-graph, 2026-10-18) |
 | Skip the paid timing run; check the cost estimates against the first results as they land | "Budget" below |
 | Run nothing until the user has reviewed every module built | [review-guide.md](./review-guide.md) |
 | Keep every piece of data a later analysis could need, at no added cost; all 30 trials on video | "What each evaluation records"; `evaluation.worker`, `evaluation.agent` |
-| Success is a kill within the 600-tick episode; kills by tick 300 are also counted, for comparison with published numbers only | `proposal.EVALUATION` comment; the evaluation's `successes` and `successes_within_published` |
-| Experiment 1 is another transformer over the same patches, with the other experiments' parameter count, feeding the action head in the graph module's place | `patch_fusion.PatchTransformer` (review-guide.md, Part A) |
-| Parameter counts are matched between all experiments, and no parameter is wasted | `PolicyConfig.used_parameters_only`; `qwen_fusion.matched_ffn_width` |
+| DINOv3's CLS token, extracted over the existing training data, is the base transformer's first token | `features.cls`, `stages.cls_extract`, `modal_proposal.cls`; `PolicyConfig.cls_token` |
+| Use PyG for every experiment: PyG's `GPSConv` in every fabric | `fabrics.layer.BiasedGPSConv` |
+| Experiment 1: another transformer over the same patches, matched in parameters, one output vector per step | `fabrics.patches.PatchFabric` |
+| Experiments 2–3a: the graph's nodes **and edges** as tokens, no connectivity, no positional encoding (so no order) | `fabrics.graph.GraphFabric` (`gps_graph`) |
+| Experiment 5: a graph transformer, the same as 2's, told the structure. A GAT is not used. | `GraphFabric` (`gps_structure`) |
+| Experiment 5's local conv: `GINEConv` | `GraphFabric.rounds` |
+| Experiment 5's structure: random-walk return probabilities, Laplacian eigenvectors, shortest-path distance and direction biases, and Graphormer's path encoding; all only in experiment 5 | `graphs.structure`, `GraphFabric` |
+| Parameter counts matched between all experiments; no parameter wasted | `fabrics.matched_width`; `tests/test_fabrics.py` |
 | A JSON document numbers nodes that share a label | `json_document.node_names` |
-| The JSON arm reads Qwen3-Embedding's contextual output for every token of the document, plus the `<\|endoftext\|>` summary token, post-processed as every other arm's vectors (L2-normalised final hidden states) | `text_embedding.Embedder.token_states`, `graphs.json_vectors` |
-| Experiment 1's module gives the action heads one vector per step, as every module does | `patch_fusion.PatchTransformer` (the action token's output) |
+| The JSON arm reads Qwen3-Embedding's contextual output for every token of the document, plus the `<\|endoftext\|>` summary token, L2-normalised as every other arm's vectors | `text_embedding.Embedder.token_states`, `graphs.json_vectors` |
 
 ## The agent's interpretations, awaiting the user's review
 
 These turn the proposal's words into mechanisms. None is decided until the
 user confirms it.
 
-1. **Experiment 1** (the user's design, 2026-11-03; first built as arm A's
-   module with no Qwen node, which left 16.8M of its parameters unused):
-   `patch_fusion.PatchTransformer`, in the graph module's place.
-   - The agent's choices: arm A's round structure (4 rounds, two token
-     types with their own norms and feed-forwards); every patch updated in
-     each round; the last round updating the action alone.
-   - It has no task signal. No E5 arm has a task token; the task reaches
-     System 1 only through Qwen's nodes. So this policy cannot tell sheep
-     from zombie, and that is part of what experiment 1 measures.
+1. **Experiment 1** (`fabrics.patches.PatchFabric`):
+   - the action token starts from the base transformer's output at the CLS
+     position, plus a learned vector;
+   - the patches get their screen offsets and a learned patch vector, as in
+     every fabric;
+   - GPS rounds with no local conv, every token updated.
+   - It has no task signal: the task reaches System 1 only through Qwen's
+     nodes, so this policy cannot tell sheep from zombie. That is part of what
+     experiment 1 measures.
    - It is evaluated without Qwen (`stages.evaluate.NO_QWEN`).
-   - Compute: all 577 tokens pass through its feed-forwards each round,
-     where experiment 2's module passes about 10 nodes. Its training
-     probably costs 2–3× experiment 2's, an estimate to check on the first
-     run.
+   - Its compute is the heaviest of the plain arms: 577 tokens per step pass
+     through each round, against about 33 in experiment 2.
 2. **Experiment 3 merges each head with its arguments, keeping everything
    else** (`views._merge_arguments`).
    - The merged node is the one test 1's `phrases` view makes.
@@ -186,47 +202,84 @@ user confirms it.
    - **Positions:** a learned position embedding (2,048 positions; longer
      documents are cut, keeping the summary token). A token has no type or
      kind.
-4. **Experiment 5 is PyTorch Geometric's `GATConv`**, the GAT the proposal
-   cites, along B's relations.
-   - One convolution per relation, 8 heads, no self-loops (each round's
-     residual keeps a node's state).
-   - **A GAT reads an edge's label only through its attention score**, and
-     scores are normalised over a node's incoming edges of one relation. A
-     node with one incoming Qwen edge therefore ignores that edge's label.
-     That holds for 38% of Qwen's own edges in training (measured
-     2026-11-03).
-     - B adds the label into the message itself.
-     - Changing this would be a GAT variant, not the cited GAT.
-     - A test pins the property
-       (`test_the_gat_reads_an_edge_type_only_where_edges_compete`).
-5. **Parameter matching** (review-guide.md, Part A):
-   - **Yardstick:** E5's graph transformer B, as trained (36,250,624
-     parameters).
-   - **Matched widths:** each module's feed-forward width is chosen to
-     reach it: patch transformer 4,464, plain transformer 4,317, JSON 4,244,
-     GAT 2,962.
-   - **Every parameter is used** (`used_parameters_only`):
-     - E5's dense arms created edge features they never read (0.53M);
-     - every E5 module updated its nodes in the last round, which nothing
-       read afterwards. In B that was 5.0M of 36.25M, whose used parameters
-       were 31.26M.
-     - The proposal's modules build neither.
-6. **Graph tables:** experiments 2, 2a, 3a and 5/5a read the tables E5
-   trained on (`E5_VIEW_GRAPHS`): the same annotation, and code unchanged
-   for those views. The new views' tables are built from the same annotation
-   on first need (`modal_e5._view_graphs`, about $0.01 each).
+4. **The graph tokens of experiments 2–3a and 5** (`graphs.structure`,
+   `fabrics.graph`):
+   - **Order:** the action, a **screen** token (the mean of the step's patch
+     outputs plus a learned vector), Qwen's nodes, then one token per edge:
+     Qwen's edges, the screen's edges to nodes, the slot links, and the edges
+     into the action (System 1's `controls`, `informs`, `readout`).
+   - **Edge tokens:** `text_proj(the edge's word) + kind(edge)`. A slot link,
+     which has no word, gets a learned vector instead.
+   - **Patches:** every fabric's tokens read the 576 patches by cross-attention
+     after each GPS round (`fabrics.layer.PatchReader`). The patches are
+     memory, never updated; GPSConv has no cross-attention of its own.
+   - **Training-time detail:** PyG's `GPSConv` is used with per-token
+     LayerNorm (`mode="node"`). Its default batch norm would mix a batch's
+     steps, and its `layer_norm` default normalises over a whole graph.
+5. **Experiment 5's structure** (`graphs.structure`, `GraphFabric`):
+   - **Where it is computed:** on the token graph, where each edge token is
+     joined to its source and its target, plus the screen vertex.
+   - **Random walk:** PyG's `AddRandomWalkPE`, the exact return probability
+     of a walk choosing uniformly among neighbours. Only the even steps 2–32
+     are kept: the token graph is bipartite, so a walk returns only at even
+     steps.
+   - **Laplacian:** the 8 eigenvectors of the symmetric normalised Laplacian
+     (PyG's `get_laplacian`, then `eigh`) with the smallest non-zero
+     eigenvalues, and those eigenvalues.
+     - Signs are flipped at random per graph in training, and not at
+       evaluation.
+     - Missing ones are zeros.
+   - **How they combine:** the 16 + 16 values are concatenated, mapped by an
+     MLP (Linear, ReLU, Linear) to 512, and added to the token's vector.
+   - **Attention biases**, per head, shared by the 4 rounds:
+     - the shortest-path distance (buckets 0–8, longer, unreachable);
+     - the direction, for a node and its edge token;
+     - Graphormer's path encoding: the edge tokens on the shortest path
+       (up to 4), one learned weight per hop, averaged.
+   - **Reading the patches:** a per-head bias by each token's distance to the
+     screen, plus a learned bias between a slot's object (and its slot link)
+     and the patches under the slot.
+   - **Local conv:** `GINEConv` on the token graph in both directions, its
+     edge feature a learned vector for each of the 4 directions.
+   - **Known answer, tested** (`tests/test_fabrics.py`): "attack → sheep,
+     avoid → zombie" against the swapped wiring. Experiment 2's fabric gives
+     identical outputs for the two; experiment 5's does not.
+6. **Parameter matching** (review-guide.md, Part A):
+   - the yardstick is E5's graph transformer B as trained (36,250,624),
+     computed at each model size;
+   - each fabric's MLP width is set to reach it: patch 7,812, graph 6,530,
+     JSON 6,403, structure 5,688;
+   - GPSConv's local norm is not built where there is no local conv (it
+     would be unused).
+7. **Graph tables:**
+   - experiments 2, 2a and 3a read the tables E5 trained on
+     (`E5_VIEW_GRAPHS`): the same annotation, and code unchanged for those
+     views;
+   - experiment 5's are rebuilt with the encodings (`structure=True`, about
+     3.5 min of CPU each);
+   - the new views' tables are built from the same annotation on first need
+     (`modal_e5._view_graphs`).
+8. **The CLS token** (`features.cls`, `stages.cls_extract`, `mcgnn.policy`):
+   - it is position 0 of DINOv3's final hidden states, after its final
+     LayerNorm, as the patches are;
+   - it is projected by the same linear layer as the patches, plus a learned
+     position, in place of the learned token;
+   - it is stored in the patches' int8 format, and quantised the same way
+     live.
 
 ## Budget
 
-The quote of 2026-11-03 (status.md), with the user's split:
+The quote of 2026-11-03 (status.md), updated for the redesigned fabrics:
 
 | | Estimate | Billed to |
 |---|---|---|
-| 9 trainings: 1, 2, 2a, 3 and 3a about $3 each; 5 and 5a about $5; 4 and 4a $4–10 | $33–47 | user |
+| CLS stage over the 3 extractions (once) | about $3.40 | user |
+| 9 trainings: 1 (577 tokens) about $9–13; 2, 2a, 3, 3a about $3–4 each; 4 and 4a (JSON) $5–12 each; 5 and 5a about $4–5 each | $42–61 | user |
+| graph tables: JSON token vectors and experiment 5's encodings | about $1 | user |
 | 6 Qwen evaluations, about $6.10 each, plus Qwen's fetch and image builds (about $0.50) | about $37 | teammate (within $40 of credits) |
 | the other 2 Qwen evaluations | about $12.20 | user |
 | experiment 1's evaluation (no Qwen) | about $1.80 | user |
-| **Total** | **about $84–98** | user about $47–61 (the $30 monthly credits first) |
+| **Total** | **about $97–116** | user about $60–79 (the $30 monthly credits first) |
 
 - **How the split works.** Training runs where the features are (the
   user's Volume, about 190 GB). An evaluation on the teammate's workspace
@@ -243,6 +296,9 @@ The quote of 2026-11-03 (status.md), with the user's split:
 ## Commands (after the review and a go-ahead)
 
 ```bash
+# Once, on the user's workspace: DINOv3's CLS token over the training data:
+MODAL_TOKEN_ID="$MODAL_API_TOKEN_ID" MODAL_TOKEN_SECRET="$MODAL_API_TOKEN_SECRET" \
+  uv run modal run --detach src/mcgnn/modal_proposal.py::cls
 # Training, on the user's workspace:
 MODAL_TOKEN_ID="$MODAL_API_TOKEN_ID" MODAL_TOKEN_SECRET="$MODAL_API_TOKEN_SECRET" \
   uv run modal run --detach src/mcgnn/modal_proposal.py::train --experiments 1,2,5

@@ -12,8 +12,8 @@ updates a graph's tokens in three parts:
 ``BiasedGPSConv`` is PyG 2.8.0's ``GPSConv.forward`` with one addition: a
 per-head bias added to the attention scores before the softmax (Graphormer,
 Ying et al., NeurIPS 2021), which GPSConv's attention does not accept.
-Without a bias it is exactly GPSConv. Two settings differ from GPSConv's
-defaults, for every fabric alike:
+Without a bias it computes what GPSConv computes. Three settings differ from
+GPSConv's defaults, for every fabric alike:
 
 - **LayerNorm per token** (PyG's ``LayerNorm`` in ``mode="node"``): GPSConv's
   default batch norm would mix the statistics of a batch's steps, and PyG's

@@ -23,7 +23,7 @@ The proposal's experiments (features/proposal-experiments/index.md; user,
 2026-11-03) add:
 
 - ``none`` (experiment 1): no Qwen node at all. System 1 reads only the
-  patches, through the same module as experiment 2.
+  patches, through its own fabric (``fabrics.patches.PatchFabric``).
 - ``full_phrases`` (experiment 3): the full graph with each command head
   merged with its arguments, as ``phrases`` merges them, and the beliefs
   kept. Edges that touched an argument now touch its head

@@ -125,6 +125,23 @@ def test_a_shard_that_does_not_match_the_cache_is_never_written(tmp_path, monkey
     assert not (tmp_path / "cls" / "shards" / "shard-000.cls.npy").exists()
 
 
+def test_a_mismatch_stops_the_shard_before_the_rest_is_encoded(tmp_path, monkeypatch):
+    """A paid shard must not run to its end to report a mismatch found in its first batches."""
+    from mcgnn.features import cls as cls_module
+    from mcgnn.stages import cls_extract
+
+    extract = _extract_dir(tmp_path, [1, 2, 3, 4], [6, 6, 6, 6])
+    features = extract / "shards" / "shard-000.features.npy"
+    np.save(features, np.zeros_like(np.load(features)))  # a cache of other frames
+    monkeypatch.setattr(cls_extract, "GPU_BATCH", 2)  # 12 batches in the shard
+    calls = []
+    real = cls_module.cls_and_patches
+    monkeypatch.setattr(cls_extract, "cls_and_patches", lambda e, f: calls.append(1) or real(e, f))
+    with pytest.raises(RuntimeError, match="match the cache"):
+        _run(tmp_path, monkeypatch, {1: 6, 2: 6, 3: 6, 4: 6}, extract)
+    assert len(calls) == cls_extract.CHECK_BATCHES
+
+
 def test_training_batches_hold_the_cls_as_token_0(tmp_path):
     from fakes import STEPS, write_shards
 

@@ -479,7 +479,9 @@ OVERFIT_RES = Resources(cpu=8.0, memory_mb=64 * 1024, gpu="A100-80GB")  # as tra
     timeout=90 * 60,
     retries=0,
 )
-def e5_graphs(annotation_keys: str, view: str = "full", structure: bool = False) -> dict[str, Any]:
+def e5_graphs(
+    annotation_keys: str, view: str = "full", structure: bool = False, texts_from: str = ""
+) -> dict[str, Any]:
     """System 1's graph table and text vectors for annotation runs, cached by key.
 
     ``annotation_keys``: comma-separated ``e5_annotate`` keys whose records are
@@ -495,13 +497,20 @@ def e5_graphs(annotation_keys: str, view: str = "full", structure: bool = False)
     (``(N_nodes, 1024)`` float16, one row per node), and ``texts.npy`` is
     empty.
 
+    ``structure`` (experiment 5): also the structural encodings
+    (``graphs.tensors.build``). ``texts_from``: the key of the same view's
+    table without them (``_view_graphs``). The new table must equal it in
+    every array but the encodings, and its ``texts.npy`` is copied from it,
+    not embedded again, so experiments 2 and 5 read the same graphs and the
+    same text vectors, and differ by the encodings alone.
+
         uv run modal run src/mcgnn/modal_e5.py::e5_graphs --annotation-keys <key>
     """
     import numpy as np
 
     from mcgnn import text_embedding
     from mcgnn.graphs.reparse import reparse_row
-    from mcgnn.graphs.tensors import build
+    from mcgnn.graphs.tensors import GraphTable, build
     from mcgnn.graphs.views import is_json
 
     keys = [k.strip() for k in annotation_keys.split(",") if k.strip()]
@@ -509,11 +518,14 @@ def e5_graphs(annotation_keys: str, view: str = "full", structure: bool = False)
               "text_revision": text_embedding.REVISION, "view": view}  # fmt: skip
     if structure:  # only then, so the keys of tables without encodings are as they were
         config["structure"] = True
+        config["texts_from"] = texts_from
     code = (
         runs.stage_code_hash("mcgnn.graphs.tensors")
         + runs.stage_code_hash("mcgnn.graphs.reparse")
         + runs.stage_code_hash("mcgnn.graphs.views")
     )  # each hash follows its module's imports (json_document and text_embedding included)
+    if is_json(view):  # the token vectors' code, imported below only (so other keys stay)
+        code += runs.stage_code_hash("mcgnn.graphs.json_vectors")
     key = runs.cache_key("e5_graphs", config, code, ",".join(keys))[:16]
     out = OUT_ROOT / "graphs" / key
     if (record := runs.read_record(out)) is not None:
@@ -524,9 +536,14 @@ def e5_graphs(annotation_keys: str, view: str = "full", structure: bool = False)
         with (OUT_ROOT / "annotations" / k / "records.jsonl").open() as f:
             rows += [reparse_row(json.loads(line)) for line in f]
     table = build(rows, view, structure)
+    base_dir = OUT_ROOT / "graphs" / texts_from
+    if texts_from:
+        _check_same_graphs(table, GraphTable.load(base_dir / "graphs.npz"), texts_from)
     out.mkdir(parents=True, exist_ok=True)
     table.save(out / "graphs.npz")
-    if is_json(view):
+    if texts_from:  # the plain table's own vectors (docstring)
+        vectors = np.load(base_dir / "texts.npy").astype(np.float32)
+    elif is_json(view):
         from mcgnn.graphs import json_vectors
 
         node_vectors = np.lib.format.open_memmap(
@@ -807,7 +824,10 @@ def _view_graphs(view: str, structure: bool = False) -> str:
     record = runs.read_record(OUT_ROOT / "graphs" / E5_GRAPHS)
     if record is None:
         raise FileNotFoundError(f"no record for the full graph table {E5_GRAPHS}")
-    built = e5_graphs.remote(",".join(record["config"]["annotations"]), view, structure)
+    # With the encodings: the same view's table without them, whose graphs and text vectors
+    # the new one must share (e5_graphs, ``texts_from``).
+    plain = _view_graphs(view) if structure else ""
+    built = e5_graphs.remote(",".join(record["config"]["annotations"]), view, structure, plain)
     print("VIEW_GRAPHS", view, "structure" if structure else "", json.dumps(built), flush=True)
     return built["key"]
 
@@ -839,7 +859,11 @@ def _e5_extracts() -> tuple[str, ...]:
     cpu=modal_app.COORD_RES.cpu,
     memory=modal_app.COORD_RES.memory_mb,
     nonpreemptible=modal_app.COORD_RES.nonpreemptible,
-    timeout=4 * 3600,
+    # The graph tables a launch needs are built one after another before any training
+    # starts (``_view_graphs``; up to six for the proposal's nine arms), then each training
+    # may run to its own stop. A coordinator that stops cancels the trainings it started, so
+    # its stop covers both; waiting costs about $0.06 an hour (``modal_app.COORD_RES``).
+    timeout=E5_TRAIN_TIMEOUT + 3 * 3600,
     retries=0,
 )
 def e5_train(arms: str = "qwen_gcn", seed: int = 0, parallel: bool = True) -> dict[str, Any]:
@@ -1077,6 +1101,23 @@ def e5_eval_config(
         vary_worlds=vary_worlds,
         system2_history_ticks=history_ticks,
     )
+
+
+def _check_same_graphs(table: Any, base: Any, base_key: str) -> None:
+    """Raise unless ``table`` equals ``base`` in every array but the structural encodings."""
+    from dataclasses import fields
+
+    import numpy as np
+
+    from mcgnn.graphs.tensors import STRUCTURE_FIELDS
+
+    for f in fields(table):
+        if f.name in STRUCTURE_FIELDS:
+            continue
+        mine, theirs = getattr(table, f.name), getattr(base, f.name)
+        same = mine == theirs if isinstance(mine, (str, list)) else np.array_equal(mine, theirs)
+        if not same:
+            raise ValueError(f"the table differs from {base_key}'s in {f.name!r}")
 
 
 def e5_graphs_key(arm: str) -> str:

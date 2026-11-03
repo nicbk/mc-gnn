@@ -12,13 +12,16 @@ shard (``k, k + n_shards, …``), the same clips decoded by the same function
 skipped by both), the same frame at the start of each decision step, the same
 encoder call (``features.cls.cls_and_patches``) and the same int8 quantisation.
 
-**Checked before anything is written**, so a misaligned cache is never stored:
+**Checked before anything is written**, so a misaligned cache is never stored,
+and each check stops the shard as soon as it can fail, so a mismatch costs
+seconds of GPU time, not the shard:
 
-- the shard's clips and step counts equal the extraction's labels file;
+- each clip and its step count, as it is decoded, equal the extraction's
+  labels file at that position;
 - the patches re-encoded for the first ``CHECK_BATCHES`` batches equal the
   cached ones: at least ``MIN_EQUAL`` of the int8 values identical (the
   encoder runs in bfloat16; the same GPU type and batches should give the
-  same values), else the stage stops.
+  same values), checked right after those batches.
 
 Writes into ``<result_dir>/shards/``, in the patches' own format with one token:
 
@@ -106,6 +109,16 @@ def run_shard(
     equal = compared = 0
     max_diff = 0
 
+    def check_patches() -> float:
+        """The share of re-encoded patch values equal to the cache's; raises below ``MIN_EQUAL``."""
+        share = equal / max(compared, 1)
+        if share < MIN_EQUAL:
+            raise RuntimeError(
+                f"shard {shard}: re-encoded patches match the cache on {share:.4f} of values "
+                f"(at least {MIN_EQUAL} needed; largest difference {max_diff})"
+            )
+        return share
+
     def encode(flush_all: bool) -> None:
         nonlocal written, pending, batches, equal, compared, max_diff
         while pending and (flush_all or sum(len(p) for p in pending) >= GPU_BATCH):
@@ -125,6 +138,8 @@ def run_shard(
             scales[written : written + len(take)] = s.cpu().numpy()
             written += len(take)
             batches += 1
+            if batches == CHECK_BATCHES:
+                check_patches()  # now, not after the whole shard has been paid for
 
     packs = list(range(shard, n_packs, cfg.n_shards))
     spawn = mp.get_context("spawn")
@@ -152,19 +167,20 @@ def run_shard(
             clip = done.result()
             if clip is None:  # skipped by the extraction too (its labels hold no such clip)
                 continue
+            at = len(clips)
             clips.append(str(row["clip_id"]))
             steps.append(len(clip["frames"]))
+            if at >= len(want_clips) or (clips[at], steps[at]) != (want_clips[at], want_steps[at]):
+                raise RuntimeError(
+                    f"shard {shard}: clip {at} is {clips[at]} with {steps[at]} steps; clips or "
+                    "step counts differ from the extraction's"
+                )
             pending.append(clip["frames"])
             encode(flush_all=False)
         encode(flush_all=True)
-    if clips != want_clips or steps != want_steps:
+    if clips != want_clips or steps != want_steps:  # e.g. clips missing at the end
         raise RuntimeError(f"shard {shard}: clips or step counts differ from the extraction's")
-    share = equal / max(compared, 1)
-    if share < MIN_EQUAL:
-        raise RuntimeError(
-            f"shard {shard}: re-encoded patches match the cache on {share:.4f} of values "
-            f"(at least {MIN_EQUAL} needed; largest difference {max_diff})"
-        )
+    share = check_patches()  # again, for a shard of fewer than CHECK_BATCHES batches
     result_dir.joinpath("shards").mkdir(parents=True, exist_ok=True)
     for name, array in (("cls", cls), ("scales", scales)):
         partial = out[name].with_suffix(".partial")

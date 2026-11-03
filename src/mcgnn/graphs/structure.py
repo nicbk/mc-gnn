@@ -43,6 +43,7 @@ table (``structure=True``), so training and evaluation read the same ones.
 from __future__ import annotations
 
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -50,6 +51,8 @@ import numpy as np
 import numpy.typing as npt
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     import torch
 
 ACTION, SCREEN = 0, 1  # the two tokens every step has
@@ -116,12 +119,28 @@ def encode(n_nodes: int, pairs: Int) -> Encodings:
         direction[source, e], direction[e, target] = 1, 2
         direction[e, source], direction[target, e] = 3, 4
     distance, path = _paths(neighbours, first_edge)
-    return Encodings(
-        node=np.concatenate([_return_probabilities(neighbours), _laplacian(neighbours)], 1),
-        distance=distance,
-        direction=direction,
-        path=path,
-    )
+    with _one_torch_thread():
+        node = np.concatenate([_return_probabilities(neighbours), _laplacian(neighbours)], 1)
+    return Encodings(node=node, distance=distance, direction=direction, path=path)
+
+
+@contextmanager
+def _one_torch_thread() -> Iterator[None]:
+    """Torch on one CPU thread for the duration, then as before.
+
+    A tick's matrices are at most about 100 × 100, so more threads only
+    contend: measured on 4 cores, ``AddRandomWalkPE`` took 61 ms a tick with 4
+    threads and 0.5 ms with 1, which over a table's 66,653 ticks is the
+    difference between a build past ``e5_graphs``' hard stop and about 5 minutes.
+    """
+    import torch
+
+    threads = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        yield
+    finally:
+        torch.set_num_threads(threads)
 
 
 def _undirected_edges(neighbours: list[list[int]]) -> torch.Tensor:

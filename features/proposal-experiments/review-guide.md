@@ -80,7 +80,7 @@ evaluated without Qwen.
 
 ## Experiments 2, 2a, 3, 3a: GPS over the graph's tokens, no connectivity
 
-`fabrics/graph.py`, `GraphFabric` in mode `graph` (line 80).
+`fabrics/graph.py`, `GraphFabric` in mode `graph` (line 83).
 
 **What each reads** (`graphs/views.py`):
 
@@ -91,7 +91,7 @@ evaluated without Qwen.
 | 3 | `full_phrases` | the beliefs, plus one node per command head with its arguments in its text |
 | 3a | `phrases` | the merged command nodes only |
 
-**The tokens**, per step (`_tokens`, line 155; placed by `fabrics/tokens.py`,
+**The tokens**, per step (`_tokens`, line 158; placed by `fabrics/tokens.py`,
 `place`, line 44):
 
 | Token | Starting vector |
@@ -106,14 +106,14 @@ The words are frozen Qwen3-Embedding vectors.
   cannot matter.
 - **No token says which nodes an edge joins.**
 
-**4 rounds** (lines 150–151), each:
+**4 rounds** (lines 153–154), each:
 1. `BiasedGPSConv`: global attention over the step's tokens, no local conv,
    no bias, then the MLP;
 2. `PatchReader` (`fabrics/layer.py`, line 112): the tokens read the 576
    patches (contextualized + offset + patch vector) by pre-norm
    cross-attention. The patches are memory, never updated.
 
-**Output:** the action token (line 152).
+**Output:** the action token (line 155).
 
 ## Experiments 4, 4a: GPS over the graph as a JSON document
 
@@ -135,29 +135,31 @@ The words are frozen Qwen3-Embedding vectors.
 
 `GraphFabric` in mode `structure`.
 - **The same tokens and the same rounds as experiments 2 and 2a**, so the
-  contrast with them is structure alone.
+  contrast with them is the structure, at the same parameter count. The
+  one other difference follows from that count: 5's MLPs are narrower
+  (5,688 against 6,530), because the structure's parameters are counted.
 - It reads tables built with the encodings (`structure=True`).
 
 **What is added:**
 
-1. **Structural encodings on each token** (line 143):
+1. **Structural encodings on each token** (line 146):
    - **Random walk:** return probabilities at even steps 2–32 (16 values).
    - **Laplacian:** the 8 lowest non-trivial eigenvectors (sign-flipped at
      random in training) and their eigenvalues (16 values).
    - **Combination:** the 32 values are concatenated, passed through an MLP
      (Linear, ReLU, Linear) to 512, and added to the token's vector.
-   - **Where computed:** `graphs/structure.py`, `encode` (line 105), on the
+   - **Where computed:** `graphs/structure.py`, `encode` (line 108), on the
      token graph: each edge token joined to its source and its target.
-2. **The local conv** in every round: PyG's `GINEConv` (line 117) on the
+2. **The local conv** in every round: PyG's `GINEConv` (line 120) on the
    token graph, both directions, its edge feature a learned vector per
-   direction (`_local_edges`, line 271).
-3. **A self-attention bias** per head (`_pair_bias`, line 208), the same in
+   direction (`_local_edges`, line 274).
+3. **A self-attention bias** per head (`_pair_bias`, line 211), the same in
    every round:
    - by the two tokens' shortest-path distance (0–8, longer, unreachable);
    - by direction (a node and its edge token);
    - Graphormer's path encoding: the edge tokens on their shortest path,
      one learned weight per hop, averaged.
-4. **A patch-reading bias** per head (`_read_bias`, line 226):
+4. **A patch-reading bias** per head (`_read_bias`, line 229):
    - by each token's distance to the screen;
    - plus a learned bias between a slot's object, and its slot link, and the
      patches under the slot.

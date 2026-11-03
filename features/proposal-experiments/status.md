@@ -292,3 +292,54 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     - `patch_values_equal_share` of 1.0 on every shard (the same GPU type and
       batches);
     - the stage stops itself below 0.99.
+
+- **2026-11-03 (critical review after compaction; $0, nothing launched):**
+  the agent's own reading of the fabrics and encodings, and a second
+  reviewer's reading of the CLS, training, launch and evaluation code.
+  - **Fixed:**
+    - **Experiment 5's encodings were built about 25 times slower than
+      measured before.**
+      - Torch's 4 CPU threads contend on each tick's tiny matrices:
+        `AddRandomWalkPE` took 61 ms a tick with 4 threads and 0.5 ms with 1.
+      - Over the full table (66,653 ticks) that would have run past
+        `e5_graphs`' 90-minute hard stop. The earlier 3.5 min was measured
+        where torch had one thread.
+      - Now `graphs.structure.encode` runs torch on one thread. The full
+        table's encodings built in 4.0 min (201 MB saved).
+    - **The CLS stage raised only after encoding a whole shard.** It now
+      stops at the first clip that differs from the extraction's, and right
+      after the checked batches if the patches differ (a test counts the
+      encoder's calls).
+    - **Experiment 5's tables re-embedded their texts.** They now reuse the
+      plain table's vectors, after checking that every other array is equal
+      (`e5_graphs`, `texts_from`).
+    - **The JSON views' key did not cover `graphs.json_vectors`.** An edit
+      there would have reused stale token vectors. It is now in the key, for
+      JSON views only.
+    - **The training coordinator's stop (4 h) did not cover the table builds
+      that come before the trainings** (up to six, one after another). It is
+      now the trainings' stop plus 3 hours.
+    - **The evaluation's libraries are checked against its training run's**
+      (torch, transformers, numpy, PyG, now recorded too). The second
+      workspace builds its own image, unpinned.
+    - **Docs:**
+      - experiment 5's MLPs are narrower than 2's, because the counts are
+        matched;
+      - the JSON document's stated reason for leaving out slot links is
+        stale, now marked open;
+      - the `none` view's and `json_document`'s references to retired
+        modules;
+      - the review guide's line numbers.
+  - **Open (index.md, Budget):**
+    - experiment 1's training time against its 3-hour stop (float32, no
+      TF32);
+    - pinning the image's versions;
+    - slot links in the JSON document.
+  - **Left as it is:**
+    - **The CLS keys are recomputed from code, as the extraction's are.** An
+      edit to one of the files they hash, between the CLS stage and the last
+      training, makes `train` refuse with "no completed CLS result" before
+      training. It is not silently recomputed. Recording the keys once the
+      stage has run would remove this.
+    - **The training sign flips draw from torch's global generator, as
+      dropout does.** The run is still deterministic for its seed.

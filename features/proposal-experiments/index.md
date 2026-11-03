@@ -36,9 +36,11 @@ transformer and the action head and gives the head one vector per step.
 | 5 | `gps_structure` | `full` | 2's graph transformer told the graph's structure (local message passing, structural encodings, attention biases) |
 | 5a | `gps_structure` | `commands` | 5 with the command nodes only |
 
-Experiments 2 and 5 read the same tokens with the same layers; 5 adds the
-structure and nothing else. That is the contrast the proposal's hypothesis 2
-asks about (user, 2026-11-03). The architectures, step by step with their
+Experiments 2 and 5 read the same tokens with the same kind of rounds; 5 adds
+the structure. That is the contrast the proposal's hypothesis 2 asks about
+(user, 2026-11-03). One more thing differs, because the parameter counts are
+matched (user, 2026-11-03): 5's MLPs are narrower (5,688 hidden units against
+6,530), so the structure's parameters come out of the MLPs' share. The architectures, step by step with their
 code, are in [review-guide.md](./review-guide.md), Part A.
 
 Shared by every experiment, unchanged from E5's runs
@@ -159,8 +161,13 @@ user confirms it.
 3. **Experiment 4's document** (`graphs.json_document`):
    - **Format:** a JSON list of `[source, edge, target]` triples covering
      Qwen's edges, the screen's edges and the edges into the action. Each
-     node is written as `"<type>: <text>"`. Slot links are left out, as arm
-     2 does not read them.
+     node is written as `"<type>: <text>"`. Slot links are left out.
+     - **Open, awaiting the user:** the reason given for leaving them out was
+       that arm 2 did not read them, and arm 2 now does (one token per slot
+       link, interpretation 4). So 4 and 2 differ there. Writing each as
+       `["screen", "slot", "<its object>"]` would remove the difference. The
+       documents' lengths and vectors would then need measuring and
+       computing again (free, then part of the JSON tables' build).
    - **Length:** triples take 61% of the tokens of the form with keys. Over
      the training ticks, a document is 259 tokens on average and 989 at
      most (`scripts/json_lengths.py`).
@@ -256,7 +263,11 @@ user confirms it.
      (`E5_VIEW_GRAPHS`): the same annotation, and code unchanged for those
      views;
    - experiment 5's are rebuilt with the encodings (`structure=True`, about
-     3.5 min of CPU each);
+     4 min of CPU each, measured on the full table). Each must equal the same
+     view's plain table in every array but the encodings, and it reuses that
+     table's text vectors rather than embedding them again
+     (`modal_e5.e5_graphs`, `texts_from`). So 5 and 2 read identical graphs
+     and vectors;
    - the new views' tables are built from the same annotation on first need
      (`modal_e5._view_graphs`).
 8. **The CLS token** (`features.cls`, `stages.cls_extract`, `mcgnn.policy`):
@@ -290,6 +301,26 @@ The quote of 2026-11-03 (status.md), updated for the redesigned fabrics:
   same on both.
 - **Checking the estimates.** The first trainings and evaluations are
   compared against these figures before the rest launch (user, 2026-11-03).
+- **Experiment 1's training time is the least certain figure.**
+  - Its fabric runs in float32, as every fabric does, over 577 tokens with
+    MLPs 7,812 wide: about 34 TFLOP per micro-batch, against about 4 for
+    experiment 2.
+  - Nothing sets TF32, so PyTorch's default applies: full float32 matrix
+    multiplies.
+  - At 30–50 TFLOP/s on the H100 that is about 1.5–2.5 hours of fabric
+    alone, against a 3-hour hard stop.
+  - A run stopped there resumes from its last epoch when launched again
+    (`stages.train`), at the cost of a relaunch and up to an epoch.
+  - Not yet decided: whether to raise its stop or allow TF32 in every
+    fabric. TF32 would change every arm's numerics alike.
+- **The two workspaces' libraries.**
+  - The image installs torch and transformers unpinned, and each workspace
+    builds its own image.
+  - An evaluation refuses to start if torch, transformers, numpy or PyG
+    differ from its training run's (`run_environment.MATCHED_PACKAGES`,
+    checked in `modal_app.evaluate`).
+  - Pinning them to the versions the first paid run records would prevent
+    the refusal rather than catch it. Not yet done.
 - **Records.** `scripts/run_inventory.py` reads both workspaces and counts
   a copied record once.
 

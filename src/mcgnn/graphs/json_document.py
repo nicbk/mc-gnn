@@ -20,14 +20,17 @@ document carries the same words as the node features the other arms read.
 Where two nodes share a label, each is numbered ("command: click #2";
 ``node_names``, user, 2026-11-03), so the document still tells them apart, as
 the other arms' separate nodes do.
-Slot links are not written: experiment 2's plain transformer does not read
-them either.
+Slot links are not written. That was chosen when experiment 2's fabric did
+not read them; it now reads one token per slot link (``fabrics.graph``), so
+the two differ there, and whether to write them (e.g. ``["screen", "slot",
+"object: sheep"]``) awaits the user's review (features/proposal-experiments/
+index.md, interpretation 3).
 
 **The tokens** (``token_graph``): the document is split as Qwen3-Embedding's
 recipe splits a text (``text_embedding.document_tokens``), with the summary
 token ``<|endoftext|>`` the tokenizer appends, and each token becomes one
 node of a graph with no edges, in order. The JSON arm reads them so
-(``qwen_fusion``, ``qwen_json``):
+(``fabrics.graph.GraphFabric`` in mode ``json``, arm ``gps_json``):
 
 - **a token's vector** is its final hidden state in Qwen3-Embedding over the
   whole document, L2-normalised (``text_embedding.Embedder.token_states``;

@@ -12,7 +12,20 @@ from pathlib import Path
 from typing import Any
 
 # Libraries whose versions can change a result; recorded in every run record.
-RECORDED_PACKAGES = ("torch", "transformers", "huggingface_hub", "numpy", "av", "minestudio")
+RECORDED_PACKAGES = (
+    "torch",
+    "transformers",
+    "huggingface_hub",
+    "numpy",
+    "av",
+    "minestudio",
+    "torch_geometric",
+)
+# Those that compute what the policy reads and does (DINOv3 and Qwen3-Embedding through
+# transformers, the fabrics through PyG): an evaluation runs on the versions its policy was
+# trained on (``mismatched_packages``). The image installs them unpinned (``modal_app``), and
+# each workspace builds its own, so a second workspace can hold newer ones.
+MATCHED_PACKAGES = ("torch", "transformers", "numpy", "torch_geometric")
 # MineStudio 1.1.6's game engine, under ``MINESTUDIO_DIR`` once ``check_engine`` has fetched it.
 ENGINE_JAR = Path("engine") / "build" / "libs" / "mcprec-6.13.jar"
 
@@ -25,6 +38,22 @@ def package_version(name: str) -> str | None:
         return metadata.version(name)
     except metadata.PackageNotFoundError:
         return None
+
+
+def mismatched_packages(
+    trained: dict[str, str | None], here: dict[str, str | None]
+) -> dict[str, tuple[str | None, str | None]]:
+    """``{package: (trained, here)}`` for each of ``MATCHED_PACKAGES`` whose versions differ.
+
+    ``trained`` and ``here``: the ``packages`` of two ``environment()`` records. A
+    package the training record does not name (records before it was listed) is
+    not compared.
+    """
+    return {
+        name: (trained[name], here.get(name))
+        for name in MATCHED_PACKAGES
+        if name in trained and trained[name] != here.get(name)
+    }
 
 
 def environment() -> dict[str, Any]:

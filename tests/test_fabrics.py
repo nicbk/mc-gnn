@@ -174,3 +174,21 @@ def test_the_token_graph_encodings_have_known_values():
     # a – e – b: a walk from a is back at step 2 with probability 1/2 (e has two neighbours).
     assert enc.node[a, 0] == pytest.approx(0.5)
     assert enc.node[e, 0] == pytest.approx(1.0)
+
+
+def test_a_table_with_encodings_equals_the_plain_one_in_everything_else():
+    """Experiment 5's table may differ from experiment 2's by the encodings alone
+    (``modal_e5.e5_graphs``, ``texts_from``); the check refuses any other difference."""
+    from dataclasses import fields
+
+    from mcgnn.graphs.tensors import STRUCTURE_FIELDS, GraphTable
+    from mcgnn.modal_e5 import _check_same_graphs
+
+    defaults = [f.name for f in fields(GraphTable) if f.name in STRUCTURE_FIELDS]
+    assert defaults == list(STRUCTURE_FIELDS)  # every field add_structure fills, and no other
+    rows = [_row(0), _row(5, edges=[("n1", "n4")])]
+    plain, structured = build(rows, "full"), build(rows, "full", structure=True)
+    _check_same_graphs(structured, plain, "plain")
+    other = build([_row(0), _row(5)], "full")
+    with pytest.raises(ValueError, match="differs"):
+        _check_same_graphs(structured, other, "other")

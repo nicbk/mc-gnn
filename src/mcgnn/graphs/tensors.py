@@ -53,6 +53,18 @@ NODE_KINDS = ("belief", "command")  # which call wrote a node (``node_kind``)
 Int = npt.NDArray[np.int64]
 
 
+# The fields only a table built with ``structure=True`` fills (``add_structure``).
+STRUCTURE_FIELDS = (
+    "structure",
+    "tok_ptr",
+    "enc_node",
+    "pair_ptr",
+    "enc_distance",
+    "enc_direction",
+    "enc_path",
+)
+
+
 @dataclass
 class GraphTable:
     """Every tick's System 1 graph, packed. ``T`` ticks, ``N`` nodes in all, etc.

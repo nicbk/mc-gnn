@@ -769,6 +769,15 @@ def evaluate(
     train_record = runs.read_record(_result_dir(train_key))
     if train_record is None:
         raise FileNotFoundError(f"no completed train record for {train_key}")
+    # Before any game or Qwen starts: the policy runs on the libraries it was trained on.
+    mismatch = run_environment.mismatched_packages(
+        train_record.get("environment", {}).get("packages", {}), _environment()["packages"]
+    )
+    if mismatch:
+        raise RuntimeError(
+            f"this image's libraries differ from the training run's {mismatch} "
+            "({package: (trained, here)}); pin them in modal_app's image first"
+        )
     trained = train_record["summary"]
     if "encoder" not in trained:  # trained before the summary named its encoder
         extract_record = runs.read_record(_result_dir(str(train_record["upstream"])))

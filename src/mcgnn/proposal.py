@@ -4,7 +4,7 @@ The team's proposal (2026-11-03) lists the experiments; the user chose which
 run for the milestone: experiments 1 to 5 with their (a) ablations, without
 the (b) ablations, evaluated to 600 ticks (user, 2026-11-03). This module
 says what each experiment is in this code: the System 1 arm
-(``qwen_fusion.QWEN_ARMS``) and the part of Qwen's graph it reads
+(``qwen_fusion.FABRIC_ARMS``, built by ``mcgnn.fabrics``) and the part of Qwen's graph it reads
 (``graphs.views.GRAPH_VIEWS``). ``modal_proposal`` launches each experiment
 by its name here, with the settings here.
 

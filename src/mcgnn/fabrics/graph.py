@@ -24,7 +24,10 @@ Qwen3-Embedding vectors (``to_device``):
 ``PatchReader`` (the tokens read the patches). The output is the action
 token's final state, one vector per step.
 
-**Experiment 5's structure** (``gps_structure``; ``graphs.structure``), and nothing else differs:
+**Experiment 5's structure** (``gps_structure``; ``graphs.structure``). Nothing else
+differs from ``gps_graph`` except the MLP width, which is narrower so the
+structure's parameters keep the count matched (``mcgnn.fabrics``: 5,688 against
+6,530 at the trained size):
 
 - the local conv in every round: PyG's ``GINEConv`` (Hu et al., ICLR 2020)
   along the token graph, each edge token joined to its source and target in

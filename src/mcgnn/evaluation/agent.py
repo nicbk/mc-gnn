@@ -270,7 +270,7 @@ class Agent:
             state = self.slots[slot]
             state.history.append(features[i])
             del state.history[: -self.context_steps]
-            window = torch.stack(state.history)[None]  # (1, S, 576, D)
+            window = torch.stack(state.history)[None]  # (1, S, 576, D); 577 with the CLS first
             task = torch.tensor([state.task_id], device=self.device)
             targets = self._window_targets(state) if state.targets is not None else None
             instruction = None

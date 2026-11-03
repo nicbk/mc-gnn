@@ -97,7 +97,11 @@ by shrinking scope (fewer variants or tasks) rather than extending dates.
   with no feature branches.
 - **Why:** on 2026-11-02 the user asked to merge every branch into `main` so
   that work continues on a single path. Every branch was merged
-  (nicbk/mc-gnn#3) and the old branches deleted.
+  (nicbk/mc-gnn#3).
+  - The user approved deleting the two merged branches
+    (`claude/loving-galileo-r9fy1x`, `fix/training-loss-prefetch`). The
+    cloud session's git access refused the deletion (pushes to `main`
+    work), so they are deleted on GitHub by hand.
 - **What stays:**
   - Conventional Commits on `main`, with a change that invalidates cached
     features or checkpoints marked breaking;

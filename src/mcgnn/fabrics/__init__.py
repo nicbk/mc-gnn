@@ -30,6 +30,20 @@ TARGET_PARAMETERS = 36_250_624
 FABRIC_MODES = {"gps_graph": "graph", "gps_json": "json", "gps_structure": "structure"}
 
 
+def _import_fabrics() -> None:
+    """Import the fabric modules, and with them PyG, before any ``torch.device("meta")`` block.
+
+    PyG's import imports ``torch._dynamo``, whose own import runs tensor ops.
+    Inside a device context, on the images' torch 2.8.0, those ops reach
+    ``torch._dynamo.disable`` before it exists, and the import fails ("partially
+    initialized module 'torch._dynamo'"). That stopped every training on
+    2026-11-03. Torch 2.14, used locally, does not fail, so a local test cannot
+    show it.
+    """
+    import mcgnn.fabrics.graph
+    import mcgnn.fabrics.patches  # noqa: F401
+
+
 def _module(d: int, heads: int, layers: int, arm: str, width: int, dropout: float) -> nn.Module:
     from mcgnn.fabrics.graph import GraphFabric
     from mcgnn.fabrics.patches import PatchFabric
@@ -49,6 +63,7 @@ def target_parameters(d: int, heads: int, layers: int) -> int:
     """E5's arm B's parameter count at this size (``TARGET_PARAMETERS`` at the trained one)."""
     from mcgnn.qwen_fusion import QwenGraphFusion
 
+    _import_fabrics()  # outside the meta block (``_import_fabrics``)
     with torch.device("meta"):
         return _count(QwenGraphFusion(d, heads, layers, "qwen_transformer"))
 
@@ -59,6 +74,7 @@ def matched_width(d: int, heads: int, layers: int, arm: str) -> int:
     Counts the fabric at two widths on the meta device (no memory): the count
     is linear in the width.
     """
+    _import_fabrics()  # outside the meta block (``_import_fabrics``)
     with torch.device("meta"):
         at_1 = _count(_module(d, heads, layers, arm, 1, 0.0))
         at_2 = _count(_module(d, heads, layers, arm, 2, 0.0))

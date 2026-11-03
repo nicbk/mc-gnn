@@ -1,15 +1,21 @@
 # Run Inventory
 
 Every paid stage of the project writes `record.json` last, as its
-completion marker (`runs.write_record`), into its result directory on the
-user's `mcgnn-data` Modal Volume. [runs.md](./runs.md) lists all of them, one
+completion marker (`runs.write_record`), into its result directory on a
+`mcgnn-data` Modal Volume: the user's, or since the proposal's experiments
+also the teammate's (features/proposal-experiments, "Budget"). [runs.md](./runs.md) lists all of them, one
 row per run, and [runs.jsonl](./runs.jsonl) keeps each record's config and
 scalar summary. Both are **generated** by
 [`scripts/run_inventory.py`](../../scripts/run_inventory.py) from the
 records themselves, never retyped, so they cannot drift from what ran.
 
-    MODAL_TOKEN_ID="$MODAL_API_TOKEN_ID" MODAL_TOKEN_SECRET="$MODAL_API_TOKEN_SECRET" \
-        uv run --no-sync python scripts/run_inventory.py features/run-inventory
+    uv run --no-sync python scripts/run_inventory.py features/run-inventory
+
+It reads each workspace's keys from the environment (`MODAL_API_TOKEN_ID` and
+`MODAL_API_TOKEN_SECRET`, and the same names ending `_2` for the teammate's),
+and skips a workspace whose keys are not set. A run copied to the teammate's
+Volume for an evaluation there (`scripts/copy_to_workspace.py`) is listed as
+a `copy` and not counted twice.
 
 It only reads (free). Rerun it after every batch of paid runs and commit the
 result with the runs' status entries. A cloud session needs the setup in

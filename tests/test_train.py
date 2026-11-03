@@ -118,7 +118,9 @@ def test_training_reads_several_extract_results(tmp_path: Path):
     assert data.clip_shard.tolist() == [0, 0, 1, 1, 2, 2, 2]
 
 
-def _graphs(tmp_path: Path, clips: list[str], unannotated: str) -> tuple[Path, Path]:
+def _graphs(
+    tmp_path: Path, clips: list[str], unannotated: str, view: str = "full"
+) -> tuple[Path, Path]:
     """A graph table for ``clips`` (ticks 0 and 5 of 8 steps), except ``unannotated``."""
     from mcgnn.graphs.tensors import build
     from mcgnn.text_embedding import DIM as TEXT_DIM
@@ -136,16 +138,28 @@ def _graphs(tmp_path: Path, clips: list[str], unannotated: str) -> tuple[Path, P
                         "problems": []},
         }  # fmt: skip
 
-    table = build([row(c, s) for c in clips if c != unannotated for s in (0, 5)])
+    table = build([row(c, s) for c in clips if c != unannotated for s in (0, 5)], view)
     table.save(tmp_path / "graphs.npz")
     vectors = np.random.default_rng(0).standard_normal((len(table.texts), TEXT_DIM))
     np.save(tmp_path / "texts.npy", vectors.astype(np.float16))
     return tmp_path / "graphs.npz", tmp_path / "texts.npy"
 
 
+# E5's arms on the full graph, and every arm and view of the proposal's experiments
+# (mcgnn.proposal.EXPERIMENTS; the JSON views tokenize with the real tokenizer).
+ARMS_AND_VIEWS = [
+    ("qwen_dense", "full"), ("qwen_transformer", "full"), ("qwen_gcn", "full"),
+    ("qwen_dense", "none"), ("qwen_dense", "commands"), ("qwen_dense", "full_phrases"),
+    ("qwen_dense", "phrases"), ("qwen_json", "full_json"), ("qwen_json", "commands_json"),
+    ("qwen_gat", "full"), ("qwen_gat", "commands"),
+]  # fmt: skip
+
+
 @pytest.mark.slow
-@pytest.mark.parametrize("arm", ["qwen_dense", "qwen_transformer", "qwen_gcn"])
-def test_e5_arms_train_on_annotated_clips_only_without_a_task_token(tmp_path: Path, arm: str):
+@pytest.mark.parametrize(("arm", "view"), ARMS_AND_VIEWS)
+def test_e5_arms_train_on_annotated_clips_only_without_a_task_token(
+    tmp_path: Path, arm: str, view: str
+):
     pytest.importorskip("minestudio", exc_type=ImportError)
     import mcgnn.stages.train as stage
     from mcgnn.graphs.assemble import PATCHES
@@ -160,10 +174,10 @@ def test_e5_arms_train_on_annotated_clips_only_without_a_task_token(tmp_path: Pa
     arrays["events"][1] = held  # one training clip becomes a zombie kill
     np.savez(shard, **arrays)
     data = stage.load([(feats, feats)])
-    graphs = _graphs(tmp_path, data.clip_ids, unannotated=data.clip_ids[0])
+    graphs = _graphs(tmp_path, data.clip_ids, unannotated=data.clip_ids[0], view=view)
     cfg = TrainConfig(
         epochs=1, batch_size=2, micro_batch=1, warmup_steps=1, window_steps=4, fusion=arm,
-        exclude_events=(held,), graph_layers=4,
+        exclude_events=(held,), graph_layers=4, graph_view=view,
     )  # fmt: skip
     out = tmp_path / "train"
     out.mkdir()
@@ -179,6 +193,7 @@ def test_e5_arms_train_on_annotated_clips_only_without_a_task_token(tmp_path: Pa
     saved = torch.load(out / "policy.pt")
     assert saved["config"]["fusion"] == arm
     assert saved["config"]["graph_layers"] == 4  # the config's rounds reach the policy
+    assert saved["config"]["graph_view"] == view
     assert saved["vocab"] == ["<none>"]  # no task token: the task comes from Qwen's nodes
     with pytest.raises(ValueError, match="exactly for E5"):
         stage.run(

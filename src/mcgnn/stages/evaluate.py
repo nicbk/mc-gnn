@@ -155,6 +155,16 @@ class _Lockstep:
         return chosen
 
 
+# ``system2_settings`` of an evaluation whose policy reads no Qwen node (the ``none`` view,
+# the proposal's experiment 1): Qwen is never started, and no Qwen cost is added.
+NO_QWEN = {"model": None, "reason": "the policy reads no Qwen node (graphs.views: none)"}
+
+
+def uses_qwen(system2_settings: dict[str, Any] | None) -> bool:
+    """Whether an evaluation with these settings calls Qwen (not ``NO_QWEN``)."""
+    return system2_settings is not None and system2_settings.get("model") is not None
+
+
 def key_inputs(
     cfg: EvalConfig,
     simulator: dict[str, Any],
@@ -195,23 +205,39 @@ def _finished_trials(result_dir: Path) -> list[worker.TrialResult]:
     return list(done.values())
 
 
-def _live_graphs(cfg: EvalConfig, service: Any, graphs_dir: Path, device: torch.device) -> Any:
-    """E5's ``LiveGraphs``: Qwen's tick through ``service``, text vectors from training."""
+def _live_graphs(
+    cfg: EvalConfig, service: Any | None, graphs_dir: Path, device: torch.device
+) -> Any:
+    """E5's ``LiveGraphs``: Qwen's tick through ``service``, text vectors from training.
+
+    ``service`` may be None only for the ``none`` view (experiment 1), whose
+    policy reads no Qwen node: its ticks are answered by ``live.no_qwen``.
+    """
     import numpy as np
 
     from mcgnn.evaluation.live_graphs import LiveGraphs
     from mcgnn.graphs import live
     from mcgnn.graphs.tensors import GraphTable
-    from mcgnn.text_embedding import TextVectors
+    from mcgnn.graphs.views import is_json
+    from mcgnn.text_embedding import TextVectors, token_vectors
 
-    def answer(inputs: list[live.TickInput]) -> list[Any]:
+    def ask_qwen(inputs: list[live.TickInput]) -> list[Any]:
         return live.decode_answers(service(live.encode_inputs(inputs)))
 
     # The view of Qwen's graphs the policy was trained on (``PolicyConfig.graph_view``); the
     # training table of that view seeds the text vectors (a phrase of the "phrases" view
     # gets exactly its trained vector; an unseen one is embedded the same way).
     table = GraphTable.load(graphs_dir / "graphs.npz")
-    vectors = TextVectors(table.texts, np.load(graphs_dir / "texts.npy"))
+    if table.view == "none":
+        answer = live.no_qwen
+    elif service is None:
+        raise ValueError(f"the {table.view!r} view needs Qwen, and no System 2 service was given")
+    else:
+        answer = ask_qwen
+    # A JSON view's texts are tokens: a token not seen in training gets its row of the input
+    # embeddings, as training's tokens did (graphs.json_document), not a text vector.
+    embedder = token_vectors if is_json(table.view) else None
+    vectors = TextVectors(table.texts, np.load(graphs_dir / "texts.npy"), embedder)
     return LiveGraphs(
         answer, vectors, cfg.system2_period_steps, device, cfg.system2_history_ticks,
         view=table.view,
@@ -255,9 +281,9 @@ def run(
     pointer = None
     live_graphs = None
     if cfg.system2_prompt == "graph":
-        if system2_service is None or graphs_dir is None:
-            raise ValueError("Qwen's graphs need the System 2 service and the graph table")
-        live_graphs = _live_graphs(cfg, system2_service, graphs_dir, device)
+        if graphs_dir is None:
+            raise ValueError("Qwen's graphs need the graph table")
+        live_graphs = _live_graphs(cfg, system2_service, graphs_dir, device)  # checks the service
     elif cfg.system2 is not None:
         from mcgnn.system2 import (
             PINNED_REVISIONS,

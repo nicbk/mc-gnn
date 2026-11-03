@@ -1,0 +1,96 @@
+"""The proposal's midpoint experiments, in one table (features/proposal-experiments/index.md).
+
+The team's proposal (2026-11-03) lists the experiments; the user chose which
+run for the milestone: experiments 1 to 5 with their (a) ablations, without
+the (b) ablations, evaluated to 600 ticks (user, 2026-11-03). This module
+says what each experiment is in this code: the System 1 arm
+(``qwen_fusion.QWEN_ARMS``) and the part of Qwen's graph it reads
+(``graphs.views.GRAPH_VIEWS``). ``modal_proposal`` launches each experiment
+by its name here, with the settings here.
+
+Everything else is shared by every experiment, unchanged from E5's runs
+(features/system2-graph/e5-results/index.md, "Setup"): the data (15.3 hours,
+zombie clips held out), the training recipe (``modal_e5.e5_config``, seed
+0), Qwen and its prompts, and the evaluation harness and worlds. Every arm
+is trained on the current code, so with the training-loss fix (``3b72750``);
+none reuses an E5 run (user, 2026-11-03).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Experiment:
+    """One experiment: the arm, the view it reads, and what it tests (the proposal's words)."""
+
+    arm: str  # qwen_fusion.QWEN_ARMS
+    view: str  # graphs.views.GRAPH_VIEWS
+    tests: str
+
+    @property
+    def spec(self) -> str:
+        """The arm as ``modal_e5.e5_train`` names it: ``"<arm>:<view>"``."""
+        return f"{self.arm}:{self.view}"
+
+
+EXPERIMENTS = {
+    "1": Experiment(
+        "qwen_dense", "none",
+        "a transformer from the DINOv3 patches to the action head, with no graph",
+    ),
+    "2": Experiment(
+        "qwen_dense", "full",
+        "a fully connected transformer over the graph's nodes, ignoring its edges",
+    ),
+    "2a": Experiment("qwen_dense", "commands", "experiment 2 with the command nodes only"),
+    "3": Experiment(
+        "qwen_dense", "full_phrases",
+        "experiment 2 with each command head merged with its arguments into one node",
+    ),
+    "3a": Experiment("qwen_dense", "phrases", "experiment 3 with the command nodes only"),
+    "4": Experiment(
+        "qwen_json", "full_json",
+        "a fully connected transformer over the graph written as one JSON document",
+    ),
+    "4a": Experiment("qwen_json", "commands_json", "experiment 4 with the command nodes only"),
+    "5": Experiment("qwen_gat", "full", "a four-layer GAT over the environment graph"),
+    "5a": Experiment("qwen_gat", "commands", "experiment 5 with the command nodes only"),
+}  # fmt: skip
+
+SEED = 0  # one training seed per experiment, as in E5
+
+# The evaluation every experiment gets (user, 2026-11-03: 600 ticks; the rest as E5's runs):
+# the two kill tasks, 30 trials each in its own world (the same worlds for every arm),
+# 600-tick episodes with successes within the published 300-tick cap reported from the
+# same trials, no command history, 8 simulators, and every trial on video.
+EVALUATION = {
+    "tasks": "kill_entity:sheep,kill_entity:zombie",
+    "trials": 30,
+    "workers": 8,
+    "videos": 30,
+    "max_steps": 600,
+    "history_ticks": 0,
+}
+
+# Each experiment's training run key, filled in as its training finishes (status.md);
+# evaluation reads the policy from here, so it cannot pick up a run nobody recorded.
+TRAINED: dict[str, str] = {}
+# Each experiment's evaluation: (workspace, evaluation key), filled in as it finishes.
+EVALUATED: dict[str, tuple[str, str]] = {}
+
+
+def experiment(name: str) -> Experiment:
+    """The experiment called ``name`` ("1", "2a", ...); a clear error for any other name."""
+    if name not in EXPERIMENTS:
+        raise KeyError(f"no experiment {name!r}; the experiments are {', '.join(EXPERIMENTS)}")
+    return EXPERIMENTS[name]
+
+
+def names(text: str) -> list[str]:
+    """``"1, 2,5"`` -> ``["1", "2", "5"]``, each checked to be an experiment."""
+    out = [n.strip() for n in text.split(",") if n.strip()]
+    for n in out:
+        experiment(n)
+    return out

@@ -248,6 +248,18 @@ class LiveEpisode:
         return ticks[-window:]
 
 
+def no_qwen(inputs: list[TickInput]) -> list[tuple[BeliefAnswer, CommandAnswer]]:
+    """The answers of every tick for a policy that reads no Qwen node (experiment 1).
+
+    The ``none`` view (``graphs.views``) packs every training tick with no
+    node, so Qwen's answers would be thrown away: no call is made. Each tick
+    gets an empty belief graph that keeps the memory, and no commands. The
+    answers count as valid, so no tick is logged as a failed one.
+    """
+    empty = (BeliefAnswer(Graph(), None, True, ""), CommandAnswer(Graph(), True, ""))
+    return [empty for _ in inputs]
+
+
 def tick(
     answer: Callable[[list[TickInput]], list[tuple[BeliefAnswer, CommandAnswer]]],
     episodes: list[LiveEpisode],

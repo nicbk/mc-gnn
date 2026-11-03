@@ -35,9 +35,12 @@ import numpy as np
 import numpy.typing as npt
 
 from mcgnn.graphs.assemble import assemble
+from mcgnn.graphs.json_document import token_graph
 from mcgnn.graphs.schema import Graph
 from mcgnn.graphs.slots import Slot
+from mcgnn.graphs.views import is_json
 from mcgnn.graphs.views import view as graph_view
+from mcgnn.text_embedding import tokens
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -150,7 +153,9 @@ def build(rows: Iterable[dict[str, Any]], view: str = "full") -> GraphTable:
 
     The footage subgraph is the training commands (``row["written"]``); the
     slots are the tick's own (``row["slots"]``, frame pixels). ``view``: which
-    part of each tick's graph System 1 reads (``graphs.views.GRAPH_VIEWS``).
+    part of each tick's graph System 1 reads (``graphs.views.GRAPH_VIEWS``); a
+    JSON view packs each tick's document tokens as its nodes, in order, with
+    no edges (``graphs.json_document``), and ``texts`` then holds token strings.
     """
     ordered = sorted(rows, key=lambda r: (r["clip_id"], r["step"]))
     texts = _Texts()
@@ -169,7 +174,10 @@ def build(rows: Iterable[dict[str, Any]], view: str = "full") -> GraphTable:
         )
         slots = [Slot(label, x, y, size) for label, x, y, size in row["slots"]]
         g = assemble(beliefs, commands, slots, FRAME_WIDTH, FRAME_HEIGHT)
-        n_beliefs = len(beliefs.nodes)
+        n_beliefs = len(beliefs.nodes)  # beliefs come first: kind 0, then commands: kind 1
+        if is_json(view):  # the graph as one JSON document's tokens (experiment 4)
+            g = token_graph(g, tokens)
+            n_beliefs = len(g.nodes)  # a token has no kind of its own: all are kind 0
         for i, node in enumerate(g.nodes):
             out["node_text"].append(texts(node.text))
             out["node_type"].append(texts(node.type))

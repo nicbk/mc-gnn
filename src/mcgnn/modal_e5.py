@@ -483,8 +483,10 @@ def e5_graphs(annotation_keys: str, view: str = "full") -> dict[str, Any]:
     combined (e.g. stage 3's shards). Every row is re-read from its raw answers
     with the current parser (``graphs.reparse``), assembled and packed
     (``graphs.tensors.build``) in the ``view`` (``graphs.views``); every
-    distinct text is embedded once (``mcgnn.text_embedding``). Writes
-    ``graphs.npz`` and ``texts.npy``.
+    distinct text is embedded once (``mcgnn.text_embedding``). In a JSON view
+    (experiment 4, ``graphs.json_document``) the texts are document tokens,
+    and each gets its row of the encoder's input embeddings instead
+    (``text_embedding.token_vectors``). Writes ``graphs.npz`` and ``texts.npy``.
 
         uv run modal run src/mcgnn/modal_e5.py::e5_graphs --annotation-keys <key>
     """
@@ -493,6 +495,7 @@ def e5_graphs(annotation_keys: str, view: str = "full") -> dict[str, Any]:
     from mcgnn import text_embedding
     from mcgnn.graphs.reparse import reparse_row
     from mcgnn.graphs.tensors import build
+    from mcgnn.graphs.views import is_json
 
     keys = [k.strip() for k in annotation_keys.split(",") if k.strip()]
     config = {"annotations": keys, "text_model": text_embedding.MODEL,
@@ -501,7 +504,7 @@ def e5_graphs(annotation_keys: str, view: str = "full") -> dict[str, Any]:
         runs.stage_code_hash("mcgnn.graphs.tensors")
         + runs.stage_code_hash("mcgnn.graphs.reparse")
         + runs.stage_code_hash("mcgnn.graphs.views")
-    )
+    )  # each hash follows its module's imports (json_document and text_embedding included)
     key = runs.cache_key("e5_graphs", config, code, ",".join(keys))[:16]
     out = OUT_ROOT / "graphs" / key
     if (record := runs.read_record(out)) is not None:
@@ -512,7 +515,10 @@ def e5_graphs(annotation_keys: str, view: str = "full") -> dict[str, Any]:
         with (OUT_ROOT / "annotations" / k / "records.jsonl").open() as f:
             rows += [reparse_row(json.loads(line)) for line in f]
     table = build(rows, view)
-    vectors = text_embedding.embed(table.texts)
+    if is_json(view):
+        vectors = text_embedding.token_vectors(table.texts)
+    else:
+        vectors = text_embedding.embed(table.texts)
     out.mkdir(parents=True, exist_ok=True)
     table.save(out / "graphs.npz")
     np.save(out / "texts.npy", vectors.astype(np.float16))
@@ -521,6 +527,9 @@ def e5_graphs(annotation_keys: str, view: str = "full") -> dict[str, Any]:
         "view": view,
         "ticks": len(table.clip_ids), "clips": len(table.clip_rows), "texts": len(table.texts),
         "nodes": len(table.node_text), "seconds": round(seconds, 1),
+        # A JSON view's nodes per tick are its document's tokens: the longest must fit the
+        # JSON arm's positions (json_document.MAX_TOKENS), and is cut there otherwise.
+        "max_nodes_per_tick": int(np.diff(table.node_ptr).max(initial=0)),
         "cost_usd_est": costs.estimate_cost(
             seconds, GRAPHS_RES.gpu, GRAPHS_RES.cpu, GRAPHS_RES.memory_mb / 1024
         ),
@@ -717,6 +726,9 @@ E5_TRAIN_TIMEOUT = 2 * 3600  # arm A is estimated at about 52 min, near training
 # (scripts/graph_reach.py); arm A the same 4 rounds, so that it differs from B only in
 # attending to every node instead of along Qwen's edges (user, 2026-10-15).
 E5_GRAPH_LAYERS = {"qwen_dense": 4, "qwen_transformer": 4, "qwen_gcn": 4}
+# The proposal's arms (features/proposal-experiments/index.md): the "four-layer GAT" of
+# experiment 5 (user, 2026-11-03), and the JSON arm at A's depth, whose module it is.
+E5_GRAPH_LAYERS |= {"qwen_gat": 4, "qwen_json": 4}
 # The graph tables of the structure tests' views (graphs.views; user, 2026-10-15), built from
 # stage 3's annotation (the same rows as E5_GRAPHS) by ``e5_train`` on first need. Listed
 # here once built (status.md), so evaluation reads the table its arm was trained on.
@@ -729,13 +741,16 @@ E5_VIEW_GRAPHS: dict[str, str] = {
 
 def split_arm(spec: str) -> tuple[str, str]:
     """``"qwen_dense:phrases"`` → (arm, view); a bare arm reads the full graph."""
-    from mcgnn.graphs.views import GRAPH_VIEWS
+    from mcgnn.graphs.views import GRAPH_VIEWS, is_json
     from mcgnn.qwen_fusion import QWEN_ARMS
 
     arm, _, view = spec.partition(":")
     view = view or "full"
     if arm not in QWEN_ARMS or view not in GRAPH_VIEWS:
         raise ValueError(f"unknown arm {spec!r}: arms {QWEN_ARMS}, views {GRAPH_VIEWS}")
+    # The JSON arm reads a document's tokens in order; any other arm reads a graph's nodes.
+    if (arm == "qwen_json") != is_json(view):
+        raise ValueError(f"{spec!r}: the qwen_json arm reads the JSON views, and only it does")
     return arm, view
 
 
@@ -1001,6 +1016,24 @@ def e5_graphs_key(arm: str) -> str:
     return E5_VIEW_GRAPHS[split_arm(arm.partition("@")[0])[1]]
 
 
+def trained_graphs_key(train_key: str) -> str:
+    """The graph table a training run read, from its own record.
+
+    ``modal_app.train`` writes the record's ``upstream`` as the extractions
+    followed by ``|graphs:<key>``. Reading it there means an evaluation always
+    seeds its text vectors, and packs its live graphs, from the table its
+    policy was trained on, including a view's table that ``e5_train`` built
+    on first need and nobody has listed in ``E5_VIEW_GRAPHS`` yet.
+    """
+    record = runs.read_record(modal_app._result_dir(train_key))
+    if record is None:
+        raise FileNotFoundError(f"no completed training record for {train_key}")
+    _, found, graphs = str(record.get("upstream", "")).partition("|graphs:")
+    if not found:
+        raise ValueError(f"training run {train_key} read no graph table")
+    return graphs
+
+
 @app.function(
     volumes={VOLUME_MOUNT: modal_app.volume},
     cpu=modal_app.COORD_RES.cpu,
@@ -1025,8 +1058,10 @@ def e5_evaluate(
     """Closed-loop evaluation of a trained arm with Qwen's live graphs; cached by key.
 
     ``arm``: a name in ``E5_TRAINED`` (``<arm>[:<view>]@<rounds>``); its view's
-    graph table (``E5_VIEW_GRAPHS``) seeds the text vectors and sets the view
-    the live graphs are packed in.
+    graph table (``E5_VIEW_GRAPHS``; with ``train_key``, the table that run's
+    record names, ``trained_graphs_key``) seeds the text vectors and sets the
+    view the live graphs are packed in. An arm of the ``none`` view reads no
+    Qwen node and is evaluated without Qwen (``stages.evaluate.NO_QWEN``).
 
     ``max_steps``: a longer episode budget in game ticks for every task (0: each
     task's published cap); successes within the published cap are still
@@ -1049,17 +1084,22 @@ def e5_evaluate(
 
         uv run modal run --detach src/mcgnn/modal_e5.py::e5_evaluate --arm qwen_gcn
     """
+    from mcgnn.stages.evaluate import NO_QWEN
+
     cfg = e5_eval_config(
         tasks, trials, workers, videos, max_steps, vary_worlds, history_ticks, indices
     )
     limit = min(minutes * 60, E5_EVAL_TIMEOUT)
     fn = modal_app.evaluate.with_options(timeout=limit)
+    # A policy that reads no Qwen node (the "none" view, the proposal's experiment 1) is
+    # evaluated without Qwen: its container is never started (stages.evaluate.NO_QWEN).
+    reads_qwen = split_arm(arm.partition("@")[0])[1] != "none"
     result = fn.remote(
         cfg,
         train_key or E5_TRAINED[arm],
-        system2_function_id=system2_tick.object_id,
-        system2_settings=system2_settings(),
-        graphs_key=e5_graphs_key(arm),
+        system2_function_id=system2_tick.object_id if reads_qwen else "",
+        system2_settings=system2_settings() if reads_qwen else NO_QWEN,
+        graphs_key=trained_graphs_key(train_key) if train_key else e5_graphs_key(arm),
         timeout_s=limit,
     )
     summary = result.get("summary", result)

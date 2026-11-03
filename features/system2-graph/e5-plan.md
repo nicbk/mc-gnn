@@ -21,9 +21,8 @@ has its expected outputs written down in `status.md` before it launches.
 - The agent choices awaiting review ([e5-spec.md](./e5-spec.md), the last
   section).
 - The proposal is written, and a new set of experiments for the milestone
-  (due 2026-11-10) will run on the newest code and fixes (user, 2026-11-02;
-  the plan itself is still to come).
-  - Agent's note, not a decision: any arm trained on that code uses the
-    corrected loss (`3b72750`), so it is not comparable with the arms in
-    e5-results/ unless they are retrained too (e5-results/,
-    "Comparability").
+  (due 2026-11-10) will run on the newest code and fixes (user, 2026-11-02).
+  - The plan was decided on 2026-11-03 and is its own unit:
+    [../proposal-experiments/](../proposal-experiments/index.md). Every arm
+    there is retrained on the current code, with the corrected loss
+    (`3b72750`), so none is compared with the arms in e5-results/.

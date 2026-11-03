@@ -1,0 +1,165 @@
+# Proposal Experiments (Milestone)
+
+**Kind:** experiment. **Status:** built and tested locally (2026-11-03);
+**nothing launched**. Every run waits for the user's review of the modules
+([review-guide.md](./review-guide.md)), then for its own cost quote and
+go-ahead (AGENTS.md, "Spending money is a decision").
+
+This document is the canonical statement of what the milestone runs. The
+dated history is in [status.md](./status.md). The code's table of the
+experiments is [`mcgnn/proposal.py`](../../src/mcgnn/proposal.py), and they
+are launched from [`mcgnn/modal_proposal.py`](../../src/mcgnn/modal_proposal.py).
+
+## Question
+
+The team's proposal (Final_Project_Proposal, 2026-11-03), hypothesis 2: is
+a graph representation of Qwen's reasoning, read by a GNN, better than
+mapping the same information to the action head through a fully connected
+transformer, within the budget? And do the command nodes alone suffice
+(the (a) ablations)?
+
+## The experiments
+
+| # | Arm (`qwen_fusion`) | View (`graphs.views`) | What it tests (the proposal) | Built |
+|---|---|---|---|---|
+| 1 | `qwen_dense` | `none` | a transformer from the DINOv3 patches to the action head, no graph | new view; evaluation without Qwen |
+| 2 | `qwen_dense` | `full` | a fully connected transformer over the graph's nodes, edges ignored | E5's arm A |
+| 2a | `qwen_dense` | `commands` | 2 with the command nodes only | existing view (E5's test 2 view) |
+| 3 | `qwen_dense` | `full_phrases` | 2 with each command head merged with its arguments | new view |
+| 3a | `qwen_dense` | `phrases` | 3 with the command nodes only | E5's test 1 |
+| 4 | `qwen_json` | `full_json` | a fully connected transformer over the graph as one JSON document | new arm and view |
+| 4a | `qwen_json` | `commands_json` | 4 with the command nodes only | new view |
+| 5 | `qwen_gat` | `full` | a four-layer GAT over the environment graph | new arm |
+| 5a | `qwen_gat` | `commands` | 5 with the command nodes only | new arm, existing view |
+
+Shared by every experiment, unchanged from E5's runs
+([e5-results](../system2-graph/e5-results/index.md), "Setup"):
+
+- **Data:**
+  - DINOv3 ViT-L features;
+  - 15.3 hours of training footage (kill 51%, craft 30%, mine 19%);
+  - zombie clips excluded from training.
+- **Training:**
+  - E5's recipe (`modal_e5.e5_config`): 12 epochs, batch 64, seed 0;
+  - 4 rounds of message passing;
+  - one H100 per arm.
+- **Qwen:**
+  - Qwen3.5-9B at the pinned revision, instruct decoding;
+  - its graph annotation of the training clips (stage 3, table `d0ad0ece…`).
+- **Evaluation** (`proposal.EVALUATION`):
+  - sheep and zombie, 30 trials each, each in its own world (the same worlds
+    for every arm);
+  - **600-tick episodes**, with successes within the published 300-tick cap
+    reported from the same trials;
+  - no command history, 8 simulators, every trial on video.
+- **Parameters:**
+  - every arm's graph module has graph transformer B's parameter count
+    (36.25M), within 0.02%;
+  - the plain transformer, GAT and JSON arms widen their feed-forward layers
+    to reach it (`qwen_fusion.matched_ffn_width`);
+  - the whole policy is about 60.5M, as in E5.
+
+## Decisions (user, 2026-11-03)
+
+| Decision | Where it is implemented |
+|---|---|
+| Run experiments 1–5 and the (a) ablations; skip every (b) ablation (beliefs only) | `proposal.EXPERIMENTS` |
+| Evaluate to 600 ticks | `proposal.EVALUATION["max_steps"]` |
+| Train every arm on the current code (with the loss fix `3b72750`); reuse no E5 run | `proposal.py` docstring; `TRAINED` starts empty |
+| Split the cost: use $40 of the teammate's credits; the user covers the rest | "Budget" below |
+| The teammate's workspace has a payment method (added by the teammate) | needed for its GPU functions (status.md of system2-graph, 2026-10-18) |
+| Skip the paid timing run; check the cost estimates against the first results as they land | "Budget" below |
+| Run nothing until the user has reviewed every module built | [review-guide.md](./review-guide.md) |
+
+## The agent's interpretations, awaiting the user's review
+
+These turn the proposal's words into mechanisms. None is decided until the
+user confirms it.
+
+1. **Experiment 1 is arm A's module with no Qwen node** (view `none`).
+   - The action node attends to the 576 patches for 4 rounds. The patches
+     stay fixed sources, as in every arm.
+   - So the only difference from experiment 2 is the graph: one variable.
+   - It has no task signal. No E5 arm has a task token; the task reaches
+     System 1 only through Qwen's nodes. So this policy cannot tell sheep
+     from zombie, and that is part of what experiment 1 measures.
+   - It is evaluated without Qwen (`stages.evaluate.NO_QWEN`), since its
+     answers would be thrown away.
+2. **Experiment 3 merges each head with its arguments, keeping everything
+   else** (`views._merge_arguments`).
+   - The merged node is the one test 1's `phrases` view makes.
+   - Edges that touched an argument move to its head.
+   - An argument with no head is kept as written.
+3. **Experiment 4's document** (`graphs.json_document`):
+   - **Format:** a JSON list of `[source, edge, target]` triples covering
+     Qwen's edges, the screen's edges and the edges into the action. Each
+     node is written as `"<type>: <text>"`. Slot links are left out, as arm
+     2 does not read them.
+   - **Length:** triples take 61% of the tokens of the form with keys. Over
+     the training ticks, a document is 259 tokens on average and 989 at
+     most (`scripts/json_lengths.py`).
+   - **Token vectors:** each token's row of Qwen3-Embedding's input
+     embeddings, frozen and without context.
+   - **Positions:** a learned position embedding (2,048 positions; longer
+     documents are cut). A token's type vector is itself, and every token
+     is of the "belief" kind.
+4. **Experiment 5 is PyTorch Geometric's `GATConv`**, the GAT the proposal
+   cites, along B's relations.
+   - One convolution per relation, 8 heads, no self-loops (each round's
+     residual keeps a node's state).
+   - **A GAT reads an edge's label only through its attention score**, and
+     scores are normalised over a node's incoming edges of one relation. A
+     node with one incoming Qwen edge therefore ignores that edge's label.
+     That holds for 38% of Qwen's own edges in training (measured
+     2026-11-03).
+     - B adds the label into the message itself.
+     - Changing this would be a GAT variant, not the cited GAT.
+     - A test pins the property
+       (`test_the_gat_reads_an_edge_type_only_where_edges_compete`).
+5. **Parameter matching:** each matched arm's feed-forward width is chosen
+   to reach B's count (A 3,713, GAT 2,303, JSON 3,585, against B's 1,024).
+6. **Graph tables:** experiments 2, 2a, 3a and 5/5a read the tables E5
+   trained on (`E5_VIEW_GRAPHS`): the same annotation, and code unchanged
+   for those views. The new views' tables are built from the same annotation
+   on first need (`modal_e5._view_graphs`, about $0.01 each).
+
+## Budget
+
+The quote of 2026-11-03 (status.md), with the user's split:
+
+| | Estimate | Billed to |
+|---|---|---|
+| 9 trainings: 1, 2, 2a, 3 and 3a about $3 each; 5 and 5a about $5; 4 and 4a $4–10 | $33–47 | user |
+| 6 Qwen evaluations, about $6.10 each, plus Qwen's fetch and image builds (about $0.50) | about $37 | teammate (within $40 of credits) |
+| the other 2 Qwen evaluations | about $12.20 | user |
+| experiment 1's evaluation (no Qwen) | about $1.80 | user |
+| **Total** | **about $84–98** | user about $47–61 (the $30 monthly credits first) |
+
+- **How the split works.** Training runs where the features are (the
+  user's Volume, about 190 GB). An evaluation on the teammate's workspace
+  needs only the policy and its graph table, which `scripts/copy_to_workspace.py`
+  copies and checks for free.
+- **Not yet decided:** which 6 evaluations run on the teammate's workspace.
+  It does not change the results: the code, images and GPU types are the
+  same on both.
+- **Checking the estimates.** The first trainings and evaluations are
+  compared against these figures before the rest launch (user, 2026-11-03).
+- **Records.** `scripts/run_inventory.py` reads both workspaces and counts
+  a copied record once.
+
+## Commands (after the review and a go-ahead)
+
+```bash
+# Training, on the user's workspace:
+MODAL_TOKEN_ID="$MODAL_API_TOKEN_ID" MODAL_TOKEN_SECRET="$MODAL_API_TOKEN_SECRET" \
+  uv run modal run --detach src/mcgnn/modal_proposal.py::train --experiments 1,2,5
+# Record each key in proposal.TRAINED, then, for an evaluation on the teammate's workspace:
+python scripts/copy_to_workspace.py <train key>
+MODAL_TOKEN_ID="$MODAL_API_TOKEN_ID_2" MODAL_TOKEN_SECRET="$MODAL_API_TOKEN_SECRET_2" \
+  uv run modal run src/mcgnn/modal_e5.py::e5_fetch_qwen   # once
+MODAL_TOKEN_ID="$MODAL_API_TOKEN_ID_2" MODAL_TOKEN_SECRET="$MODAL_API_TOKEN_SECRET_2" \
+  uv run modal run --detach src/mcgnn/modal_proposal.py::evaluate --experiment 5
+```
+
+A cloud session needs the Modal proxy setup first
+([modal-from-cloud-session.md](../../research/compute-infrastructure/modal-from-cloud-session.md)).

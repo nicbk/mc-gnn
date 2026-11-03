@@ -135,3 +135,46 @@ def test_live_episodes_pack_their_graphs_in_the_trained_view():
     episode.rows = [_row(episode.episode_id)]
     episode.table = build(episode.rows, episode.view)
     assert _named(episode.table) == _named(build([_row()], "commands"))
+
+
+# ---------------------------------------------------------------------------------------------
+# The proposal's views (features/proposal-experiments/index.md)
+# ---------------------------------------------------------------------------------------------
+def test_none_view_leaves_no_qwen_node():
+    """Experiment 1: System 1 reads the patches only."""
+    g = _named(build([_row()], "none"))
+    assert g == {"nodes": [], "kinds": [], "edges": [], "vision": [], "action": [], "slots": []}
+
+
+def test_full_phrases_view_merges_the_commands_and_keeps_the_beliefs():
+    """Experiment 3: the full graph (as arm 2 reads it), each head merged with its arguments."""
+    g = _named(build([_row()], "full_phrases"))
+    assert g["nodes"] == ["kill", "sheep", "turn camera left up fast", "attack"]
+    assert g["kinds"] == [0, 0, 1, 1]
+    # Qwen's links from the beliefs into the heads stay; the argument edges are gone.
+    assert g["edges"] == [(0, 1, "targets"), (0, 3, "calls_for"), (1, 2, "guides")]
+    assert g["vision"] == [(1, "shows")]  # the beliefs' own screen edge, as in the full view
+    assert g["action"] == [(1, "informs"), (2, "controls"), (3, "controls")]
+    assert g["slots"] == [1]  # the sheep keeps its slot letter
+
+
+def test_an_edge_to_an_argument_moves_to_its_head():
+    commands = Graph(
+        [Node("c1", "command", "turn camera"), Node("c2", "direction", "left"),
+         Node("c3", "direction", "up")],
+        [("c2", "c1", "direction_of"), ("n1", "c2", "guides"), ("n1", "c1", "guides")],
+    )  # fmt: skip
+    beliefs = Graph([Node("n1", "object", "sheep")])
+    kept, merged = view(beliefs, commands, "full_phrases")
+    assert kept == beliefs
+    # "up" has no head: kept as written. n1's two edges into the turn become one.
+    assert [n.text for n in merged.nodes] == ["turn camera left", "up"]
+    assert merged.edges == [("n1", "c1", "guides")]
+
+
+def test_json_views_start_from_their_base_view():
+    """The JSON form is applied after assembly (graphs.json_document), not here."""
+    row = _row()
+    beliefs, commands = Graph.from_json(row["belief"]), Graph.from_json(row["written"])
+    assert view(beliefs, commands, "full_json") == view(beliefs, commands, "full")
+    assert view(beliefs, commands, "commands_json") == view(beliefs, commands, "commands")

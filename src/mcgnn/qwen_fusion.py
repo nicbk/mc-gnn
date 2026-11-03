@@ -1,4 +1,4 @@
-"""System 1's reading of Qwen's graph: the three arms of E5 (features/system2-graph).
+"""System 1's reading of Qwen's graph: E5's arms and the proposal's (features/system2-graph).
 
 Each decision step has one graph (``mcgnn.graphs.batch``): the router's 576
 patch outputs, the nodes Qwen wrote (held between its 1 s calls), and one
@@ -39,6 +39,23 @@ fixed):
   aggregation and no attention (``MeanConv``): each node averages
   ``W (h_source + edge)`` over its incoming edges of a relation.
 
+The proposal's experiments (features/proposal-experiments/index.md; user,
+2026-11-03) add two arms; everything else is shared as above:
+
+- ``qwen_gat`` (experiment 5): a graph attention network (Veličković et
+  al., 2018; PyTorch Geometric's ``GATConv``) along the same edges as B, one
+  convolution per relation. The edge features enter the attention scores
+  only: unlike B's, a GAT's messages are the source nodes alone.
+- ``qwen_json`` (experiment 4): A's plain transformer over the tokens of
+  the graph's JSON document (``graphs.json_document``) in place of Qwen's
+  nodes, plus a learned embedding of each token's position in the document
+  (A's nodes are a set and need none; a document is a sequence).
+
+**Parameter counts.** A, the GAT and the JSON arm each widen their
+feed-forward layers until their module has as many parameters as B's
+(``matched_ffn_width``), as A did in E5 (user, 2026-10-15), so capacity is
+not a difference between arms (the proposal: "approximately constant").
+
 Layer count, width and heads are shared (``PolicyConfig.graph_layers``,
 ``d_model``, ``heads``). These implementation choices are the agent's
 (2026-10-14) and await the user's review (e5-spec.md).
@@ -55,13 +72,17 @@ from torch import nn
 
 from mcgnn.graphs.assemble import PATCHES
 from mcgnn.graphs.batch import vision_edges
+from mcgnn.graphs.json_document import MAX_TOKENS as MAX_DOCUMENT_TOKENS
 from mcgnn.targets.geometry import offset_features
 from mcgnn.text_embedding import DIM as TEXT_DIM
 
 if TYPE_CHECKING:
     from mcgnn.graphs.batch import GraphBatch
 
-QWEN_ARMS = ("qwen_dense", "qwen_transformer", "qwen_gcn")
+QWEN_ARMS = ("qwen_dense", "qwen_transformer", "qwen_gcn", "qwen_gat", "qwen_json")
+DENSE_ARMS = ("qwen_dense", "qwen_json")  # full attention, no edges (``_dense``)
+# Arms whose feed-forward width is set to give B's parameter count (module docstring).
+MATCHED_ARMS = ("qwen_dense", "qwen_gat", "qwen_json")
 N_KINDS = 2  # belief, command (graphs.tensors.NODE_KINDS)
 RELATIONS = (
     ("patch", "reads", "action"),
@@ -149,16 +170,17 @@ def _count(module: nn.Module) -> int:
     return sum(p.numel() for p in module.parameters())
 
 
-def matched_ffn_width(d: int, heads: int, layers: int) -> int:
-    """Arm A's feed-forward width that gives it arm B's parameter count (within one unit).
+def matched_ffn_width(d: int, heads: int, layers: int, arm: str = "qwen_dense") -> int:
+    """The feed-forward width that gives ``arm`` arm B's parameter count (within one unit).
 
-    Counts B's module and A's module at B's width, then adds the hidden units
+    Counts B's module and ``arm``'s at B's width, then adds the hidden units
     the difference buys: each unit of the 2 node types' feed-forwards in each
     round costs ``2 d + 1`` parameters. Built on the meta device (no memory).
+    An arm with more parameters than B (none so far) keeps B's width.
     """
     with torch.device("meta"):
         b = _count(QwenGraphFusion(d, heads, layers, "qwen_transformer"))
-        a = _count(QwenGraphFusion(d, heads, layers, "qwen_dense", ffn_width=2 * d))
+        a = _count(QwenGraphFusion(d, heads, layers, arm, ffn_width=2 * d))
     per_unit = 2 * layers * (2 * d + 1)
     return 2 * d + max(0, round((b - a) / per_unit))
 
@@ -170,7 +192,8 @@ class QwenGraphFusion(nn.Module):
         """Build the node and edge encoders and ``layers`` rounds of the arm's mixing.
 
         ``ffn_width``: the feed-forward hidden width; by default ``2 d``, and for
-        arm A the width that matches B's parameter count (``matched_ffn_width``).
+        the ``MATCHED_ARMS`` the width that matches B's parameter count
+        (``matched_ffn_width``).
         """
         super().__init__()
         if arm not in QWEN_ARMS:
@@ -184,7 +207,7 @@ class QwenGraphFusion(nn.Module):
         self.slot_edge = nn.Parameter(torch.zeros(d))  # a slot link's type (no word)
         self.reads_edge = nn.Parameter(torch.zeros(d))  # the patch → action skip's type
         self.register_buffer("offsets", torch.from_numpy(offset_features()), persistent=False)
-        if arm == "qwen_dense":
+        if arm in DENSE_ARMS:
             # Each round: the action and Qwen's nodes attend to all nodes (B's convolution,
             # with every node a neighbour); then the same residual, norm and FFN as B.
             self.attns = nn.ModuleList(
@@ -192,14 +215,23 @@ class QwenGraphFusion(nn.Module):
             )
             self.patch_type = nn.Parameter(torch.zeros(d))
             self.action_type = nn.Parameter(torch.zeros(d))
+            if arm == "qwen_json":  # a token's place in its document (module docstring)
+                self.position = nn.Embedding(MAX_DOCUMENT_TOKENS, d)
         else:
-            from torch_geometric.nn import HeteroConv, TransformerConv
+            from torch_geometric.nn import GATConv, HeteroConv, TransformerConv
 
             warnings.filterwarnings("ignore", message="There exist node types")
 
             def conv() -> nn.Module:
                 if arm == "qwen_transformer":
                     return TransformerConv((d, d), d // heads, heads=heads, edge_dim=d)
+                if arm == "qwen_gat":
+                    # No self-loops: a relation joins two node types (patch to Qwen node,
+                    # Qwen node to action), where a self-loop has no meaning; each round's
+                    # residual keeps a node's own state, as in B.
+                    return GATConv(
+                        (d, d), d // heads, heads=heads, edge_dim=d, add_self_loops=False
+                    )
                 return MeanConv(d)
 
             self.convs = nn.ModuleList(
@@ -211,11 +243,12 @@ class QwenGraphFusion(nn.Module):
         # Arm A's feed-forward layers are widened so the module has as many parameters as
         # B's (user, 2026-10-15): B's extra parameters are its per-edge-kind attention, which a
         # plain transformer does not have; matching capacity this way keeps A free of any
-        # edge distinction while removing parameter count as a difference between them.
+        # edge distinction while removing parameter count as a difference between them. The
+        # GAT and JSON arms are matched to B the same way (module docstring).
         if ffn_width is not None:
             hidden = ffn_width
-        elif arm == "qwen_dense":
-            hidden = matched_ffn_width(d, heads, layers)
+        elif arm in MATCHED_ARMS:
+            hidden = matched_ffn_width(d, heads, layers, arm)
         else:
             hidden = 2 * d
         self.ffns = nn.ModuleList(
@@ -244,7 +277,7 @@ class QwenGraphFusion(nn.Module):
             summary: ``(G, d)`` the router's summary (the action node's start).
             graph: the batch's Qwen graphs (``QwenGraph``), ``G`` of them.
         """
-        if self.arm == "qwen_dense":
+        if self.arm in DENSE_ARMS:
             return self._dense(patches, summary, graph)
         g, n_patch, d = patches.shape
         x = {
@@ -295,6 +328,8 @@ class QwenGraphFusion(nn.Module):
         Queries: the action node and the step's Qwen nodes (padded per graph);
         keys and values: those and the 576 patches, which stay fixed (sources
         only, as in B) and carry the same offset features as B's patch edges.
+        The JSON arm runs the same rounds, its nodes being a document's tokens
+        in order, each with its position's embedding added.
         """
         g, n_patch, d = patches.shape
         nodes = self.node_init(graph)  # (Q, d)
@@ -303,6 +338,8 @@ class QwenGraphFusion(nn.Module):
         # Each node's slot in its graph's padded row: its rank among its graph's nodes.
         first = torch.cumsum(counts, 0) - counts  # (G,)
         rank = torch.arange(len(nodes), device=nodes.device) - first[graph.graph]
+        if self.arm == "qwen_json":  # rank is the token's position (< MAX_DOCUMENT_TOKENS)
+            nodes = nodes + self.position(rank)
         qwen = nodes.new_zeros(g, width, d)
         qwen[graph.graph, rank] = nodes
         pad = torch.arange(width, device=nodes.device)[None, :] >= counts[:, None]  # (G, width)

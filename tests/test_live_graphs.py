@@ -387,3 +387,77 @@ def test_a_tick_that_cannot_be_stored_is_kept_as_invalid_not_raised(monkeypatch)
     assert "planted" in episode.rows[1]["error"]
     assert [r["belief_valid"] for r in episode.rows] == [True, False, True]
     assert episode.graph_ticks(16).tolist() == [0] * 10 + [2] * 2  # the bad tick holds tick 0
+
+
+def test_without_qwen_every_tick_holds_an_empty_graph(tmp_path: Path):
+    """Experiment 1 (the "none" view): no Qwen call, and the policy reads no Qwen node."""
+    from mcgnn.graphs.live import no_qwen
+    from mcgnn.graphs.tensors import build
+
+    episode = LiveEpisode("e", "kill a sheep", period=5, view="none")
+    for s in range(11):
+        episode.see(_frame(s), menu=False)
+        if episode.due:
+            tick(no_qwen, [episode])
+    assert len(episode.rows) == 3  # ticks at steps 0, 5 and 10
+    assert all(row["belief_valid"] for row in episode.rows)  # none counted as failed
+    assert episode.memory == first_memory("kill a sheep")  # no answer replaced it
+    assert len(episode.table.node_text) == 0
+    assert (episode.graph_ticks(11) >= 0).all()  # every step holds a (empty) graph
+    # Training packs its ticks the same way: no node in the "none" view.
+    assert len(build(episode.rows, "none").node_text) == 0
+
+
+def test_evaluation_needs_qwen_for_every_view_but_none(tmp_path: Path):
+    import numpy as np
+
+    from mcgnn.configs.evaluate import EvalConfig
+    from mcgnn.graphs.tensors import build
+    from mcgnn.stages.evaluate import NO_QWEN, _live_graphs, uses_qwen
+    from mcgnn.text_embedding import DIM
+
+    assert not uses_qwen(NO_QWEN)
+    assert uses_qwen({"model": "Qwen/Qwen3.5-9B"})
+    for view, works in (("none", True), ("full", False)):
+        table_dir = tmp_path / view
+        table_dir.mkdir()
+        row = {"clip_id": "a", "step": 0, "belief_valid": True, "slots": [],
+               "belief": {"nodes": [{"id": "n1", "type": "task", "text": "kill sheep"}],
+                          "edges": [], "problems": []},
+               "written": {"nodes": [], "edges": [], "problems": []}}  # fmt: skip
+        table = build([row], view)
+        table.save(table_dir / "graphs.npz")
+        np.save(table_dir / "texts.npy", np.zeros((len(table.texts), DIM), dtype=np.float16))
+        cfg = EvalConfig(system2_prompt="graph")
+        if works:
+            graphs = _live_graphs(cfg, None, table_dir, __import__("torch").device("cpu"))
+            assert graphs.view == "none"
+        else:
+            with pytest.raises(ValueError, match="needs Qwen"):
+                _live_graphs(cfg, None, table_dir, __import__("torch").device("cpu"))
+
+
+def test_a_json_view_episode_reads_document_tokens_with_token_vectors(tmp_path: Path, monkeypatch):
+    """Experiment 4 at evaluation: the live table packs the document's tokens, as training's
+    does, and a token unseen in training gets its input-embedding row, not a text vector."""
+    import numpy as np
+    import torch
+
+    from mcgnn.configs.evaluate import EvalConfig
+    from mcgnn.graphs import tensors
+    from mcgnn.stages.evaluate import _live_graphs
+    from mcgnn.text_embedding import DIM, token_vectors
+
+    monkeypatch.setattr(tensors, "tokens", lambda text: text.split(" "))  # no download
+    episode = LiveEpisode("e", "kill a sheep", period=5, view="full_json")
+    _run(episode, _Engine(), 6)
+    words = [episode.table.texts[i] for i in episode.table.node_text]
+    assert words[0].startswith('[["')  # the document, token by token
+    assert set(episode.table.node_kind.tolist()) == {0}
+    assert len(episode.table.edges) == len(episode.table.vision) == 0
+    table = tensors.build(episode.rows, "full_json")
+    table.save(tmp_path / "graphs.npz")
+    np.save(tmp_path / "texts.npy", np.zeros((len(table.texts), DIM), dtype=np.float16))
+    graphs = _live_graphs(EvalConfig(system2_prompt="graph"), object(), tmp_path,
+                          torch.device("cpu"))  # fmt: skip
+    assert graphs.vectors.embedder is token_vectors

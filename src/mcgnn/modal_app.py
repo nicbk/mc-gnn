@@ -719,9 +719,11 @@ def evaluate(
 
     # The simulator is an input too: its version and game engine decide what
     # the policy sees and how actions act, so both are part of the key.
-    from mcgnn.stages.evaluate import key_inputs
+    from mcgnn.stages.evaluate import key_inputs, uses_qwen
 
-    if cfg.system2_prompt == "graph" and not system2_function_id:
+    # A policy that reads no Qwen node (stages.evaluate.NO_QWEN, experiment 1) runs without it.
+    qwen = uses_qwen(system2_settings)
+    if cfg.system2_prompt == "graph" and qwen and not system2_function_id:
         raise ValueError("Qwen's graphs need the System 2 function")
     inputs = key_inputs(cfg, _simulator_fingerprint(), system2_settings, graphs_key)
     key = runs.cache_key(
@@ -779,8 +781,9 @@ def evaluate(
     summary = json.loads((out / "summary.json").read_text())
     summary["encoder"] = args["encoder"]
     extra_cost = 0.0
-    if system2_settings is not None:  # Qwen's container is billed beside this one
+    if system2_settings is not None:
         summary |= {"system2": system2_settings, "graphs": graphs_key}
+    if qwen:  # Qwen's container is billed beside this one
         busy = float(summary.get("system2_container_seconds") or 0.0)
         res = system2_settings["resources"]
         extra_cost = costs.estimate_cost(

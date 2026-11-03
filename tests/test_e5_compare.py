@@ -195,3 +195,19 @@ def test_a_tile_past_a_short_clips_end_takes_its_last_frame(tmp_path):
     out = tmp_path / "tile.png"
     videos.tile(clip, 13.0, "test 2 tick 260", out)
     assert out.exists()
+
+
+def test_a_copied_record_is_listed_once_more_and_not_counted_again(tmp_path):
+    inventory = _script("run_inventory")
+    record = {"stage": "train", "key": "k", "written_at": "2026-11-03T00:00:00+0000",
+              "cost_usd_est": 3.2, "summary": {}}  # fmt: skip
+    rows = inventory.mark_copies([
+        inventory.row("results/k", record, "nicbk"),
+        inventory.row("results/k", record, "koa-lanakila-chang"),
+        inventory.row("results/other", None, "koa-lanakila-chang"),
+    ])  # fmt: skip
+    assert [r["status"] for r in rows] == ["complete", "copy", "incomplete"]
+    inventory.write_outputs(rows, tmp_path)
+    text = (tmp_path / "runs.md").read_text()
+    assert "1 complete runs, 1 incomplete directories, 1 copies" in text
+    assert "estimated cost of the complete runs $3.20" in text

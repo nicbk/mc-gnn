@@ -5,10 +5,16 @@ texts, node types and edge types), so the same string always gets the same
 vector: left padding, the last token's hidden state, L2 normalisation, and no
 instruction prefix (texts are embedded as documents). The model and revision
 are pinned; a table records them beside its vectors.
+
+The JSON arm (the proposal's experiment 4, ``graphs.json_document``) reads
+tokens instead of texts: ``tokens`` splits a document with the same model's
+tokenizer, and ``token_vectors`` gives each token its row of the model's
+input embeddings.
 """
 
 from __future__ import annotations
 
+import functools
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -22,6 +28,51 @@ MODEL = "Qwen/Qwen3-Embedding-0.6B"
 REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"  # main on 2026-10-12
 DIM = 1024
 MAX_TOKENS = 64  # node texts are at most a few words
+
+
+@functools.cache
+def _tokenizer():
+    from transformers import AutoTokenizer
+
+    return AutoTokenizer.from_pretrained(MODEL, revision=REVISION)
+
+
+def tokens(text: str) -> list[str]:
+    """``text`` split by the encoder's tokenizer, as token strings (one per vocabulary entry).
+
+    For the JSON arm (``graphs.json_document``). No special tokens are added.
+    """
+    tokenizer = _tokenizer()
+    return tokenizer.convert_ids_to_tokens(tokenizer(text, add_special_tokens=False)["input_ids"])
+
+
+def token_vectors(pieces: Sequence[str]) -> npt.NDArray[np.float32]:
+    """``(len(pieces), DIM)`` float32: each token's row of the encoder's input embeddings.
+
+    The JSON arm's word vectors (``graphs.json_document``): the vectors the
+    encoder starts from, before any context, so one token always has one
+    vector. Not normalised (the rows are used as stored). The table is loaded
+    once per process, on the CPU (``_input_embeddings``).
+    """
+    if len(pieces) == 0:
+        return np.zeros((0, DIM), dtype=np.float32)
+    tokenizer = _tokenizer()
+    ids = tokenizer.convert_tokens_to_ids(list(pieces))
+    unknown = [p for p, i in zip(pieces, ids, strict=True) if i is None]
+    if unknown:
+        raise KeyError(f"not tokens of {MODEL}: {unknown[:5]}")
+    return _input_embeddings()[ids]
+
+
+@functools.cache
+def _input_embeddings() -> npt.NDArray[np.float32]:
+    """``(vocabulary, DIM)`` float32: the pinned model's input embedding table (about 620 MB)."""
+    import torch
+    from transformers import AutoModel
+
+    model = AutoModel.from_pretrained(MODEL, revision=REVISION, dtype=torch.float32)
+    with torch.no_grad():
+        return model.get_input_embeddings().weight.numpy().copy()
 
 
 def embed(texts: Sequence[str], batch_size: int = 256) -> npt.NDArray[np.float32]:

@@ -531,3 +531,19 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
 - **Hard stops** keep a stuck job from billing on: the evaluation 3 h,
   its coordinator 3 h 10 min. A queued coordinator costs about $0.06 an
   hour.
+- **2026-11-03 15:05 UTC (hourly check):**
+  - **The relaunch did not resume.** `modal_app.evaluate` never passed
+    `resume` to `stages.evaluate`, so the second attempts of 4 and 5a
+    started at trial 0 and overwrote `results.jsonl`. 42 and 22 finished
+    trials were lost, about $5 of the teammate's credits.
+  - Fixed: `resume: attempts > 1`, commit `fix(evaluate): resume…`; the
+    deployed app is redeployed, and 4 and 5a kept running through it.
+  - **For analysis:** in 4's and 5a's evaluation directories, `world.jsonl`,
+    `steps.jsonl` and `graphs.jsonl` are opened for appending. They hold the
+    first attempt's trials as well as the second's. Take the last entry per
+    (task, trial). `results.jsonl` and the record hold the second attempt
+    only.
+  - **Progress:** 4 at 20/60, 5a at 26/60, both advancing. 2, 2a, 3, 3a and 5
+    have waited for an L4 since 13:46: only two evaluations have run at once
+    on the teammate's workspace all day.
+  - **Spend:** teammate $13.05.

@@ -592,7 +592,7 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     Redeployed before 3a's new attempt started; 2's resumed correctly (40
     trials kept).
   - 2a is rerunning all 60 trials (about $6 more).
-- **2026-11-03 18:40 UTC: the 30 s windows are under-sampled in training (found, not fixed; awaiting the user).**
+- **2026-11-03 18:40 UTC: the 30 s windows are under-sampled in training (found; not fixed, by the user's decision).**
   - `stages/train.py` draws **one 16-step window per clip per epoch**,
     whatever the clip's length (`starts = rng.integers(0, clip_steps -
     width + 1)`, unchanged since the initial commit). It was written when
@@ -611,3 +611,6 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     nearly every step is trained on once an epoch) changes the training
     data, so it needs every compared arm retrained, and about 21% more
     samples per epoch (261 × 8 extra). The user's decision.
+  - **Decided (user, 2026-11-03): not fixed.** The budget is spent on the
+    current results, so nothing is retrained for this. It stands as a known
+    limitation of every arm's training data, to be stated with the results.

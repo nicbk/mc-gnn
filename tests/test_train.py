@@ -87,6 +87,38 @@ def test_resumed_training_matches_uninterrupted(tmp_path: Path, monkeypatch: pyt
 
 
 @pytest.mark.slow
+def test_validation_in_micro_batches_gives_the_same_metrics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Validation runs in training's micro-batches (memory, CUDA index limits); the metrics
+    must not depend on it: every call is made both ways and compared."""
+    pytest.importorskip("minestudio", exc_type=ImportError)
+    import mcgnn.stages.train as stage
+
+    feats = tmp_path / "extract"
+    write_shards(feats)
+    cfg = TrainConfig(epochs=1, batch_size=2, micro_batch=1, warmup_steps=1, window_steps=4)
+    original, compared = stage._evaluate, []
+
+    def both(*args):
+        whole, parts = original(*args[:9], None), original(*args[:9], 1)
+        compared.append((whole, parts))
+        return parts
+
+    monkeypatch.setattr(stage, "_evaluate", both)
+    (tmp_path / "out").mkdir()
+    stage.run(cfg, [(feats, feats)], tmp_path / "out", torch.device("cpu"))
+    assert compared
+    for whole, parts in compared:
+        assert whole.keys() == parts.keys()
+        for k, v in whole.items():
+            if isinstance(v, float):
+                # Equal up to bfloat16's rounding, which depends on the batch's shape: the
+                # losses agree to about 1e-5, the aiming cosine over few ticks to about 1e-3.
+                assert parts[k] == pytest.approx(v, rel=5e-3, abs=1e-6), k
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize("head", ["factorised", "flow"])
 def test_training_runs_with_each_camera_head(tmp_path: Path, head: str):
     pytest.importorskip("minestudio", exc_type=ImportError)

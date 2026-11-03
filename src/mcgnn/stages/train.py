@@ -473,11 +473,18 @@ def _evaluate(
     device: torch.device,
     texts: torch.Tensor | None = None,
     node_vectors: torch.Tensor | None = None,
+    micro_batch: int | None = None,
 ) -> dict[str, float]:
     """Validation metrics over fixed windows of ``clips`` (see ``mcgnn.objectives``).
 
     Each metric is averaged over the ticks it is defined on (buttons: all
     ticks; camera: ticks where the camera moved), not over batches.
+
+    ``micro_batch``: windows per forward pass, as in training (``TrainConfig``);
+    the outputs are joined before the sums, so the metrics do not depend on it.
+    Without it, a validation batch of 32 windows of the JSON arm's documents
+    (up to about 1,000 tokens a step) overflowed a CUDA kernel's 32-bit
+    indexing (an illegal memory access, 2026-11-03).
     """
     policy.eval()
     sums = dict.fromkeys(("b_nll", "b_hit", "b_n", "c_loss", "c_hit", "c_abs_deg", "c_n"), 0.0)
@@ -488,10 +495,19 @@ def _evaluate(
         for (batch_clips, _), raw in zip(plan, batches, strict=True):
             b = _to_device(raw, device, texts, node_vectors)
             task = torch.from_numpy(task_ids[batch_clips]).to(device)
-            with torch.autocast(device.type, dtype=torch.bfloat16):
-                bl, co = policy(
-                    b["features"], task, b["targets"], generator, b["instruction"], b["graph"]
-                )
+            n = len(task)
+            step = micro_batch or n
+            outs = []
+            for m in range(0, n, step):
+                part = slice(m, m + step)
+                with torch.autocast(device.type, dtype=torch.bfloat16):
+                    outs.append(policy(
+                        b["features"][part], task[part], _slice_targets(b["targets"], part),
+                        generator, None if b["instruction"] is None else b["instruction"][part],
+                        _slice_graph(b["graph"], part, width, n),
+                    ))  # fmt: skip
+            bl = torch.cat([o[0] for o in outs])
+            co = torch.cat([o[1] for o in outs])
             for k, v in eval_sums(policy, bl, co, b, lookup).items():
                 sums[k] += v
             if policy.cfg.camera_head == "joint":
@@ -702,7 +718,16 @@ def run(
         train_loss = float(loss_sum) / len(plan)  # waits for the GPU, so the timing is real
         val_started = time.time()
         val = _evaluate(
-            policy, data, val_clips, task_ids, width, lookup, device, texts, node_vectors
+            policy,
+            data,
+            val_clips,
+            task_ids,
+            width,
+            lookup,
+            device,
+            texts,
+            node_vectors,
+            cfg.micro_batch,
         )
         history.append(
             {
@@ -725,7 +750,16 @@ def run(
             sel = np.array([c for c in val_clips if data.events[c] == event], dtype=np.int64)
             if len(sel) and cfg.camera_head == "joint":
                 m = _evaluate(
-                    policy, data, sel, task_ids, width, lookup, device, texts, node_vectors
+                    policy,
+                    data,
+                    sel,
+                    task_ids,
+                    width,
+                    lookup,
+                    device,
+                    texts,
+                    node_vectors,
+                    cfg.micro_batch,
                 )
                 never = m["aim_never_move_err_deg"] or 1.0
                 watch[f"{short}_err_ratio"] = round(m["aim_step_err_deg"] / never, 4)
@@ -765,7 +799,16 @@ def run(
             per_event[event] = {
                 "n_val_clips": len(sel),
                 **_evaluate(
-                    policy, data, sel, task_ids, width, lookup, device, texts, node_vectors
+                    policy,
+                    data,
+                    sel,
+                    task_ids,
+                    width,
+                    lookup,
+                    device,
+                    texts,
+                    node_vectors,
+                    cfg.micro_batch,
                 ),
             }
     metrics = {

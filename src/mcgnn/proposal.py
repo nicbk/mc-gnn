@@ -88,6 +88,7 @@ TRAINED: dict[str, str] = {
     "1": "af2de5e7cbd074ff8c8f28ca82fd246ed11d21d07646c40f1100adb11e9ed1e2",  # val 6.098, $15.27, H200
     "2": "b14bd792d87bb5f19bad5fa488ebaeff7b4a0d5a299dce9743680a970ecf5b05",  # val 5.765, $3.70
     "2a": "29a53133cdb0ce5f7550b78a93342928c7dbe0cf4d38fc7cf29dafedc0cd2c64",  # val 5.664, $3.01
+    "4": "a8b4a547ceda37bc6c22ae0006cbe2508131e644d9715c10dacea3bcd1c40b53",  # val 5.825, $12.22
     "5": "33eeb0447dbe8617e4deacef680d2af24a01cef27caf5ae481921682e1e55064",  # val 5.758, $4.31, H200
     "5a": "a473ede70ada26b07fd4216cad51870b713126c07630a0c0ebf8968ba2eb28b9",  # val 5.601, $3.29
 }

@@ -500,3 +500,34 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
       - Both have 10,119 / 1,390 windows and are copied to the teammate's
         Volume.
     - **Spend:** user $57.86 (training is over); teammate $8.70.
+
+## Monitoring the evaluations (2026-11-03, the user: "ensure that you can monitor these jobs and that things just don't stall indefinitely again")
+
+- **Where they run.** On the teammate's *deployed* app `mcgnn-proposal`, spawned
+  by `scripts/spawn_evaluations.py`. They do not depend on the session that
+  launched them. The call ids are in
+  [evaluation-calls.txt](./evaluation-calls.txt), the latest line per
+  experiment.
+- **Status, one command, free:** `scripts/watch_evaluations.py --calls
+  features/proposal-experiments/evaluation-calls.txt` (teammate's keys). It
+  reads each evaluation's progress from the Volume: DONE, RUNNING (trials
+  so far), STALLED (no trial finished in 30 min), NOT STARTED, and each
+  call's state.
+- **Checked every hour** by the scheduled task "Watch proposal evaluations"
+  (bound to this session), with these rules:
+  1. **A failed call** (e.g. its coordinator hit its 3 h 10 min stop while
+     queued) is spawned again. It resumes from its finished trials. Not
+     when the teammate's spend has reached its $50 limit.
+  2. **Stalled because Modal has no L4** ("waiting to be scheduled on a
+     GPU_L4 worker"): wait. If no evaluation progresses for two checks in
+     a row, ask the user whether to switch GPU type. That trades
+     comparability with experiment 1's and 4's evaluations, so it is the
+     user's decision.
+  3. **Stalled with its GPUs running** (no trial for 30+ min): stop it and
+     spawn it again.
+  4. **Each finished evaluation** is checked against the game's kill
+     statistics, recorded in `proposal.EVALUATED` and reported.
+  5. **When all are done,** the scheduled task deletes itself.
+- **Hard stops** keep a stuck job from billing on: the evaluation 3 h,
+  its coordinator 3 h 10 min. A queued coordinator costs about $0.06 an
+  hour.

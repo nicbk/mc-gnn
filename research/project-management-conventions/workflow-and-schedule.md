@@ -52,8 +52,8 @@ research project.
 - **Commits on `main` follow Conventional Commits**, e.g.
   `feat(policy): …`. A change that invalidates cached features or
   checkpoints is marked breaking.
-- **Gates before merging** (before pushing to `main` since 2026-11-03; see
-  below):
+- **Gates before merging** (before pushing to `main` since 2026-11-03, and
+  gate 3 dropped; see below):
   1. The agent self-reviews, including a tiny end-to-end run.
   2. The automated checks pass
      ([../testing-qa/testing-strategy.md](../testing-qa/testing-strategy.md)).
@@ -108,11 +108,13 @@ by shrinking scope (fewer variants or tasks) rather than extending dates.
   - nothing secret, and no data or results, in git;
   - before a push: the agent's self-review, including a tiny end-to-end
     run, and the automated checks.
-- **Not decided** (agent's note): the third gate, a team member's review
-  before merging, has no merge to attach to any more. Whether it becomes a
-  review after the push, or is dropped, is the team's to decide.
-- **Agent's practice until then:** pull `main` before starting; push only
-  after the checks pass; never force-push `main`.
+- **No team member's review before a push (user, 2026-11-03):** asked
+  whether the third gate should become a review after the push or be
+  dropped, the user answered "yes its okay means that you can merge to
+  main". An agent pushes to `main` once its own gates pass, without
+  waiting for a review.
+- **Agent's practice:** pull `main` before starting; push only after the
+  checks pass; never force-push `main`.
 
 ## Sources
 

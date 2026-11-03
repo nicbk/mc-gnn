@@ -68,5 +68,7 @@ def serve_fake_trials(conn, ticks_per_step):
             conn.send(("obs", (frame, False)))
             actions = conn.recv()
             assert len(actions) == ticks_per_step
-        conn.send(("done", TrialResult(trial.event_key, trial.index, trial.index % 2 == 0,
-                                       n * ticks_per_step, 0.0, "", None)))  # fmt: skip
+        world = [{"tick": ticks_per_step * k} for k in range(n + 1)]  # each step, and the end
+        result = TrialResult(trial.event_key, trial.index, trial.index % 2 == 0,
+                             n * ticks_per_step, 0.0, "", None, world=world)  # fmt: skip
+        conn.send(("done", result))

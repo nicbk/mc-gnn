@@ -9,6 +9,12 @@ Writes into the stage's result directory:
   and every trial's outcome;
 - ``videos/<task>-<trial>.mp4``: the first ``videos_per_task`` trials of
   each task;
+- ``frames/<task>-<trial>.npz``: every trial's decision-step frames,
+  lossless, exactly as the policy and Qwen received them
+  (``evaluation.worker``, ``_Recording``);
+- ``world.jsonl``: per trial, what the simulator reported at each decision
+  step (position, view, health, menu, kills by mob, blocks mined, deaths and
+  the game's other statistics; ``worker.world_state``);
 - with System 2 instructions, ``instructions.jsonl`` (what System 2 said,
   per tick) and ``steps.jsonl`` (``Agent``'s per-step log: target, Qwen's
   answer, instruction, action; for ``scripts/overlay_video.py``);
@@ -84,8 +90,11 @@ def world_seed(eval_seed: int, event_key: str, index: int) -> int:
     return int.from_bytes(digest[:8], "big") >> 1
 
 
-def _trials(cfg: EvalConfig, video_dir: Path) -> list[worker.Trial]:
-    """Every trial to run, interleaving tasks so a cut-short run covers all of them."""
+def _trials(cfg: EvalConfig, video_dir: Path, frames_dir: Path | None = None) -> list[worker.Trial]:
+    """Every trial to run, interleaving tasks so a cut-short run covers all of them.
+
+    With ``frames_dir``, every trial keeps its decision-step frames there.
+    """
     trials: list[worker.Trial] = []
     for index in cfg.trial_indices or range(cfg.trials):
         for event_key in cfg.tasks:
@@ -100,6 +109,7 @@ def _trials(cfg: EvalConfig, video_dir: Path) -> list[worker.Trial]:
                     max_steps=cfg.max_steps_override or TASKS[event_key].max_steps,
                     video_path=str(video) if video else None,
                     world_seed=world_seed(cfg.seed, event_key, index) if cfg.vary_worlds else None,
+                    frames_path=str(frames_dir / f"{name}-{index:02d}.npz") if frames_dir else None,
                 )
             )
     return trials
@@ -270,6 +280,8 @@ def run(
         raise KeyError(f"no task spec for {unknown}; known: {sorted(TASKS)}")
     video_dir = result_dir / "videos"
     video_dir.mkdir(parents=True, exist_ok=True)
+    frames_dir = result_dir / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
     # Each Minecraft launch starts a MineStudio thread that drains the game's
     # stdout into <logdir>/logs/. It creates that directory without exist_ok,
     # so when two workers launch at once one thread dies, and that game blocks
@@ -320,8 +332,9 @@ def run(
     graph_logs = (result_dir / "graphs.jsonl").open("a") if live_graphs is not None else None
     instruction_logs = (result_dir / "instructions.jsonl").open("a")
     step_logs = (result_dir / "steps.jsonl").open("a")
+    world_logs = (result_dir / "world.jsonl").open("a")  # the simulator's report, per trial
 
-    queue = list(_trials(cfg, video_dir))
+    queue = list(_trials(cfg, video_dir, frames_dir))
     results: list[worker.TrialResult] = _finished_trials(result_dir) if resume else []
     if results:
         done = {(r.event_key, r.index) for r in results}
@@ -378,15 +391,21 @@ def run(
                       "error": bool(result.error), "steps": state.step_log}  # fmt: skip
             step_logs.write(json.dumps(record) + "\n")
             step_logs.flush()
+        if result.world is not None:
+            record = {"event_key": result.event_key, "index": result.index,
+                      "error": bool(result.error), "world": result.world}  # fmt: skip
+            world_logs.write(json.dumps(record) + "\n")
+            world_logs.flush()
         if result.error and key not in retried:  # one retry of a crashed trial
             retried.add(key)
             queue.insert(0, running[slot])
             print("RETRY", key, result.error.strip().splitlines()[-1], flush=True)
         else:
             results.append(result)
-            stream.write(json.dumps(asdict(result)) + "\n")
+            outcome = {k: v for k, v in asdict(result).items() if k != "world"}  # world.jsonl
+            stream.write(json.dumps(outcome) + "\n")
             stream.flush()
-            print("TRIAL", json.dumps(asdict(result) | {"start_inventory": None}), flush=True)
+            print("TRIAL", json.dumps(outcome | {"start_inventory": None}), flush=True)
         del running[slot]
 
     def replace_worker(slot: int, error: str) -> None:
@@ -446,6 +465,7 @@ def run(
         graph_logs.close()
     instruction_logs.close()
     step_logs.close()
+    world_logs.close()
     for slot, conn in conns.items():
         if procs[slot].is_alive():
             conn.send(None)
@@ -473,7 +493,7 @@ def run(
             "successes_within_published": n_published,
             "wilson_95_within_published": [round(low_p, 4), round(high_p, 4)],
             "source": TASKS[event_key].source,
-            "trials": [asdict(r) for r in mine],
+            "trials": [{k: v for k, v in asdict(r).items() if k != "world"} for r in mine],
         }
     summary = {
         "per_task": per_task,

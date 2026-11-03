@@ -59,6 +59,44 @@ Shared by every experiment, unchanged from E5's runs
     to reach it (`qwen_fusion.matched_ffn_width`);
   - the whole policy is about 60.5M, as in E5.
 
+## What each evaluation records
+
+The experiments are too costly to repeat for data that was not kept (user,
+2026-11-03). Every evaluation therefore keeps, for all 60 trials:
+
+| File | What | Size per evaluation |
+|---|---|---|
+| `videos/<task>-<trial>.mp4` | every tick at 20 fps (`videos_per_task` 30: all trials) | about 150 MB |
+| `frames/<task>-<trial>.npz` | every decision step's frame, **lossless**, exactly as the policy and Qwen received it | about 2 GB (6,000–7,000 steps at about 0.3 MB) |
+| `steps.jsonl` | per step: the Qwen tick read, the action summary, **every tick's whole action**, and the policy's **sampled button class, its probability and entropy, and the camera distribution's entropy and top probability** | a few MB |
+| `graphs.jsonl` | per Qwen tick: both raw answers, memory in and out, the belief graph, the chosen commands, the slots, the menu | about 6 MB |
+| `world.jsonl` | per step: the simulator's **position, view, health, food, menu, held item, and the game's cumulative statistics** (kills by mob, blocks mined, damage dealt and taken, **deaths**, pickups, items used); nearby mobs when the game reports them | a few MB |
+| `results.jsonl`, `results.json`, `summary.json`, `record.json` | outcomes, rates and intervals, settings, code version, seeds, cost | small |
+
+- **Cost of the additions:** none measurable.
+  - Everything is read from what each step already returns.
+  - The frames are compressed on a thread while the worker launches its
+    next game: 1.5 s per full trial.
+  - Storage is within Modal's free 1 TiB.
+- **What the frames make possible:**
+  - **The policy, replayed on its exact inputs.** The frames give the
+    DINOv3 features, `graphs.jsonl` gives the graphs, and the seeds are
+    recorded. Attention weights, activations, probes and counterfactual
+    graphs can then be computed later on a small GPU, with no simulator and
+    no Qwen. No replay tool is built yet.
+  - **Qwen's exact images.** They are rebuilt from the frames, the tick's
+    `frame_steps` and its slots.
+- **Not kept:**
+  - the game's chat (deaths come from the `deaths` statistic instead);
+  - the voxel grid (large, and not needed);
+  - attention weights, which are recoverable by the replay above.
+- **Not yet verified:** the simulator's `info` fields were read from
+  MineStudio's source, not from a running game. The container's Java is 21
+  and the game needs 8, so no game could run here. The first evaluation's
+  `world.jsonl` is checked against its expected outputs as soon as it lands
+  (`pos` and the statistics present; `health` and `mobs` if the game sends
+  them).
+
 ## Decisions (user, 2026-11-03)
 
 | Decision | Where it is implemented |
@@ -70,6 +108,7 @@ Shared by every experiment, unchanged from E5's runs
 | The teammate's workspace has a payment method (added by the teammate) | needed for its GPU functions (status.md of system2-graph, 2026-10-18) |
 | Skip the paid timing run; check the cost estimates against the first results as they land | "Budget" below |
 | Run nothing until the user has reviewed every module built | [review-guide.md](./review-guide.md) |
+| Keep every piece of data a later analysis could need, at no added cost; all 30 trials on video | "What each evaluation records"; `evaluation.worker`, `evaluation.agent` |
 
 ## The agent's interpretations, awaiting the user's review
 

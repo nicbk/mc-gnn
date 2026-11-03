@@ -310,6 +310,17 @@ def test_evaluation_steps_slots_in_lockstep_and_logs_every_tick(tmp_path: Path, 
     assert {i: len(s) for i, s in steps.items()} == lengths
     n_ticks = sum(len(r["ticks"]) for r in logged)
     assert summary["system2_calls"] == n_ticks == sum(batches)
+    # Every step logs each tick's whole action and how sure the policy was of it.
+    first = steps[0][0]
+    assert len(first["ticks"]) == len(first["policy"]["button_p"]) == 4
+    assert all(0 < p <= 1 for p in first["policy"]["button_p"])
+    assert set(first["policy"]) >= {"button_class", "button_entropy", "camera_entropy"}
+    # The simulator's report goes to world.jsonl, one line per trial, not to results.jsonl.
+    world = {json.loads(line)["index"]: json.loads(line)["world"]
+             for line in (tmp_path / "out" / "world.jsonl").open()}  # fmt: skip
+    assert {i: len(w) for i, w in world.items()} == {i: n + 1 for i, n in lengths.items()}
+    outcomes = [json.loads(line) for line in (tmp_path / "out" / "results.jsonl").open()]
+    assert all("world" not in r for r in outcomes)
     assert max(batches) == 2  # overlapping slots share batches
     assert len(batches) < n_ticks
 

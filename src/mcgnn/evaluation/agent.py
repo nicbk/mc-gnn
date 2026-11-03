@@ -282,12 +282,13 @@ class Agent:
                     button_logits, camera_out = self.policy(window, task, targets)
             buttons = self._sample(button_logits[0, -1].float(), state.generator, self.temperature)
             actions[slot] = self._decode(buttons.tolist(), camera_out[0, -1], state.generator)
+            choice = self._choice_stats(button_logits[0, -1].float(), buttons, camera_out[0, -1])
             moves = [a.get("camera", (0.0, 0.0)) for a in actions[slot]]
             state.last_camera = (
                 float(sum(float(m[0]) for m in moves)),
                 float(sum(float(m[1]) for m in moves)),
             )
-            self._log_step(slot, state, actions[slot])
+            self._log_step(slot, state, actions[slot], choice)
             state.steps += 1
         return actions
 
@@ -419,14 +420,48 @@ class Agent:
             bearing = (float(observed["bearing"][0][0]), float(observed["bearing"][0][1]))
         return state.search.instruction(state.steps, self.period_steps, bearing, state.exit_side)
 
-    def _log_step(self, slot: int, state: _Slot, actions: list[dict[str, Any]]) -> None:
+    def _choice_stats(
+        self, button_logits: torch.Tensor, buttons: torch.Tensor, camera_out: torch.Tensor
+    ) -> dict[str, list[Any]]:
+        """How sure the policy was of each tick's action (computed from what it already output).
+
+        ``button_logits``: ``(ticks, classes)``; ``buttons``: ``(ticks,)`` the
+        sampled classes. Per tick: the sampled button class, its probability
+        and the distribution's entropy (nats), at temperature 1. With the
+        joint camera head (``camera_out`` ``(ticks, classes)`` logits), also
+        the camera distribution's entropy and its largest probability (the
+        sampled camera class is not kept by ``_decode``; its degrees are in
+        the action).
+        """
+        probs = torch.softmax(button_logits, dim=-1)  # (ticks, classes)
+        chosen = probs.gather(-1, buttons[:, None].to(probs.device))[:, 0]
+        out: dict[str, list[Any]] = {
+            "button_class": buttons.tolist(),
+            "button_p": [round(float(v), 4) for v in chosen],
+            "button_entropy": [round(float(v), 4) for v in _entropy(probs)],
+        }
+        if self.cfg.camera_head == "joint":
+            camera = torch.softmax(camera_out.float(), dim=-1)
+            out["camera_entropy"] = [round(float(v), 4) for v in _entropy(camera)]
+            out["camera_p_max"] = [round(float(v), 4) for v in camera.max(-1).values]
+        return out
+
+    def _log_step(
+        self,
+        slot: int,
+        state: _Slot,
+        actions: list[dict[str, Any]],
+        choice: dict[str, list[Any]] | None = None,
+    ) -> None:
         """Append this step's row to ``state.step_log`` (JSON-ready).
 
         ``target``: slot 0 as the policy sees it (visible, centre in pixels,
         patches, bearing in degrees); ``qwen``: the watch answer, on System 2
         ticks only; ``instruction``: the held instruction; ``action``: the
         camera turned (degrees) and the share of the step's ticks holding
-        attack, forward and the inventory key.
+        attack, forward and the inventory key; ``ticks``: every tick's whole
+        action (the keys held, and the camera in degrees); ``policy``: how
+        sure the policy was of them (``_choice_stats``).
         """
         row: dict[str, Any] = {"step": state.steps}
         if self.live is not None:
@@ -457,6 +492,9 @@ class Agent:
             **{k: round(sum(int(a.get(k, 0)) for a in actions) / n, 2)
                for k in ("attack", "forward", "inventory")},
         }  # fmt: skip
+        row["ticks"] = [_tick_action(a) for a in actions]
+        if choice is not None:
+            row["policy"] = choice
         state.step_log.append(row)
 
     def _window_targets(self, state: _Slot) -> Targets:
@@ -512,3 +550,17 @@ class Agent:
             return logits.argmax(-1)
         probs = torch.softmax(logits / temperature, dim=-1)
         return torch.multinomial(probs, 1, generator=generator).squeeze(-1)
+
+
+def _entropy(probs: torch.Tensor) -> torch.Tensor:
+    """``(rows,)`` entropy in nats of each row of ``(rows, classes)`` probabilities."""
+    return -(probs * probs.clamp_min(1e-12).log()).sum(-1)
+
+
+def _tick_action(action: dict[str, Any]) -> dict[str, Any]:
+    """One tick's env action as logged: the keys held (value 1) and the camera in degrees."""
+    out: dict[str, Any] = {k: int(v) for k, v in action.items() if k != "camera" and int(v)}
+    camera = action.get("camera")
+    if camera is not None:
+        out["camera"] = [round(float(v), 2) for v in np.asarray(camera).reshape(-1)[:2]]
+    return out

@@ -104,6 +104,26 @@ proposal's experiments where its new code begins.
   - **What:** reads both workspaces, and counts a copied record once
     (`mark_copies`).
 
+## 7. What every evaluation keeps (index.md, "What each evaluation records")
+
+- [`src/mcgnn/evaluation/worker.py`](../../src/mcgnn/evaluation/worker.py).
+  - **What:**
+    - `world_state`: the simulator's report at each step;
+    - `_Recording`: the lossless frames, saved on a thread;
+    - `serve` waits for the saves before it exits.
+- [`src/mcgnn/evaluation/agent.py`](../../src/mcgnn/evaluation/agent.py).
+  - **What:** `_choice_stats` and `_tick_action`, logged in `_log_step`. They
+    draw no random numbers, so sampling is unchanged.
+- [`src/mcgnn/stages/evaluate.py`](../../src/mcgnn/stages/evaluate.py).
+  - **What:**
+    - every trial gets a frames path;
+    - `world.jsonl` is written;
+    - `results.jsonl` stays as it was.
+- **Tests:**
+  - `tests/test_worker_recording.py`;
+  - the coordinator test in `tests/test_live_graphs.py`
+    (`test_evaluation_steps_slots_in_lockstep_and_logs_every_tick`).
+
 ## End-to-end check
 
 `tests/test_train.py::test_e5_arms_train_on_annotated_clips_only_without_a_task_token`

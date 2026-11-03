@@ -9,6 +9,21 @@ and each one drives its own Minecraft JVM). Protocol over a ``Pipe``:
   needs to letter menu slots), answered by a list of env actions (one per
   tick); then ``("done", TrialResult)``.
 
+Besides the video, every trial keeps a lossless record (``_Recording``):
+
+- the frame of every decision step, exactly as the coordinator received it
+  (the input of the policy's encoder and of Qwen's calls), in
+  ``frames_path`` (``.npz``, ``frames`` ``(S, 360, 640, 3)`` uint8, frame
+  ``i`` read at decision step ``i``);
+- what the simulator reported about the world at each decision step
+  (``world_state``: position, view, health, the menu, and the game's
+  cumulative statistics such as kills by mob, blocks mined and deaths),
+  returned in ``TrialResult.world``.
+
+Both cost no simulator time: they are read from what each step already
+returns. They let a finished evaluation be analysed further (deaths, wrong
+targets, the policy replayed on its exact inputs) without running it again.
+
 A fresh simulator is built for every trial, as JARVIS-VLA's ``evaluate.py``
 does (see ``mcgnn.evaluation.tasks``): its first reset is a hard reset at the
 world seed's spawn point, and nothing carries over between trials (game
@@ -18,8 +33,10 @@ statistics, inventory, mobs, modified terrain).
 from __future__ import annotations
 
 import random
+import threading
 import time
 import traceback
+import zipfile
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -46,6 +63,7 @@ class Trial:
     max_steps: int  # tick budget: the task's published cap, except in free dry runs
     video_path: str | None  # write an MP4 of the trial here, if set
     world_seed: int | None = None  # this trial's own world; None: the task's fixed one
+    frames_path: str | None = None  # keep every decision step's frame here, losslessly (.npz)
 
 
 @dataclass(frozen=True)
@@ -60,6 +78,9 @@ class TrialResult:
     start_inventory: str  # for checking the setup, e.g. the sword or planks
     video_path: str | None
     error: str | None = None
+    # The simulator's report at each decision step and at the end (``world_state``); the
+    # coordinator writes it to world.jsonl, not results.jsonl.
+    world: list[dict[str, Any]] | None = None
 
 
 def _make_sim(spec: TaskSpec, world_seed: int | None = None) -> Any:
@@ -143,6 +164,125 @@ class _Video:
         self.container.close()
 
 
+# The game's cumulative statistics that MineStudio's ``info`` carries (its observation spec,
+# HumanSurvival), kept per decision step where non-zero: e.g. kill_entity {"cow": 1} is a
+# cow killed in a sheep task; custom holds "deaths" and "damage_taken".
+STAT_GROUPS = (
+    "kill_entity", "mine_block", "damage_dealt", "custom", "pickup", "use_item", "craft_item",
+    "break_item",
+)  # fmt: skip
+
+
+def _number(value: Any) -> float | None:
+    """A plain float, or None for a missing or non-numeric value."""
+    try:
+        return round(float(np.asarray(value).reshape(-1)[0]), 3)
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def _nonzero(stats: Any) -> dict[str, float]:
+    """A statistics group's non-zero entries (``{}`` if absent)."""
+    if not isinstance(stats, dict):
+        return {}
+    out = {str(k): _number(v) for k, v in stats.items()}
+    return {k: v for k, v in sorted(out.items()) if v}
+
+
+def _jsonable(value: Any) -> Any:
+    """``value`` with NumPy arrays and scalars as plain lists and numbers."""
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value]
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
+
+
+def world_state(info: dict[str, Any], tick: int) -> dict[str, Any]:
+    """What the simulator reports about the world after ``tick`` ticks, JSON-ready.
+
+    MineStudio's ``info`` always has ``player_pos`` (x, y, z, pitch, yaw) and
+    ``isGuiOpen``. ``health``, ``food_level`` and ``mobs`` are there only when
+    the game sends them, so each is kept when present (None or absent
+    otherwise). ``mainhand`` is the held item's type.
+    """
+    pos = info.get("player_pos") or {}
+    equipped = info.get("equipped_items") or {}
+    mainhand = equipped.get("mainhand") if isinstance(equipped, dict) else None
+    row: dict[str, Any] = {
+        "tick": tick,
+        "pos": [_number(pos.get(k)) for k in ("x", "y", "z")] if pos else None,
+        "pitch": _number(pos.get("pitch")) if pos else None,
+        "yaw": _number(pos.get("yaw")) if pos else None,
+        "health": _number(info.get("health")),
+        "food": _number(info.get("food_level")),
+        "menu": bool(info.get("isGuiOpen", False)),
+        "mainhand": str(mainhand.get("type")) if isinstance(mainhand, dict) else None,
+    }
+    for group in STAT_GROUPS:
+        row[group] = _nonzero(info.get(group))
+    if "mobs" in info:
+        row["mobs"] = _jsonable(info["mobs"])
+    return row
+
+
+class _Recording:
+    """One trial's lossless record beside its video (module docstring)."""
+
+    def __init__(self, frames_path: str | None):
+        """Keep frames only if ``frames_path`` is set; the world is always kept."""
+        self.frames_path = frames_path
+        self.frames: list[npt.NDArray[np.uint8]] = []
+        self.world: list[dict[str, Any]] = []
+
+    def step(self, frame: npt.NDArray[np.uint8], info: dict[str, Any], tick: int) -> None:
+        """A decision step starts: its frame (the policy's input) and the world then."""
+        if self.frames_path:
+            self.frames.append(frame)  # a new array every step (the simulator's resize)
+        self.world.append(world_state(info, tick))
+
+    def end(self, info: dict[str, Any], tick: int) -> None:
+        """The world after the trial's last tick."""
+        self.world.append(world_state(info, tick))
+
+    def save(self) -> None:
+        """Write the frames (``frames`` ``(S, 360, 640, 3)`` uint8) as a losslessly compressed npz.
+
+        Deflate at level 1: 1.5 s and 45 MB for a full 150-step trial, against
+        3.4 s and 42 MB at NumPy's default level (measured 2026-11-03). Read
+        back with ``np.load(path)["frames"]``.
+        """
+        if not (self.frames_path and self.frames):
+            return
+        with (
+            zipfile.ZipFile(
+                self.frames_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1
+            ) as archive,
+            archive.open("frames.npy", "w", force_zip64=True) as f,
+        ):
+            np.lib.format.write_array(f, np.stack(self.frames))
+
+    def save_in_background(self) -> threading.Thread:
+        """Save on a thread, so the worker launches its next game meanwhile (no added wall time).
+
+        A failed save is printed, never raised: the trial's result stands.
+        """
+
+        def save() -> None:
+            try:
+                self.save()
+            except Exception:
+                print("FRAMES NOT SAVED", self.frames_path, traceback.format_exc(), flush=True)
+
+        thread = threading.Thread(target=save, name="save-frames")
+        thread.start()
+        return thread
+
+
 def _filled_slots(inventory: Any) -> str:
     """The non-empty inventory slots, e.g. ``{14: 'oak_planks x13'}``, as text."""
     if not isinstance(inventory, dict):
@@ -155,8 +295,14 @@ def _filled_slots(inventory: Any) -> str:
     return str(filled)
 
 
-def _run_trial(trial: Trial, conn: Connection, ticks_per_step: int) -> TrialResult:
-    """Run one trial; every decision step is a round trip to the coordinator."""
+def _run_trial(
+    trial: Trial, conn: Connection, ticks_per_step: int, recording: _Recording
+) -> TrialResult:
+    """Run one trial; every decision step is a round trip to the coordinator.
+
+    ``recording`` collects the trial's frames and world states as it runs; the
+    caller saves it (``serve``).
+    """
     spec = TASKS[trial.event_key]
     # The callbacks draw from the global generators (teleport, inventory
     # quantity) and from the simulator's own (mob offsets); seed both.
@@ -185,6 +331,7 @@ def _run_trial(trial: Trial, conn: Connection, ticks_per_step: int) -> TrialResu
         if video:
             video.write(obs["image"])
         while steps < trial.max_steps and not success:
+            recording.step(obs["image"], info, steps)
             conn.send(("obs", (obs["image"], bool(info.get("isGuiOpen", False)))))
             actions: list[dict[str, Any]] = conn.recv()
             for action in actions[:ticks_per_step]:
@@ -199,6 +346,7 @@ def _run_trial(trial: Trial, conn: Connection, ticks_per_step: int) -> TrialResu
                     break
                 if steps >= trial.max_steps:
                     break
+        recording.end(info, steps)
         return TrialResult(
             event_key=trial.event_key,
             index=trial.index,
@@ -207,6 +355,7 @@ def _run_trial(trial: Trial, conn: Connection, ticks_per_step: int) -> TrialResu
             seconds=round(time.time() - started, 1),
             start_inventory=start_inventory,
             video_path=trial.video_path,
+            world=recording.world,
         )
     finally:
         # A failure while shutting down must not turn a finished trial into an
@@ -221,10 +370,17 @@ def _run_trial(trial: Trial, conn: Connection, ticks_per_step: int) -> TrialResu
 
 
 def serve(conn: Connection, ticks_per_step: int) -> None:
-    """Worker process entry point: run trials until told to stop."""
+    """Worker process entry point: run trials until told to stop.
+
+    Each trial's frames are saved on a thread while the next trial's game
+    launches (``_Recording.save_in_background``); the worker waits for every
+    save before it exits.
+    """
+    saving: list[threading.Thread] = []
     while (trial := conn.recv()) is not None:
+        recording = _Recording(trial.frames_path)
         try:
-            result = _run_trial(trial, conn, ticks_per_step)
+            result = _run_trial(trial, conn, ticks_per_step, recording)
         except Exception:  # report, do not kill the evaluation
             result = TrialResult(
                 event_key=trial.event_key,
@@ -236,4 +392,7 @@ def serve(conn: Connection, ticks_per_step: int) -> None:
                 video_path=None,
                 error=traceback.format_exc()[-2000:],
             )
+        saving.append(recording.save_in_background())
         conn.send(("done", result))
+    for thread in saving:
+        thread.join()

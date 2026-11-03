@@ -74,3 +74,41 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     - the user reviews the modules (review-guide.md);
     - then, for each paid launch: a quote, its expected outputs written
       here, and the go-ahead.
+- **2026-11-03 (every evaluation keeps all the data a later analysis needs;
+  $0):**
+  - **Asked by the user:** are all 30 trials on video, and is everything a
+    later analysis could need captured, at no added cost?
+  - **Videos:** yes. `proposal.EVALUATION` asks for 30 videos per task, so
+    every trial is recorded. Checked on test 1's evaluation, whose Volume
+    folder holds all 60.
+  - **Gaps found and closed** (index.md, "What each evaluation records"):
+    - **Steps:** each decision step logged only the camera and the shares of
+      attack, forward and inventory. It now also logs every tick's whole
+      action, and the policy's sampled button class, its probability and
+      entropy, and the camera distribution's entropy and top probability.
+    - **World:** nothing the simulator reports about the world was kept.
+      Deaths by the zombie had been counted only by watching videos. Now
+      `world.jsonl` holds position, view, health, the held item and the
+      game's statistics (kills by mob, blocks mined, damage, deaths) at every
+      step.
+    - **Frames:** the policy's exact inputs were not kept; the mp4 is lossy.
+      Every decision step's frame is now kept losslessly, so the policy can
+      be replayed later on exactly what it saw.
+  - **Measured:**
+    - **Frame storage:** a full 150-step trial is 45 MB and 1.5 s at deflate
+      level 1 (42 MB and 3.4 s at NumPy's default), from an October video.
+      At the 5,803–7,005 decision steps E5's evaluations took, that is about
+      2 GB per evaluation.
+    - **Cost:** the saving runs on a thread during the next game's launch,
+      so it adds no wall time.
+  - **Checks:**
+    - new `tests/test_worker_recording.py` (6 tests);
+    - the coordinator test extended (world.jsonl, the new step fields,
+      results.jsonl without the world);
+    - full suite 391 passed;
+    - ruff clean.
+  - **Not verified:** the `info` fields at runtime, because no game can run
+    in this container (Java 21; the game needs 8). Expected outputs for the
+    first evaluation: every `world.jsonl` row has `pos`, `pitch` and `yaw`,
+    and the sheep and zombie kills show in `kill_entity`.
+

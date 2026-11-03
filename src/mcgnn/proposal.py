@@ -123,6 +123,11 @@ EVALUATED: dict[str, tuple[str, str]] = {
         "koa-lanakila-chang",
         "4e4cf17a3568ba806d269b53aa863661c07c8a2af98f82ebb34d32a22d3498b9",
     ),
+    # sheep 13/30 (12 by 300), zombie 11/30 (8 by 300); rerun from trial 0 (its first trials lost)
+    "2a": (
+        "koa-lanakila-chang",
+        "6e8711a297296720704cfe4f87f3a746448933ced8ddd441860c4f40c9e82f23",
+    ),
 }
 
 

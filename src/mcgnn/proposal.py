@@ -100,6 +100,7 @@ TRAINED: dict[str, str] = {
     "4": "a8b4a547ceda37bc6c22ae0006cbe2508131e644d9715c10dacea3bcd1c40b53",  # val 5.825, $12.22
     "5": "33eeb0447dbe8617e4deacef680d2af24a01cef27caf5ae481921682e1e55064",  # val 5.758, $4.31, H200
     "5a": "a473ede70ada26b07fd4216cad51870b713126c07630a0c0ebf8968ba2eb28b9",  # val 5.601, $3.29
+    "6": "f51b12d8305c724b7b0beafaa17a3bdd2a91d5b7e0a18b1f9f917b72000b9ff2",  # val 5.969, $6.98
 }
 # Each experiment's evaluation: (workspace, evaluation key), filled in as it finishes.
 EVALUATED: dict[str, tuple[str, str]] = {

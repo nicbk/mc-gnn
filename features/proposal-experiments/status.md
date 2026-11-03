@@ -645,3 +645,19 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     2026-11-03). Redeploying the teammate's app with this code would also change
     the evaluations' code hashes, so 2a's and 3's (still queued for L4s) would no
     longer resume if respawned after it.
+- **2026-11-03 20:40–21:52 UTC: experiment 6 trained on the user's workspace (authorized, unattended).**
+  - In-image check first (CPU, about $0.05): experiment 6's tests pass under the
+    image's torch 2.8. One unrelated test fails there
+    (`test_policy::test_int8_round_trip_is_close_and_keeps_shape`, feature
+    quantisation, untouched by this work); experiments 1–5 trained on that image.
+  - Deployed `mcgnn-proposal` to the user's workspace; trained through it
+    (`scripts/spawn_training.py 6`, call `fc-01M6HJF3ADDDRE0KNHP09516J6`).
+  - **Key `f51b12d8…`: best validation loss 5.969 (epoch 12), $6.98, 67 min on
+    an H100**, 5.1 min an epoch. Every epoch's losses fell (train 8.31 → 6.03,
+    validation 7.04 → 5.97). The quote was $3–6: the GPU runs the 4 step groups
+    one after another, so it was slower than the CPU timing suggested; it stayed
+    under the $8 stop line.
+  - Validation keeps every command (leaky, as every arm's), so 5.97 against
+    experiments 2–5's 5.60–5.82 says nothing about the policy.
+  - Evaluation spawned on the user's workspace at 21:52
+    (`evaluation-calls-nicbk.txt`).

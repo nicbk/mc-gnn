@@ -101,7 +101,8 @@ by shrinking scope (fewer variants or tasks) rather than extending dates.
   - The user approved deleting the two merged branches
     (`claude/loving-galileo-r9fy1x`, `fix/training-loss-prefetch`). The
     cloud session's git access refused the deletion (pushes to `main`
-    work), so they are deleted on GitHub by hand.
+    work), so the user deleted them on GitHub (2026-11-03). `main` is now
+    the only branch.
 - **What stays:**
   - Conventional Commits on `main`, with a change that invalidates cached
     features or checkpoints marked breaking;

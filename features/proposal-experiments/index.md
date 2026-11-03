@@ -283,6 +283,11 @@ user confirms it.
 
 ## Experiment 6 (decided 2026-11-03, after the results of 1–5)
 
+**Result (2026-11-03): stopped after 8 of 60 evaluation trials with no kill**
+(sheep 0/4, zombie 0/4; the user: "This policy does not work"). Training key
+`f51b12d8…`, $6.98. No bug found; the cause among the bundled changes is not
+known. Details in status.md.
+
 **Why:** in every arm so far the agent attacks any mob it sees, and cannot
 turn back to a mob that has left the view (the user, from the rollout
 videos). The hypothesis: the graph holds information the arms do not use,

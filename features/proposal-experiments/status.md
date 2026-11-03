@@ -667,3 +667,21 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
   containers were left up after the failure and were stopped by hand at 22:02.
   The user accepted the H200; the check now takes either (`QWEN_EVAL_GPUS`) and
   logs the device. Redeployed and relaunched.
+- **2026-11-03 22:01–22:23 UTC: experiment 6's evaluation, stopped by the user after 8 trials ("This policy does not work").**
+  - Relaunched with the H200 fix; Qwen in fact got an H100 (`QWEN_DEVICE NVIDIA
+    H100 80GB HBM3`), as every other arm's.
+  - **8 of 60 trials, 0 kills:** sheep 0/4, zombie 0/4 (evaluation directory
+    `0ac62c05…`, partial; no record). At the other arms' rate (about 40%), 0 of 8
+    has a chance of about 2%.
+  - Per trial: forward on 68–98% of steps, attack on 31–75%; damage dealt in
+    3 of 8 (46, 71 on sheep 0 and 2; 35 on zombie 1); 90–585 taken in every
+    zombie trial. Sword held, switched away on part of the steps.
+  - Policy certainty against experiment 5's evaluation: button entropy 2.13
+    against 2.00 nats, camera entropy 3.70 against 3.34. No sign of inputs
+    unlike training; no bug found. Which of the bundled changes (no base
+    transformer, the temporal graph, command dropout) is responsible is not
+    known: they were changed together, for budget.
+  - Cancelled with its containers terminated at 22:23; none left. Videos of
+    the 8 trials were sent to the user. The user's billed total for the day:
+    $67.15 (training $6.98 recorded; the evaluation's share not yet billed in
+    full).

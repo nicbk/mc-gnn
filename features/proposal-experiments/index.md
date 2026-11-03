@@ -308,6 +308,7 @@ attributed to either alone.
 | The temporal stack over the 16 steps' action outputs and the heads are unchanged | `mcgnn.policy` |
 | **Command dropout in training: 50% of ticks** (2026-11-03, "let's do the 50%"). On a dropped tick every command node goes (heads and their arguments together), and every edge from a belief into a dropped command goes to the action instead, keeping its word (the user's rule: "all incoming edges to that command node are directly set onto the destination node(s)"). Drawn per window and tick from its own generator; validation and evaluation drop nothing. The tick-level draw and dropping the arguments with their head were the agent's proposal, confirmed by that answer | `graphs.command_drop`, `TrainConfig.command_drop`, `modal_e5.E5_COMMAND_DROP`, `stages.train` |
 | Train and evaluate experiment 6 on the user's workspace (2026-11-03, 20:10 UTC) | status.md |
+| Qwen may run on an H200 for experiment 6's evaluation (2026-11-03, "I don't mind using an H200"): Modal placed the H100 request on one, and the check refused it. Experiments 1–5a's Qwen ran on H100s; both are Hopper GPUs | `modal_e5.QWEN_EVAL_GPUS`; the device is logged (`QWEN_DEVICE`) |
 | Everything else as experiments 1–5: data, sampler, recipe, seed 0, the `full` view's graph table, Qwen, the evaluation | `proposal.EXPERIMENTS["6"]` |
 
 **The agent's interpretations, awaiting the user's review:**

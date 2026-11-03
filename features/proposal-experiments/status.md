@@ -661,3 +661,9 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     experiments 2–5's 5.60–5.82 says nothing about the policy.
   - Evaluation spawned on the user's workspace at 21:52
     (`evaluation-calls-nicbk.txt`).
+- **2026-11-03 21:57 UTC: experiment 6's first evaluation failed at the start.**
+  Qwen's container asked for an H100 and got an H200; its check refused it
+  (`asked for H100 but the device is NVIDIA H200`). No trial ran. Two of its
+  containers were left up after the failure and were stopped by hand at 22:02.
+  The user accepted the H200; the check now takes either (`QWEN_EVAL_GPUS`) and
+  logs the device. Redeployed and relaunched.

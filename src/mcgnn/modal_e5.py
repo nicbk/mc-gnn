@@ -976,6 +976,10 @@ E5_EVAL_TASKS = ("kill_entity:sheep", "craft_item:crafting_table", "kill_entity:
 # JSON answers, vLLM's own attention backend). It stays up between ticks; this long idle
 # after the last call ends it once the evaluation is over.
 SYSTEM2_IDLE_S = 120
+# The GPUs Qwen's evaluation container accepts. Modal may place an H100 request on an H200
+# (it did for experiment 6, 2026-11-03); the user accepted it that day ("I don't mind using an
+# H200"). Both are Hopper GPUs; experiments 1-5a's Qwen ran on H100s.
+QWEN_EVAL_GPUS = ("H100", "H200")
 SYSTEM2_DECODING = "instruct"
 E5_EVAL_TIMEOUT = 3 * 3600  # Qwen's answers lengthen each episode; a hard stop all the same
 _ENGINE: Any = None  # the loaded vLLM engine, kept by the warm container between ticks
@@ -1053,8 +1057,9 @@ def system2_tick(data: list[dict[str, Any]]) -> dict[str, Any]:
     global _ENGINE
     if _ENGINE is None:
         device = _device_name()
-        if ANNOTATE_RES.gpu.lower() not in device.lower():
+        if not any(gpu.lower() in device.lower() for gpu in QWEN_EVAL_GPUS):
             raise RuntimeError(f"asked for {ANNOTATE_RES.gpu} but the device is {device}")
+        print("QWEN_DEVICE", device, flush=True)  # which GPU answered, for the record
         revision = PINNED_REVISIONS[SYSTEM2_MODEL]
         weights = snapshot_dir(str(modal_app.VOLUME_ROOT / "hf-cache"), SYSTEM2_MODEL, revision)
         if not (Path(weights) / ".complete").exists():

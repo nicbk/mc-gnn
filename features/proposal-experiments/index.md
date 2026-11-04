@@ -305,6 +305,7 @@ crowding the other out.
 | Parameter-matched: the whole policy's count equals experiments 2–5's | `fabrics.matched_width` (the graph subsystem's width) |
 | Then, working backwards, the same arm without RWSE as its baseline | not built yet |
 | Counterfactual graphs (contrastive), a separate later experiment | not built |
+| Go-ahead (2026-11-04): train on the user's workspace, evaluate on the teammate's ("I permit you to run eval on teammate's account"); quoted about $13–15 in all | status.md |
 
 **The agent's interpretations, awaiting the user's review:**
 

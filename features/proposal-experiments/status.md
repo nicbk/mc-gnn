@@ -685,3 +685,14 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     the 8 trials were sent to the user. The user's billed total for the day:
     $67.15 (training $6.98 recorded; the evaluation's share not yet billed in
     full).
+- **2026-11-04 06:13–07:05 UTC: experiment 7 training on the user's workspace.**
+  - In-image check: every experiment 7 test passes (the unrelated int8 test fails
+    there as before).
+  - The beliefs-only table waited over an hour for an L4; cancelled at 06:45 (its
+    containers stopped) and relaunched with `GRAPHS_GPUS` (user: "allow another
+    gpu"). Built on an A10G: plain table `6d0fd8d0…` (61 s, $0.02), with RWSE
+    `e16616a0…` (242 s, $0.08). 66,653 ticks, 11,834 clips, 14,884 texts.
+  - Training call `fc-01M6JN1A1VRF5N8BF6AT9KZP6K`. Epoch 1: train 8.11,
+    validation 6.89 (leak-free: no command in the graph). 7.25 min an epoch,
+    so about $9.7 for 12 epochs, over the $9 stop line and the $6–8 quote; the
+    user chose to keep it running (07:05).

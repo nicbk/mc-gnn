@@ -465,13 +465,17 @@ def e5_speed_check(
 # System 1's inputs and the dry run (features/system2-graph/e5-spec.md: "Before paying for
 # stage 3, System 1's data path is dry-run on stage 2's annotation").
 GRAPHS_RES = Resources(cpu=4.0, memory_mb=16 * 1024, gpu="L4")  # the text encoder (0.6B)
+# The GPUs a table build may take, in order of preference (Modal schedules the first free
+# one). The L4 alone left experiment 7's table queued for over an hour (2026-11-04); the user
+# allowed another GPU. Every table built before used the L4; the device is logged.
+GRAPHS_GPUS = ["L4", "A10G", "L40S", "A100-40GB"]
 OVERFIT_RES = Resources(cpu=8.0, memory_mb=64 * 1024, gpu="A100-80GB")  # as training's GPU
 
 
 @app.function(
     volumes={VOLUME_MOUNT: modal_app.volume},
     secrets=[modal_app.hf_secret],
-    gpu=GRAPHS_RES.gpu,
+    gpu=GRAPHS_GPUS,
     cpu=GRAPHS_RES.cpu,
     memory=GRAPHS_RES.memory_mb,
     # A table of short texts takes minutes. The full JSON view embeds about 17M tokens
@@ -507,6 +511,7 @@ def e5_graphs(
 
         uv run modal run src/mcgnn/modal_e5.py::e5_graphs --annotation-keys <key>
     """
+    print("GRAPHS_DEVICE", _device_name(), flush=True)  # which GPU (GRAPHS_GPUS)
     import numpy as np
 
     from mcgnn import text_embedding

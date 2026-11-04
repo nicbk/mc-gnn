@@ -306,6 +306,7 @@ crowding the other out.
 | Then, working backwards, the same arm without RWSE as its baseline | not built yet |
 | Counterfactual graphs (contrastive), a separate later experiment | not built |
 | Go-ahead (2026-11-04): train on the user's workspace, evaluate on the teammate's ("I permit you to run eval on teammate's account"); quoted about $13–15 in all | status.md |
+| The graph-table build may take another GPU when no L4 is free (2026-11-04, "allow another gpu"): experiment 7's table waited over an hour for an L4. Every earlier table used the L4; experiment 7 trains and evaluates against its own table's vectors, so it stays consistent with itself | `modal_e5.GRAPHS_GPUS`; the device is logged (`GRAPHS_DEVICE`) |
 
 **The agent's interpretations, awaiting the user's review:**
 

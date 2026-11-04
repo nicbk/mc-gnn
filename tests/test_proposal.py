@@ -14,7 +14,13 @@ from mcgnn.qwen_fusion import QWEN_ARMS
 def test_the_table_holds_the_experiments_the_user_chose():
     """Experiments 1-5 and their (a) ablations; no (b) ablation (user, 2026-11-03); then
     experiment 6, decided after their results (user, 2026-11-03)."""
-    assert list(proposal.EXPERIMENTS) == ["1", "2", "2a", "3", "3a", "4", "4a", "5", "5a", "6"]
+    assert list(proposal.EXPERIMENTS)[:10] == ["1", "2", "2a", "3", "3a", "4", "4a", "5", "5a", "6"]
+    # Experiment 7, decided 2026-11-04: the dual fabric reading Qwen's beliefs only.
+    assert list(proposal.EXPERIMENTS)[10:] == ["7"]
+    assert (proposal.EXPERIMENTS["7"].arm, proposal.EXPERIMENTS["7"].view) == (
+        "gps_dual",
+        "beliefs",
+    )
     assert (proposal.EXPERIMENTS["6"].arm, proposal.EXPERIMENTS["6"].view) == (
         "tconv_temporal", "full",
     )  # fmt: skip
@@ -64,7 +70,11 @@ def test_every_experiment_is_a_valid_e5_arm_with_four_rounds():
         split_arm("gps_graph:none")  # a graph fabric with no node to read
     with pytest.raises(ValueError, match="gps_patches"):
         split_arm("gps_patches:full")
-    assert [n for n, e in proposal.EXPERIMENTS.items() if reads_structure(e.arm)] == ["5", "5a"]
+    assert [n for n, e in proposal.EXPERIMENTS.items() if reads_structure(e.arm)] == [
+        "5",
+        "5a",
+        "7",
+    ]
     # The evaluation's settings are e5_evaluate's own arguments, and mean what they say.
     assert set(proposal.EVALUATION) <= set(inspect.signature(e5_eval_config).parameters)
     cfg = e5_eval_config(**proposal.EVALUATION)

@@ -110,7 +110,7 @@ def test_empty_and_invalid_ticks_give_empty_views():
         assert beliefs.nodes == []
         assert commands.nodes == []
     with pytest.raises(ValueError, match="graph view"):
-        view(Graph(), Graph(), "beliefs")
+        view(Graph(), Graph(), "no_such_view")  # "beliefs" is a view since experiment 7
 
 
 def test_the_table_keeps_its_view(tmp_path):

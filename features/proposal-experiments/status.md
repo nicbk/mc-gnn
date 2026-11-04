@@ -713,3 +713,10 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
   - The user was asked at 09:00 whether to stop it; no answer arrived, and it was
     left to finish (the last ~17 trials cost about $1.5–2).
   - No container left on either workspace.
+- **2026-11-04: direction changed.** The user set a new direction: fine-tune the
+  pretrained VPT policy with graph-conditioned data, training graphs from the
+  local Qwen, evaluation through a cloud model. Recorded in
+  [../vpt-graph-finetune/index.md](../vpt-graph-finetune/index.md), with the
+  lessons of experiments 1–7 in
+  [../vpt-graph-finetune/lessons.md](../vpt-graph-finetune/lessons.md). No run
+  of the proposal experiments is pending; nothing is running on either workspace.

@@ -783,6 +783,7 @@ E5_GRAPH_LAYERS = {"qwen_dense": 4, "qwen_transformer": 4, "qwen_gcn": 4}
 E5_GRAPH_LAYERS |= {"gps_patches": 4, "gps_graph": 4, "gps_json": 4, "gps_structure": 4}
 # Experiment 6: 4 rounds as every other arm (user, 2026-11-03; its past arrives in one hop).
 E5_GRAPH_LAYERS["tconv_temporal"] = 4
+E5_GRAPH_LAYERS["gps_dual"] = 4  # experiment 7: 4 rounds in each subsystem (user, 2026-11-04)
 # The graph tables of the structure tests' views (graphs.views; user, 2026-10-15), built from
 # stage 3's annotation (the same rows as E5_GRAPHS) by ``e5_train`` on first need. Listed
 # here once built (status.md), so evaluation reads the table its arm was trained on.
@@ -813,7 +814,7 @@ def split_arm(spec: str) -> tuple[str, str]:
 
 def reads_structure(arm: str) -> bool:
     """Whether ``arm`` reads its table's structural encodings (experiment 5)."""
-    return arm == "gps_structure"
+    return arm in ("gps_structure", "gps_dual")  # experiment 7 reads the random-walk encodings
 
 
 def _view_graphs(view: str, structure: bool = False) -> str:
@@ -842,6 +843,9 @@ def _view_graphs(view: str, structure: bool = False) -> str:
 # float32); experiments 2 and 5 about 27 and 29 GB. The JSON fabric was not measured (its
 # tables were not built yet): up to about 990 tokens a step, so it gets 8 to be safe.
 E5_MICRO_BATCH = {"gps_patches": 4, "gps_json": 8}
+# Experiment 7 (2026-11-04, measured on the CPU at the trained size): about 69 GB per 16 windows
+# (its vision subsystem is a 577-token GPS), too close to the H100's 80 GB.
+E5_MICRO_BATCH["gps_dual"] = 8
 # Probability that a training tick's commands are dropped (graphs.command_drop): experiment 6
 # only (user, 2026-11-03: "let's do the 50%").
 E5_COMMAND_DROP = {"tconv_temporal": 0.5}

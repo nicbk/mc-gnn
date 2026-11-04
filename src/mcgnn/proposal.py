@@ -69,6 +69,13 @@ EXPERIMENTS = {
         "the patches reach the action only through Qwen's graph, which is linked to the "
         "previous three",
     ),
+    # Decided 2026-11-04 (user; index.md, "Experiment 7").
+    "7": Experiment(
+        "gps_dual", "beliefs",
+        "a vision subsystem (experiment 1's GPS over the CLS and patches) and a graph subsystem "
+        "over Qwen's beliefs with no command, its tokens' random-walk encodings in their own "
+        "channels; their action nodes summed",
+    ),
 }  # fmt: skip
 
 SEED = 0  # one training seed per experiment, as in E5

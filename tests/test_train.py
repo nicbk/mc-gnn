@@ -193,7 +193,7 @@ ARMS_AND_VIEWS = [
     ("gps_patches", "none"), ("gps_graph", "full"), ("gps_graph", "commands"),
     ("gps_graph", "full_phrases"), ("gps_graph", "phrases"), ("gps_json", "full_json"),
     ("gps_json", "commands_json"), ("gps_structure", "full"), ("gps_structure", "commands"),
-    ("tconv_temporal", "full"),
+    ("tconv_temporal", "full"), ("gps_dual", "beliefs"),
 ]  # fmt: skip
 
 
@@ -241,7 +241,7 @@ def test_e5_arms_train_on_annotated_clips_only_without_a_task_token(
     np.savez(shard, **arrays)
     data = stage.load([(feats, feats)])
     graphs = _graphs(tmp_path, data.clip_ids, unannotated=data.clip_ids[0], view=view,
-                     structure=arm == "gps_structure")  # fmt: skip
+                     structure=arm in ("gps_structure", "gps_dual"))  # fmt: skip
     fabric = arm in FABRIC_ARMS
     # Experiment 6 links step t to step t - 5: a window of 8 steps has some such links.
     window = 8 if arm in TASK_TEXT_ARMS else 4

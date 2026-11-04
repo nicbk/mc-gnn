@@ -36,6 +36,7 @@ transformer and the action head and gives the head one vector per step.
 | 5 | `gps_structure` | `full` | 2's graph transformer told the graph's structure (local message passing, structural encodings, attention biases) |
 | 5a | `gps_structure` | `commands` | 5 with the command nodes only |
 | 6 | `tconv_temporal` | `full` | a graph transformer along Qwen's edges with no base transformer and no vision skip, over the current graph and the previous three (section "Experiment 6") |
+| 7 | `gps_dual` | `beliefs` | a vision subsystem (experiment 1's GPS over the CLS and patches) and a graph subsystem over Qwen's beliefs with no command, their action nodes summed (section "Experiment 7") |
 
 Experiments 2 and 5 read the same tokens with the same kind of rounds; 5 adds
 the structure. That is the contrast the proposal's hypothesis 2 asks about
@@ -280,6 +281,55 @@ user confirms it.
      position, in place of the learned token;
    - it is stored in the patches' int8 format, and quantised the same way
      live.
+
+## Experiment 7 (decided 2026-11-04)
+
+**Why** (the user): in experiment 1 the agent largely follows and tracks mobs
+from the patches alone. The command nodes may give conflicting instruction:
+they hold for a second (5 decision steps, 20 action ticks) while the actions
+are finer, and in training they are written from the next second's footage.
+And the policy should use the patches and the graph equally, instead of one
+crowding the other out.
+
+**Decisions (user, 2026-11-04):**
+
+| Decision | Where it is implemented |
+|---|---|
+| No command nodes, in training and in evaluation | the `beliefs` view (`graphs.views`); the belief nodes Qwen itself typed as a command, direction or manner go too |
+| Three action nodes: a vision action over the patches and CLS, a graph action over the belief nodes, and the step vector their unweighted sum | `fabrics.dual.DualFabric` |
+| No separate base transformer: the vision action's GPS attends over the 577 tokens directly (design 1, "to stay close to experiment 1") | `qwen_fusion.NO_ROUTER_ARMS`; `DualFabric.vision` is experiment 1's `PatchFabric` |
+| The vision subsystem is plain GPS (global attention), no structure and no local conv, at MLP width 2,048 | `fabrics.dual.VISION_WIDTH` |
+| The DINOv3 tokens, the CLS included, flow into the graph nodes as the graph specifies | `DualFabric._reading` |
+| The graph subsystem's only structure: RWSE, concatenated in its own channels, not added, so it cannot warp the text embeddings; no local conv, no other encoding | `DualFabric.forward` |
+| 4 rounds in each subsystem | `modal_e5.E5_GRAPH_LAYERS` |
+| Parameter-matched: the whole policy's count equals experiments 2–5's | `fabrics.matched_width` (the graph subsystem's width) |
+| Then, working backwards, the same arm without RWSE as its baseline | not built yet |
+| Counterfactual graphs (contrastive), a separate later experiment | not built |
+
+**The agent's interpretations, awaiting the user's review:**
+
+1. **The vision action** starts from the projected CLS plus a learned vector, as
+   experiment 1's action token starts from the CLS position; the 576 patches are
+   the other tokens. The graph nodes read its final 577 tokens: the vision action
+   (the contextualized CLS) and the patches.
+2. **Reading:** a node Qwen linked "vision" to reads all 577 by cross-attention; a
+   slot's object reads only the patches under its slot (not the CLS); every other
+   token reads nothing. The graph action starts from a learned vector, and the
+   screen token (Qwen's "vision" node) is a learned vector too, so neither carries
+   the screen's content. Reading comes **before** each round's attention: read
+   after it, the last round's reading could never reach the graph action (its
+   reader got no gradient in the first build).
+3. **The channels:** each graph token's feature is built at d − 16 = 496 wide
+   (its text, type and kind projections), and the 16 raw return probabilities
+   (steps 2–32, `graphs.structure`) fill the last 16 channels. They are not
+   projected.
+4. **The matched width** goes to the graph subsystem (5,001); the policy has
+   60,499,422 parameters (experiment 2: 60,500,038).
+5. **Micro-batches of 8 windows** (measured: about 69 GB of activations per 16).
+6. Qwen still answers the command call at evaluation, so its beliefs are made
+   exactly as for every other arm; the view drops the answer.
+7. The view's graphs are built with the encodings (`structure=True`), from the
+   same annotation as every other table.
 
 ## Experiment 6 (decided 2026-11-03, after the results of 1–5)
 

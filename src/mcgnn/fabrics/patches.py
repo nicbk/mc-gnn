@@ -51,6 +51,14 @@ class PatchFabric(nn.Module):
             summary: ``(G, d)`` its output at the CLS position.
             graph: accepted so every fabric is called alike; the ``none`` view's is empty.
         """
+        return self.tokens(patches, summary)[:, 0]
+
+    def tokens(self, patches: torch.Tensor, summary: torch.Tensor) -> torch.Tensor:
+        """``(G, 1 + 576, d)`` every token after the rounds: the action, then the patches.
+
+        Experiment 7's vision stack reads all of them (``fabrics.dual``); ``forward``
+        keeps the action's.
+        """
         g, n_patch, d = patches.shape
         action = (summary + self.action_type)[:, None]  # (G, 1, d)
         tokens = patches + self.offset_proj(self.offsets)[None] + self.patch_type
@@ -59,4 +67,4 @@ class PatchFabric(nn.Module):
         empty = batch.new_zeros(2, 0)
         for gps in self.rounds:
             x = gps(x, empty, batch)
-        return x.view(g, 1 + n_patch, d)[:, 0]
+        return x.view(g, 1 + n_patch, d)

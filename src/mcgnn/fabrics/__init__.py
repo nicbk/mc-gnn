@@ -13,6 +13,9 @@ Experiment 6 (``tconv_temporal``, ``fabrics.temporal.TemporalGraphFabric``) is
 PyG's ``TransformerConv`` instead, and replaces the base transformer as well
 (``qwen_fusion.NO_ROUTER_ARMS``): it is matched to the base transformer's and B's
 counts together (``extra``), so the whole policy matches the other experiments'.
+Experiment 7 (``gps_dual``, ``fabrics.dual.DualFabric``) is matched the same way;
+its vision subsystem's width is fixed and the matched width is its graph
+subsystem's.
 
 **Parameters** (user, 2026-11-03: matched, none wasted): every fabric has as
 many as E5's graph transformer B as trained, at the same width, heads and
@@ -45,12 +48,14 @@ def _import_fabrics() -> None:
     2026-11-03. Torch 2.14, used locally, does not fail, so a local test cannot
     show it.
     """
+    import mcgnn.fabrics.dual
     import mcgnn.fabrics.graph
     import mcgnn.fabrics.patches
     import mcgnn.fabrics.temporal  # noqa: F401
 
 
 def _module(d: int, heads: int, layers: int, arm: str, width: int, dropout: float) -> nn.Module:
+    from mcgnn.fabrics.dual import DualFabric
     from mcgnn.fabrics.graph import GraphFabric
     from mcgnn.fabrics.patches import PatchFabric
     from mcgnn.fabrics.temporal import TemporalGraphFabric
@@ -59,6 +64,8 @@ def _module(d: int, heads: int, layers: int, arm: str, width: int, dropout: floa
         return PatchFabric(d, heads, layers, width, dropout)
     if arm == "tconv_temporal":
         return TemporalGraphFabric(d, heads, layers, width, dropout)
+    if arm == "gps_dual":
+        return DualFabric(d, heads, layers, width, dropout)
     if arm in FABRIC_MODES:
         return GraphFabric(d, heads, layers, width, dropout, FABRIC_MODES[arm])
     raise ValueError(f"no fabric {arm!r}")

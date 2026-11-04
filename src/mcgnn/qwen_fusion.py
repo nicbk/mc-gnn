@@ -70,10 +70,12 @@ E5_ARMS = ("qwen_dense", "qwen_transformer", "qwen_gcn")
 # The proposal's arms (features/proposal-experiments/index.md), built on PyTorch Geometric's
 # GPSConv by ``mcgnn.fabrics`` (``build_fusion``). Every arm in ``QWEN_ARMS`` reads a graph
 # table through the same training and evaluation pipeline (the patch arm an empty one).
-FABRIC_ARMS = ("gps_patches", "gps_graph", "gps_json", "gps_structure", "tconv_temporal")
+FABRIC_ARMS = (
+    "gps_patches", "gps_graph", "gps_json", "gps_structure", "tconv_temporal", "gps_dual",
+)  # fmt: skip
 # Arms with no base transformer in front (experiment 6): the policy hands them the projected
 # patches and CLS and the window's length (``mcgnn.policy``).
-NO_ROUTER_ARMS = ("tconv_temporal",)
+NO_ROUTER_ARMS = ("tconv_temporal", "gps_dual")
 # Arms that read each step's task sentence (``QwenGraph.task_text``): experiment 6's backup
 # task node, for a step whose graph has no task node. Training and evaluation both attach it.
 TASK_TEXT_ARMS = ("tconv_temporal",)

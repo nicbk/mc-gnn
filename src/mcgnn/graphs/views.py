@@ -28,6 +28,12 @@ The proposal's experiments (features/proposal-experiments/index.md; user,
   merged with its arguments, as ``phrases`` merges them, and the beliefs
   kept. Edges that touched an argument now touch its head
   (``_merge_arguments``).
+- ``beliefs`` (experiment 7; user, 2026-11-04): the belief graph as Qwen wrote it,
+  with no command at all: the command subgraph goes, and so do the few belief
+  nodes Qwen itself typed as a command, direction or manner, with their edges.
+  Assembly then gives any belief left without a path its ``readout`` edge.
+  Qwen still answers the command call at evaluation (its beliefs are made as
+  for every other arm); the view drops the answer.
 - ``full_json`` and ``commands_json`` (experiments 4 and 4a): the ``full``
   and ``commands`` views, written out as one JSON document whose tokens
   System 1 reads (``graphs.json_document``; applied after assembly, in
@@ -52,9 +58,10 @@ Agent's choices (2026-10-15), awaiting the user's review:
 from __future__ import annotations
 
 from mcgnn.graphs.commands import DIRECTIONS, MANNERS
-from mcgnn.graphs.schema import VISION, Graph, Node
+from mcgnn.graphs.schema import COMMAND_TYPES, VISION, Graph, Node
 
-GRAPH_VIEWS = ("full", "commands", "phrases", "full_phrases", "none", "full_json", "commands_json")
+GRAPH_VIEWS = ("full", "commands", "phrases", "full_phrases", "none", "full_json", "commands_json",
+               "beliefs")  # fmt: skip
 # A JSON view is the graph of its base view, written as a document (graphs.json_document).
 JSON_VIEWS = {"full_json": "full", "commands_json": "commands"}
 SCREEN_EDGE = "shows"  # the type of the screen's edge to a head (module docstring)
@@ -77,6 +84,8 @@ def view(beliefs: Graph, commands: Graph, name: str) -> tuple[Graph, Graph]:
         return Graph(), Graph()
     if name == "full_phrases":
         return beliefs, _merge_arguments(commands)
+    if name == "beliefs":
+        return _without_commands(beliefs), Graph()
     heads = [n for n in commands.nodes if n.type == "command"]
     screen = []
     for head in heads:
@@ -95,6 +104,14 @@ def _phrase(head: Node, commands: Graph) -> Node:
     words = [texts[a] for a, b, t in commands.edges if b == head.id and t in _ARGUMENT_EDGES]
     words.sort(key=lambda w: _WORD_ORDER.get(w, len(_WORD_ORDER)))  # stable: unknowns keep order
     return Node(head.id, head.type, " ".join([head.text, *words]), head.box, head.slot)
+
+
+def _without_commands(beliefs: Graph) -> Graph:
+    """The belief graph without nodes typed as a command (or its arguments), nor their edges."""
+    dropped = {n.id for n in beliefs.nodes if n.type in COMMAND_TYPES}
+    nodes = [n for n in beliefs.nodes if n.id not in dropped]
+    edges = [(a, b, t) for a, b, t in beliefs.edges if a not in dropped and b not in dropped]
+    return Graph(nodes, edges)
 
 
 def is_json(name: str) -> bool:

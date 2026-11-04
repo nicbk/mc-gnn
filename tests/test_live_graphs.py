@@ -242,7 +242,7 @@ def test_agent_reads_the_held_graph_as_training_would(tmp_path: Path, monkeypatc
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("arm", ["qwen_gcn", "gps_structure", "tconv_temporal"])
+@pytest.mark.parametrize("arm", ["qwen_gcn", "gps_structure", "tconv_temporal", "gps_dual"])
 def test_evaluation_steps_slots_in_lockstep_and_logs_every_tick(tmp_path: Path, monkeypatch, arm):
     """The coordinator end to end with fake workers (no simulator): Qwen's ticks of slots
     that overlap are answered in one batch, every trial's ticks are logged, each tick
@@ -264,8 +264,8 @@ def test_evaluation_steps_slots_in_lockstep_and_logs_every_tick(tmp_path: Path, 
 
     # E5's arm C; experiment 5's fabric, which reads the CLS token and its structure; and
     # experiment 6's, which reads the CLS with no base transformer, and the task sentence.
-    fabric = arm in ("gps_structure", "tconv_temporal")
-    structure = arm == "gps_structure"
+    fabric = arm in ("gps_structure", "tconv_temporal", "gps_dual")
+    structure = arm in ("gps_structure", "gps_dual")  # experiment 7 reads the RWSE
     cfg = PolicyConfig(n_tasks=1, feature_dim=8, d_model=16, heads=2, fusion=arm,
                        cls_token=fabric)  # fmt: skip
     torch.save({"policy": Policy(cfg).state_dict(), "config": asdict(cfg), "vocab": ["<none>"],

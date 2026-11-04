@@ -4,7 +4,9 @@
 **nothing designed in detail, built or launched.** To be reviewed critically
 with the user after a context compaction (user, 2026-11-04).
 
-The evidence it builds on: [lessons.md](./lessons.md) (experiments 1–7).
+The evidence it builds on: [lessons.md](./lessons.md) (experiments 1–7);
+prior VPT conditioning results: [prior-work.md](./prior-work.md); where longer,
+more diverse data can come from: [data-sources.md](./data-sources.md).
 
 ## Goal (the user's words, 2026-11-04)
 
@@ -29,6 +31,13 @@ The course requires PyG and a real graph-ML method (`high-level-research/course-
 | Baselines the structured module must beat: a plain transformer over nodes and edge tokens (experiment 2's kind), and a sequence transformer over the graph as JSON with nodes in random order (experiment 4's kind, shuffled) | not built |
 | The first check of VPT on its own is about motor competence (walking, turning, chasing), not task success: task-conditioned fine-tuning is what gives task competence | not run (about $1) |
 | Money is very limited | — |
+| **(Review, 2026-11-04)** VPT is **frozen** and an **adapter** is trained | not built; the adapter's form not chosen |
+| The prior approaches (e.g. STEVE-1's or ROCKET's conditioning) are re-run on **the same limited training data**, so the comparison is at equal data size | not built; which ones not chosen |
+| The 4.8 s kill clips (ending at the kill) are poor signal: the data must be **highly diverse**, even if small, for all three tasks | not built ([data-sources.md](./data-sources.md)) |
+| All three tasks are evaluated: chasing and attacking a specific mob, mining, crafting | not built (the harness has `craft_item:crafting_table`, `kill_entity:sheep`, `kill_entity:zombie` only) |
+| The first baseline is VPT itself on the chosen evaluations | not run |
+| VPT's 128×128 input is acceptable if VPT crafts competently at it (the user's earlier objection, 2026-10-12, set aside on condition) | condition checked: VPT crafts through the GUI at 128×128 ([prior-work.md](./prior-work.md)); competence numbers there come from 420 h+ of full fine-tuning |
+| The arms, proposed by the user: (1) set function, GPS with no positional encoding and no conv, over the graph's tokens; (2) TokenGT; (3) TransformerConv; (4) GraphGPS with positional encoding and a local conv; (5) the VLM writes a text summary of the task and beliefs, embedded, and the policy trains over its contextualised token embeddings | not built; the agent's queries on (2) and (5) are in "Not decided" |
 
 ## The agent's analysis, awaiting the user's review
 
@@ -81,10 +90,23 @@ The course requires PyG and a real graph-ML method (`high-level-research/course-
 
 ## Not decided by anyone
 
-- the graph format for each task, and what makes a GNN necessary over shuffled
-  JSON triples;
-- which VPT checkpoint, which head, how it is conditioned, and whether VPT is
-  frozen;
+- **the claim:** the agent proposed (2026-11-04 review) that no format can
+  *require* a GNN (TokenGT, arXiv 2207.02505: node and edge tokens with node
+  identifiers are at least as expressive as message-passing GNNs), so the
+  testable claim is sample efficiency and generalisation to held-out
+  combinations; the user accepted that the JSON form can't force a GNN;
+- whether arm (2) is TokenGT proper (node and edge tokens with orthonormal
+  node identifiers, permutation-invariant) or a sequence transformer over the
+  serialised JSON text in random order (the earlier baseline); they differ;
+- whether arm (5)'s summary is written in the same Qwen call as the graph (so
+  both carry the same information);
+- where the adapter conditions frozen VPT (STEVE-1's input position, Houlsby
+  adapters, per-layer cross-attention), and whether the base is raw VPT or
+  STEVE-1 (already trained to take a goal vector);
+- which VPT checkpoint;
+- the graph format for each task;
+- the head and the conditioning beyond the adapter position above; VPT is
+  frozen (decided);
 - the data recipe and its size;
 - the cloud model for evaluation;
 - the tasks and worlds of the evaluation (single-target and distractor worlds;

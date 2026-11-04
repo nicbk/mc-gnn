@@ -284,6 +284,14 @@ user confirms it.
 
 ## Experiment 7 (decided 2026-11-04)
 
+**Result (2026-11-04): sheep 0/30, zombie 7/30** (60 trials, the same worlds as
+1–6; checked against the game's kill statistics). Worse than every other
+evaluated arm. In its first 8 trials it moved forward on 3% of steps (experiment
+1: 18%, 5: 75%), pressed hotbar keys twice as often as the others and held an
+empty hand on most steps, so it fought mostly barehanded. Its leak-free
+validation loss, 6.082, was about experiment 1's (6.098): the loss did not
+predict play. Training key `e48d7a2c…`, $9.62. Details in status.md.
+
 **Why** (the user): in experiment 1 the agent largely follows and tracks mobs
 from the patches alone. The command nodes may give conflicting instruction:
 they hold for a second (5 decision steps, 20 action ticks) while the actions

@@ -703,3 +703,13 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     60,499,422 parameters, graph table `e16616a0…`.
   - Policy and table copied to the teammate's Volume (SHA-256 checked); the
     teammate's app was redeployed with the current code before the spawn.
+- **2026-11-04 08:28–10:03 UTC: experiment 7 evaluated on the teammate's workspace.**
+  - **sheep 0/30, zombie 7/30** (by tick 300: 0 and 6); evaluation `aca8aa12…`;
+    0 mismatches against the game's kill statistics over 60 trials. Qwen on an H100.
+  - First 8 worlds against the others on the same worlds: 1/8 against 4–5/8.
+    Moved forward on 3% of steps, pressed hotbar keys on 4% (others 1–2%), and
+    held an empty hand on most steps of 6 of 8 trials; button entropy 1.25 (the
+    most confident of the arms checked).
+  - The user was asked at 09:00 whether to stop it; no answer arrived, and it was
+    left to finish (the last ~17 trials cost about $1.5–2).
+  - No container left on either workspace.

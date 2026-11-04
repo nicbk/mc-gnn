@@ -137,6 +137,11 @@ EVALUATED: dict[str, tuple[str, str]] = {
         "koa-lanakila-chang",
         "6e8711a297296720704cfe4f87f3a746448933ced8ddd441860c4f40c9e82f23",
     ),
+    # sheep 0/30 (0 by 300), zombie 7/30 (6 by 300); the user's training, the teammate's evaluation
+    "7": (
+        "koa-lanakila-chang",
+        "aca8aa12b6fd4b634c373cd695fcc8e2ef8d2dec9194c07a74c1b4bfc67939af",
+    ),
 }
 
 

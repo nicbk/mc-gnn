@@ -696,3 +696,10 @@ Dated entries, newest last. The canonical plan is [index.md](./index.md).
     validation 6.89 (leak-free: no command in the graph). 7.25 min an epoch,
     so about $9.7 for 12 epochs, over the $9 stop line and the $6–8 quote; the
     user chose to keep it running (07:05).
+- **2026-11-04 08:27 UTC: experiment 7 trained; evaluation started on the teammate's workspace.**
+  - Key `e48d7a2c…`: best validation loss 6.082 (leak-free; experiment 1's, which
+    reads no commands either: 6.098), $9.62, 90 min of training. Recorded settings:
+    `gps_dual`, `beliefs`, 4 rounds, CLS, no command dropout, micro-batch 8,
+    60,499,422 parameters, graph table `e16616a0…`.
+  - Policy and table copied to the teammate's Volume (SHA-256 checked); the
+    teammate's app was redeployed with the current code before the spawn.

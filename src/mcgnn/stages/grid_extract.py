@@ -76,8 +76,12 @@ def run_shard(
     paths = grid_paths(result_dir, shard)
     if paths["labels"].exists():
         with np.load(paths["labels"]) as z:
-            return {"shard": shard, "n_clips": len(z["clip_ids"]),
-                    "n_steps": int(z["n_steps"].sum()), "cached": True}  # fmt: skip
+            return {
+                "shard": shard,
+                "n_clips": len(z["clip_ids"]),
+                "n_steps": int(z["n_steps"].sum()),
+                "cached": True,
+            }
     if n_packs % cfg.n_shards:
         raise ValueError(f"n_shards={cfg.n_shards} does not divide n_packs={n_packs}")
     paths["labels"].parent.mkdir(parents=True, exist_ok=True)
@@ -93,8 +97,13 @@ def run_shard(
     buttons = np.zeros((max_steps, ticks), dtype=np.int16)
     camera = np.zeros((max_steps, ticks), dtype=np.int16)
     gui_open = np.zeros(max_steps, dtype=np.uint8)
-    per_clip: dict[str, list] = {"clip_ids": [], "events": [], "is_val": [], "starts": [],
-                                 "n_steps": []}  # fmt: skip
+    per_clip: dict[str, list] = {
+        "clip_ids": [],
+        "events": [],
+        "is_val": [],
+        "starts": [],
+        "n_steps": [],
+    }
     skipped: list[str] = []
     pending: list[np.ndarray] = []  # frames waiting for the GPU, in step order
     written = cursor = 0
@@ -158,16 +167,25 @@ def run_shard(
     partial = paths["labels"].with_suffix(".partial")
     with partial.open("wb") as f:
         np.savez(
-            f, buttons=buttons[:cursor], camera=camera[:cursor], gui_open=gui_open[:cursor],
-            clip_ids=np.array(per_clip["clip_ids"]), events=np.array(per_clip["events"]),
+            f,
+            buttons=buttons[:cursor],
+            camera=camera[:cursor],
+            gui_open=gui_open[:cursor],
+            clip_ids=np.array(per_clip["clip_ids"]),
+            events=np.array(per_clip["events"]),
             is_val=np.array(per_clip["is_val"], dtype=np.bool_),
             starts=np.array(per_clip["starts"], dtype=np.int64),
             n_steps=np.array(per_clip["n_steps"], dtype=np.int64),
-        )  # fmt: skip
+        )
     os.replace(partial, paths["labels"])
-    return {"shard": shard, "n_clips": len(per_clip["clip_ids"]), "n_steps": cursor,
-            "skipped_mismatched": skipped, "seconds": round(time.time() - started, 1),
-            "cached": False}  # fmt: skip
+    return {
+        "shard": shard,
+        "n_clips": len(per_clip["clip_ids"]),
+        "n_steps": cursor,
+        "skipped_mismatched": skipped,
+        "seconds": round(time.time() - started, 1),
+        "cached": False,
+    }
 
 
 def main() -> None:
@@ -178,9 +196,14 @@ def main() -> None:
 
     args = json.loads(Path(sys.argv[1]).read_text())
     summary = run_shard(
-        GridFeatureConfig(**args["config"]), Path(args["pack_dir"]), int(args["n_packs"]),
-        Path(args["result_dir"]), int(args["shard"]), args["device"], int(args["decode_workers"]),
-    )  # fmt: skip
+        GridFeatureConfig(**args["config"]),
+        Path(args["pack_dir"]),
+        int(args["n_packs"]),
+        Path(args["result_dir"]),
+        int(args["shard"]),
+        args["device"],
+        int(args["decode_workers"]),
+    )
     Path(args["summary_path"]).write_text(json.dumps(summary))
 
 

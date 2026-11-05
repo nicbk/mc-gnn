@@ -28,7 +28,7 @@ from typing import Any
 import modal
 
 from mcgnn import costs, modal_app, runs
-from mcgnn.configs.grid_extract import GridFeatureConfig  # noqa: TC001 (Modal pickles it)
+from mcgnn.configs.grid_extract import GridFeatureConfig  # noqa: TC001
 from mcgnn.modal_app import COORD_RES, SHARD_RES, VOLUME_MOUNT
 
 app = modal.App("mcgnn-gct", image=modal_app.image)
@@ -38,8 +38,9 @@ volume = modal_app.volume
 
 def grid_key(cfg: GridFeatureConfig, pack_key: str) -> str:
     """The grid extraction's cache key: its config, its code and the grid code, and its pack."""
-    code = "+".join(runs.stage_code_hash(m) for m in ("mcgnn.stages.grid_extract",
-                                                       "mcgnn.features.grid"))  # fmt: skip
+    code = "+".join(
+        runs.stage_code_hash(m) for m in ("mcgnn.stages.grid_extract", "mcgnn.features.grid")
+    )
     return runs.cache_key("grid_extract", cfg, code, pack_key)
 
 
@@ -65,12 +66,20 @@ def grid_extract_shard(cfg: GridFeatureConfig, pack_key: str, shard: int) -> dic
     marker_dir.mkdir(parents=True, exist_ok=True)
     started, attempts = modal_app._begin_attempt(marker_dir)
     args_path, summary_path = marker_dir / "args.json", marker_dir / "summary.json"
-    args_path.write_text(json.dumps({
-        "config": asdict(cfg), "pack_dir": str(modal_app._result_dir(pack_key)),
-        "n_packs": int(pack_record["config"]["n_packs"]), "result_dir": str(out),
-        "shard": shard, "device": "cuda", "decode_workers": int(SHARD_RES.cpu) - 2,
-        "summary_path": str(summary_path),
-    }))  # fmt: skip
+    args_path.write_text(
+        json.dumps(
+            {
+                "config": asdict(cfg),
+                "pack_dir": str(modal_app._result_dir(pack_key)),
+                "n_packs": int(pack_record["config"]["n_packs"]),
+                "result_dir": str(out),
+                "shard": shard,
+                "device": "cuda",
+                "decode_workers": int(SHARD_RES.cpu) - 2,
+                "summary_path": str(summary_path),
+            }
+        )
+    )
     env = {**os.environ, "PYTHONPATH": str(Path(mcgnn.__file__).resolve().parent.parent)}
     command = [sys.executable, "-u", "-m", "mcgnn.stages.grid_extract", str(args_path)]
     returncode = subprocess.run(command, check=False, env=env).returncode
@@ -115,9 +124,16 @@ def grid_extract(cfg: GridFeatureConfig, pack_key: str) -> dict[str, Any]:
         "shards": shards,
     }
     return modal_app._finish(
-        key, "grid_extract", cfg, pack_key, started, summary, COORD_RES, attempts,
+        key,
+        "grid_extract",
+        cfg,
+        pack_key,
+        started,
+        summary,
+        COORD_RES,
+        attempts,
         extra_cost=sum(s["cost_usd_est"] for s in shards),
-    )  # fmt: skip
+    )
 
 
 @app.function(
@@ -142,8 +158,164 @@ def data() -> dict[str, Any]:
     labels = modal_app.camera_labels.remote(grid["key"])
     stages = [cut, packed, grid, labels]
     return {
-        "keys": {"windows": cut["key"], "pack": packed["key"], "grid": grid["key"],
-                 "labels": labels["key"]},
+        "keys": {
+            "windows": cut["key"],
+            "pack": packed["key"],
+            "grid": grid["key"],
+            "labels": labels["key"],
+        },
         "summaries": {s["stage"]: s["summary"] for s in stages if "summary" in s},
         "total_cost_usd_est": round(sum(s["cost_usd_est"] for s in stages), 4),
-    }  # fmt: skip
+    }
+
+
+# --- Stage A: dataset → graph mining → 6 trainings → 6 evaluations -----------------------
+
+GPU_RES = modal_app.Resources(cpu=8.0, memory_mb=49152, gpu="L4")
+# HDBSCAN for the graph stage only; the training image stays the base image, so the
+# evaluation's library check against the training record passes.
+mining_image = modal_app.image.pip_install("hdbscan==0.8.44")
+SEEDS = (0, 1, 2)
+
+
+def _keyed(stage: str, config: Any, module: str, upstream: str) -> tuple[str, Path]:
+    key = runs.cache_key(stage, config, runs.stage_code_hash(module), upstream)
+    return key, modal_app._result_dir(key)
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: volume},
+    secrets=[modal_app.hf_secret],
+    timeout=60 * 60,  # expected ~10-20 min: reading ~67 GB of tokens and projecting them
+    retries=0,
+    gpu=GPU_RES.gpu,
+    cpu=GPU_RES.cpu,
+    memory=GPU_RES.memory_mb,
+)
+def dataset(grid: str, labels: str) -> dict[str, Any]:
+    """The experiment's dataset (``gct.dataset.prepare``), cached by key."""
+    from mcgnn.gct.dataset import prepare
+
+    key, out = _keyed("gct_dataset", {"labels": labels}, "mcgnn.gct.dataset", grid)
+    if (existing := runs.read_record(out)) is not None:
+        return existing
+    started, attempts = modal_app._begin_attempt(out)
+    summary = prepare(modal_app._result_dir(grid), modal_app._result_dir(labels), out, "cuda")
+    return modal_app._finish(
+        key, "gct_dataset", {"labels": labels}, grid, started, summary, GPU_RES, attempts
+    )
+
+
+@app.function(
+    image=mining_image,
+    volumes={VOLUME_MOUNT: volume},
+    timeout=2 * 3600,  # expected ~40-60 min (trajectory encoder ~20, HDBSCAN ~15, embedding ~10)
+    retries=0,
+    gpu=GPU_RES.gpu,
+    cpu=GPU_RES.cpu,
+    memory=GPU_RES.memory_mb,
+)
+def mine(dataset_key: str) -> dict[str, Any]:
+    """Trajectory embeddings, the graph, the node embedding and the mined pairs (``gct.mining``)."""
+    from mcgnn.gct import mining
+    from mcgnn.gct.dataset import Dataset
+
+    key, out = _keyed("gct_mine", {}, "mcgnn.gct.mining", dataset_key)
+    if (existing := runs.read_record(out)) is not None:
+        return existing
+    started, attempts = modal_app._begin_attempt(out)
+    data = Dataset(modal_app._result_dir(dataset_key), tokens="none")
+    summary = mining.run(data, out, "cuda", log=lambda m: print(m, flush=True))
+    return modal_app._finish(key, "gct_mine", {}, dataset_key, started, summary, GPU_RES, attempts)
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: volume},
+    timeout=2 * 3600,  # expected ~30-45 min (8,000 updates)
+    retries=0,
+    gpu=GPU_RES.gpu,
+    cpu=GPU_RES.cpu,
+    memory=GPU_RES.memory_mb,
+)
+def train(dataset_key: str, mine_key: str, arm: str, seed: int) -> dict[str, Any]:
+    """One arm, one seed (``gct.train``); writes ``policy.pt`` for the evaluation."""
+    import numpy as np
+    import torch
+
+    from mcgnn.gct import train as stage
+    from mcgnn.gct.dataset import Dataset
+
+    config = {"arm": arm, "seed": seed, "steps": stage.STEPS, "mine": mine_key}
+    key, out = _keyed("gct_train", config, "mcgnn.gct.train", dataset_key)
+    if (existing := runs.read_record(out)) is not None:
+        return existing
+    started, attempts = modal_app._begin_attempt(out)
+    root = modal_app._result_dir(dataset_key)
+    data = Dataset(root, tokens="memory")
+    pairs = np.load(modal_app._result_dir(mine_key) / "pairs.npy") if arm == "graph" else None
+    policy, summary = stage.run(data, arm, pairs, seed, "cuda", log=lambda m: print(m, flush=True))
+    pca = np.load(root / "pca.npz")
+    torch.save(
+        {
+            "kind": "gct_memory",
+            "config": asdict(policy.cfg),
+            "policy": policy.state_dict(),
+            "pca": {"mean": pca["mean"], "basis": pca["basis"]},
+            "goals": {"events": [str(e) for e in data.goal_events], "vectors": data.goal_vectors},
+        },
+        out / "policy.pt",
+    )
+    summary |= {"encoder": "dinov3_vitl", "ticks_per_step": 4}
+    return modal_app._finish(
+        key, "gct_train", config, dataset_key, started, summary, GPU_RES, attempts
+    )
+
+
+def eval_config() -> Any:
+    """The evaluation of every stage-A policy: the three tasks (U46), 30 trials each, own worlds."""
+    from mcgnn.configs.evaluate import EvalConfig
+    from mcgnn.gct.evaluate_main import TASKS_EVALUATED
+
+    return EvalConfig(tasks=TASKS_EVALUATED, trials=30, vary_worlds=True, videos_per_task=6)
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: volume},
+    timeout=12 * 3600,
+    retries=0,
+    cpu=COORD_RES.cpu,
+    memory=COORD_RES.memory_mb,
+    nonpreemptible=COORD_RES.nonpreemptible,
+)
+def stage_a(grid: str, labels: str, evaluate: bool = True) -> dict[str, Any]:
+    """Dataset → mining → both arms × ``SEEDS`` (in parallel) → their evaluations (in parallel).
+
+    Every step is cached, so a rerun after a failure redoes only what failed.
+    """
+    data = dataset.remote(grid, labels)
+    mined = mine.remote(data["key"])
+    jobs = [
+        (data["key"], mined["key"], arm, seed) for arm in ("uniform", "graph") for seed in SEEDS
+    ]
+    trained = list(train.starmap(jobs))
+    out: dict[str, Any] = {
+        "dataset": data["key"],
+        "mine": mined["key"],
+        "mine_summary": mined["summary"],
+        "trained": {f"{j[2]}-{j[3]}": t["key"] for j, t in zip(jobs, trained, strict=False)},
+        "cost_usd_est": round(
+            data["cost_usd_est"] + mined["cost_usd_est"] + sum(t["cost_usd_est"] for t in trained),
+            4,
+        ),
+    }
+    if evaluate:
+        cfg = eval_config()
+        evals = list(
+            modal_app.evaluate.starmap(
+                [(cfg, t["key"]) for t in trained],
+                kwargs={"script": "mcgnn.gct.evaluate_main"},
+            )
+        )
+        out["evaluated"] = {name: e["key"] for name, e in zip(out["trained"], evals, strict=False)}
+        out["cost_usd_est"] = round(out["cost_usd_est"] + sum(e["cost_usd_est"] for e in evals), 4)
+    return out

@@ -732,6 +732,7 @@ def evaluate(
     system2_settings: dict[str, Any] | None = None,
     graphs_key: str = "",
     timeout_s: int = EVAL_TIMEOUT_S,
+    script: str = "mcgnn.stages.evaluate",
 ) -> dict[str, Any]:
     """Stage 4 (GPU + simulators): online success rates of a trained policy.
 
@@ -745,6 +746,9 @@ def evaluate(
     code) and ``graphs_key`` (the training text vectors) are part of the key,
     the function's ID is not. ``timeout_s``: the run's limit (the caller sets
     the same on this function), since Qwen's answers lengthen an episode.
+    ``script``: the module run as the evaluation script; ``mcgnn.gct.evaluate_main``
+    runs this same stage for the graph-contrastive memory policy. Its code hash
+    (which covers the stage it imports) is the key's code part.
     """
     import json
     import os
@@ -762,9 +766,7 @@ def evaluate(
     if cfg.system2_prompt == "graph" and qwen and not system2_function_id:
         raise ValueError("Qwen's graphs need the System 2 function")
     inputs = key_inputs(cfg, _simulator_fingerprint(), system2_settings, graphs_key)
-    key = runs.cache_key(
-        "evaluate", inputs, runs.stage_code_hash("mcgnn.stages.evaluate"), train_key
-    )
+    key = runs.cache_key("evaluate", inputs, runs.stage_code_hash(script), train_key)
     out = _result_dir(key)
     if (existing := runs.read_record(out)) is not None:
         return existing
@@ -810,7 +812,7 @@ def evaluate(
     command = [
         "timeout", str(timeout_s - 600),
         "xvfb-run", "-a", "-s", "-screen 0 1024x768x24",
-        sys.executable, "-u", "-X", "faulthandler", "-m", "mcgnn.stages.evaluate", str(args_path),
+        sys.executable, "-u", "-X", "faulthandler", "-m", script, str(args_path),
     ]  # fmt: skip
     # The package is importable here because Modal put its source on sys.path;
     # pass that location on explicitly instead of relying on the working dir.

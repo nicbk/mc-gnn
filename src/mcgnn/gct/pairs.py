@@ -1,0 +1,79 @@
+"""Origins and partners for policy training (U17-U19), from the learned node embedding.
+
+- **Origins** (U17): K-means with ``K_ORIGINS`` centres over the instances'
+  ``[q, k]`` vectors, each centre replaced by its nearest instance (the
+  medoid), so the origins are spread over the space of "functional
+  differences".
+- **Partners** (U18): for each origin, the ``PARTNERS`` instances with the
+  highest score ``q_origin · k_x`` over all training instances, except the
+  origin's own moment (``embedding.SAME_MOMENT``); the earlier fix (U34)
+  trained the space globally, so a global search is meaningful.
+
+The result is ``(K × PARTNERS, 2)`` dataset rows ``(origin, partner)``: the
+ends of the two subsequences the policy trains on together (U24, U25).
+K and the partner count are the agent's choice (2026-11-05).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import torch
+
+from mcgnn.gct.embedding import SAME_MOMENT
+
+K_ORIGINS, PARTNERS, KMEANS_ITERS = 2000, 16, 25
+
+
+def kmeans_medoids(x: torch.Tensor, k: int, seed: int) -> torch.Tensor:
+    """``(M, F)`` points → ``(k,)`` indices of the instances nearest the K-means centres."""
+    gen = torch.Generator(device=x.device).manual_seed(seed)
+    centres = x[torch.randperm(len(x), generator=gen, device=x.device)[:k]].clone()
+    for _ in range(KMEANS_ITERS):
+        assign = torch.cat(
+            [torch.cdist(x[i : i + 65536], centres).argmin(1) for i in range(0, len(x), 65536)]
+        )
+        sums = torch.zeros_like(centres).index_add_(0, assign, x)
+        counts = torch.bincount(assign, minlength=k).clamp(min=1)[:, None].float()
+        centres = torch.where(counts > 0, sums / counts, centres)
+    medoids = torch.cat([torch.cdist(centres[i : i + 256], x).argmin(1) for i in range(0, k, 256)])
+    return torch.unique(medoids)
+
+
+def mine_pairs(
+    q: torch.Tensor, k: torch.Tensor, episode: torch.Tensor, pos: torch.Tensor, seed: int = 0
+) -> tuple[torch.Tensor, dict[str, Any]]:
+    """``(P, 2)`` instance indices ``(origin, partner)`` and a summary."""
+    origins = kmeans_medoids(torch.cat([q, k], 1), K_ORIGINS, seed)
+    scores = q[origins] @ k.T  # (K, M)
+    same = (episode[None] == episode[origins, None]) & (
+        (pos[None] - pos[origins, None]).abs() <= SAME_MOMENT
+    )
+    scores = scores.masked_fill(same, float("-inf"))
+    top = scores.topk(PARTNERS, dim=1)
+    pairs = torch.stack([origins[:, None].expand(-1, PARTNERS), top.indices], -1).reshape(-1, 2)
+    return pairs, {
+        "origins": len(origins),
+        "pairs": len(pairs),
+        "score_mean": float(top.values.mean()),
+        "distinct_partners": int(torch.unique(top.indices).numel()),
+        "partners_in_other_episode": float(
+            (episode[top.indices] != episode[origins, None]).float().mean()
+        ),
+    }
+
+
+def describe(pairs_idx: np.ndarray, hubs: np.ndarray, traj_unit: np.ndarray) -> dict:
+    """Diagnostics of the mined pairs: shared look hub and trajectory cosine, vs random pairs."""
+    o, p = pairs_idx[:, 0], pairs_idx[:, 1]
+    rng = np.random.default_rng(0)
+    r = rng.integers(0, len(hubs), len(o))
+    look = lambda a, b: float(((hubs[a, 0] == hubs[b, 0]) & (hubs[a, 0] >= 0)).mean())  # noqa: E731
+    cos = lambda a, b: float((traj_unit[a] * traj_unit[b]).sum(1).mean())  # noqa: E731
+    return {
+        "pairs_share_look_hub": look(o, p),
+        "random_share_look_hub": look(o, r),
+        "pairs_traj_cosine": cos(o, p),
+        "random_traj_cosine": cos(o, r),
+    }

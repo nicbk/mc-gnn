@@ -86,3 +86,61 @@ held-out worlds.
 - Limits: 38 minutes of play from VPT itself (with scripted turns), not human
   play; labels are keys and motion only (no "which mob is in view"); one seed of
   K-means; NMI is a crude score.
+
+## The transition test (2026-11-05; `situations/run.py`, `modal_situations.py`)
+
+Run with the user's go-ahead ("build and run the test"). Situations: VPT's
+states averaged over the past 10 ticks, k = 64 / 256 / 1024 clusters. On the
+held-out worlds, two questions: the next situation (rank of the true one among
+all k: MRR, and on transitions **never observed in fitting**), and the next
+situation toward a hindsight goal 2–6 steps later (top-1 / top-5). Arms:
+transition counts, MLP, matrix factorisation and GNN (GraphSAGE over the observed
+transitions) transition models, each followed by shortest paths; a flat
+next-step predictor; a goal-conditioned GNN. **Expectation written before
+running:** the GNN wins only at large k; all tie at k = 64; if the MLP matches
+the GNN at k = 1024 there is no graph case here.
+
+**First run invalid for the learned transition models** (local CPU): with about
+1,200 training transitions they overfitted at once, and early stopping checked
+every 50 steps kept the untrained step-0 parameters (GNN at k = 256 and 1024,
+MLP at 1024). Fixed for every learned arm equally: validation checked every 5
+steps, and an 8-point grid (learning rate 1e-3 / 3e-4, width 32 / 128, weight
+decay 1e-4 / 1e-2) chosen on validation only. Rerun on three L4s, app
+`ap-y0iGqRw9qBvGXwXm4WkR9e`, **$0.48**.
+
+| k (held-out transitions never seen in fitting) | Arm | Next toward goal, top-1 / top-5 | Transitions MRR | Never-seen transitions MRR / top-5 |
+|---|---|---|---|---|
+| 64 (17%) | counts | 0.280 / 0.662 | **0.464** | 0.041 / 0.019 |
+| | mlp | 0.269 / 0.649 | 0.440 | 0.084 / 0.085 |
+| | gnn | 0.269 / 0.635 | 0.435 | 0.085 / 0.085 |
+| | flat | **0.288** / 0.647 | — | — |
+| | gnn_goal | 0.273 / 0.627 | — | — |
+| 256 (44%) | counts | **0.208** / 0.506 | 0.305 | 0.016 / 0.006 |
+| | mlp | 0.187 / 0.507 | **0.316** | **0.117 / 0.190** |
+| | gnn | 0.170 / 0.469 | 0.296 | 0.111 / 0.186 |
+| | flat | 0.202 / **0.512** | — | — |
+| | gnn_goal | 0.168 / 0.439 | — | — |
+| 1024 (73%) | counts | 0.145 / 0.315 | 0.199 | 0.006 / 0.002 |
+| | mlp | 0.133 / 0.363 | **0.227** | **0.122 / 0.194** |
+| | gnn | 0.108 / 0.290 | 0.176 | 0.086 / 0.134 |
+| | flat | **0.147 / 0.364** | — | — |
+| | gnn_goal | 0.089 / 0.248 | — | — |
+
+(Matrix factorisation trails everywhere; full results in
+`outputs/situations/transitions-k*.json`.)
+
+**Verdict against the expectation:** the stopping condition holds. Where
+counting runs out (transitions never seen in fitting), the MLP on VPT's own
+features is the best arm at every k, and at k = 1024 it beats the GNN clearly
+(MRR 0.122 against 0.086); at k = 256 they are level; toward a goal, counts or
+the flat predictor lead at every k and the goal-conditioned GNN trails.
+**There is no graph case in this test.**
+
+**And the test itself is a weak proxy** (the user's critique, 2026-11-05, which
+the agent agrees with): a situation is a coarse, memoryless summary, so "next
+situation from this situation" drops the context that decides behaviour; and
+VPT's unconditioned play mixes many tasks, so the transition frequencies blur
+separate trajectories and measure what VPT tends to do, not what reaches a
+goal. Fixing either (predicting from VPT's full state with memory, or using
+task-labelled segments) removes the part a graph network was meant to do. The
+agent's recommendation: stop the situation-graph line.

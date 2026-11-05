@@ -176,6 +176,22 @@ def data() -> dict[str, Any]:
 # --- Stage A: dataset → graph mining → 6 trainings → 6 evaluations -----------------------
 
 GPU_RES = modal_app.Resources(cpu=8.0, memory_mb=49152, gpu="L4")
+# Modal had no L4 capacity on 2026-11-05 (functions waited to be scheduled): every GPU
+# function here takes the first of these that is free, and is priced at the one it got.
+GPU_FALLBACK = ["L4", "A10G", "L40S"]
+
+
+def _priced(res: modal_app.Resources) -> modal_app.Resources:
+    """``res`` with the GPU this container actually got (for the run record's cost)."""
+    import dataclasses
+
+    import torch
+
+    name = torch.cuda.get_device_name(0)
+    gpu = next((g for g in ("L40S", "A10", "L4") if g in name), res.gpu)
+    return dataclasses.replace(res, gpu=gpu)
+
+
 # Training holds the 145 × 256 int8 tokens of every step in memory (about 17 GB).
 TRAIN_RES = modal_app.Resources(cpu=4.0, memory_mb=32768, gpu="L4")
 # HDBSCAN for the graph stage only; the training image stays the base image, so the
@@ -196,7 +212,7 @@ def _keyed(stage: str, config: Any, module: str, upstream: str) -> tuple[str, Pa
     secrets=[modal_app.hf_secret],
     timeout=60 * 60,  # expected ~10-20 min: reading ~67 GB of tokens and projecting them
     retries=0,
-    gpu=GPU_RES.gpu,
+    gpu=GPU_FALLBACK,
     cpu=GPU_RES.cpu,
     memory=GPU_RES.memory_mb,
 )
@@ -210,7 +226,7 @@ def gct_dataset(grid: str, labels: str) -> dict[str, Any]:
     started, attempts = modal_app._begin_attempt(out)
     summary = prepare(modal_app._result_dir(grid), modal_app._result_dir(labels), out, "cuda")
     return modal_app._finish(
-        key, "gct_dataset", {"labels": labels}, grid, started, summary, GPU_RES, attempts
+        key, "gct_dataset", {"labels": labels}, grid, started, summary, _priced(GPU_RES), attempts
     )
 
 
@@ -219,7 +235,7 @@ def gct_dataset(grid: str, labels: str) -> dict[str, Any]:
     volumes={VOLUME_MOUNT: volume},
     timeout=2 * 3600,  # expected ~40-60 min (trajectory encoder ~20, HDBSCAN ~15, embedding ~10)
     retries=0,
-    gpu=GPU_RES.gpu,
+    gpu=GPU_FALLBACK,
     cpu=GPU_RES.cpu,
     memory=GPU_RES.memory_mb,
 )
@@ -234,14 +250,16 @@ def gct_mine(dataset_key: str) -> dict[str, Any]:
     started, attempts = modal_app._begin_attempt(out)
     data = Dataset(modal_app._result_dir(dataset_key), tokens="none")
     summary = mining.run(data, out, "cuda", log=lambda m: print(m, flush=True))
-    return modal_app._finish(key, "gct_mine", {}, dataset_key, started, summary, GPU_RES, attempts)
+    return modal_app._finish(
+        key, "gct_mine", {}, dataset_key, started, summary, _priced(GPU_RES), attempts
+    )
 
 
 @app.function(
     volumes={VOLUME_MOUNT: volume},
     timeout=2 * 3600,  # expected ~45 min (3,000 updates at 0.8 s)
     retries=0,
-    gpu=TRAIN_RES.gpu,
+    gpu=GPU_FALLBACK,
     cpu=TRAIN_RES.cpu,
     memory=TRAIN_RES.memory_mb,
 )
@@ -283,8 +301,13 @@ def gct_train(
     )
     summary |= {"encoder": "dinov3_vitl", "ticks_per_step": 4}
     return modal_app._finish(
-        key, "gct_train", config, dataset_key, started, summary, TRAIN_RES, attempts
+        key, "gct_train", config, dataset_key, started, summary, _priced(TRAIN_RES), attempts
     )
+
+
+def _evaluate() -> Any:
+    """The base app's evaluation, allowed the same GPU fallback (its record prices an L4)."""
+    return modal_app.evaluate.with_options(gpu=GPU_FALLBACK)
 
 
 def eval_config() -> Any:
@@ -327,7 +350,7 @@ def gct_stage_a(grid: str, labels: str, evaluate: bool = True) -> dict[str, Any]
     if evaluate:
         cfg = eval_config()
         evals = list(
-            modal_app.evaluate.starmap(
+            _evaluate().starmap(
                 [(cfg, t["key"]) for t in trained],
                 kwargs={"script": "mcgnn.gct.evaluate_main"},
             )
@@ -342,7 +365,7 @@ def gct_stage_a(grid: str, labels: str, evaluate: bool = True) -> dict[str, Any]
     volumes={VOLUME_MOUNT: volume},
     timeout=30 * 60,
     retries=0,
-    gpu=GPU_RES.gpu,
+    gpu=GPU_FALLBACK,
     cpu=GPU_RES.cpu,
     memory=GPU_RES.memory_mb,
 )
@@ -392,7 +415,7 @@ def gct_shakeout(episodes: int = 200, train_steps: int = 100) -> dict[str, Any]:
         "mining": summary,
         "train": timings,
         "cost_usd_est": costs.estimate_cost(
-            seconds, GPU_RES.gpu, GPU_RES.cpu, GPU_RES.memory_mb / 1024
+            seconds, _priced(GPU_RES).gpu, GPU_RES.cpu, GPU_RES.memory_mb / 1024
         ),
     }
 
@@ -417,5 +440,5 @@ def gct_smoke(grid: str, labels: str) -> dict[str, Any]:
     mined = gct_mine.remote(data["key"])
     trained = gct_train.remote(data["key"], mined["key"], "graph", 0, 50)
     cfg = replace(eval_config(), trials=1, videos_per_task=1)
-    evaluated = modal_app.evaluate.remote(cfg, trained["key"], script="mcgnn.gct.evaluate_main")
+    evaluated = _evaluate().remote(cfg, trained["key"], script="mcgnn.gct.evaluate_main")
     return {"dataset": data, "mine": mined, "train": trained["summary"], "evaluate": evaluated}

@@ -12,6 +12,8 @@ from __future__ import annotations
 # B200 from Modal's pricing page, 2026-10-14 ($0.001736/s).
 GPU_RATE_PER_S = {
     "L4": 0.000222,
+    "A10": 0.000306,  # modal.com/pricing, read 2026-11-05 (Modal requests it as "A10G")
+    "L40S": 0.000542,  # modal.com/pricing, read 2026-11-05
     "A100-80GB": 0.000694,
     "H100": 0.001097,
     "B200": 0.001736,

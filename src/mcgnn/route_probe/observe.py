@@ -5,6 +5,10 @@ The planner never sees the true move graph. It sees:
 - **every node**, with a perceived block type (wrong with probability
   ``flip``), a perceived height (true height plus Gaussian noise of
   ``height_noise`` blocks), or nothing at all (probability ``unseen``);
+- optionally **patches** of correlated error: ``patch_density`` patches per
+  100 columns, each a disc of radius ``patch_radius`` columns in which every
+  node is seen as one wrong type and every height is off by one shared amount
+  (so averaging over neighbours does not undo it);
 - **every candidate move**: each ordered pair of nodes in 4-adjacent columns,
   possible or not, with the perceived height difference as its feature;
 - **where things are**: each node's column and perceived height relative to the
@@ -36,6 +40,8 @@ class Noise:
     flip: float = 0.2
     height_noise: float = 0.6
     unseen: float = 0.1
+    patch_density: float = 0.0
+    patch_radius: int = 2
 
 
 def observe(world: World, noise: Noise, rng: np.random.Generator) -> Data:
@@ -59,6 +65,16 @@ def observe(world: World, noise: Noise, rng: np.random.Generator) -> Data:
     flip = rng.random(n) < noise.flip
     kind[flip] = rng.integers(0, N_TYPES, int(flip.sum()))
     y_seen = world.y + rng.normal(0.0, noise.height_noise, n)
+    # No draw at all without patches, so the default worlds keep their random stream.
+    n_patches = 0
+    if noise.patch_density:
+        n_patches = int(rng.poisson(noise.patch_density * world.width**2 / 100))
+    for _ in range(n_patches):
+        centre = rng.integers(0, world.width, 2)
+        inside = np.abs(world.col - centre).max(1) <= noise.patch_radius
+        inside[world.target] = False
+        kind[inside] = int(rng.integers(0, N_TYPES))
+        y_seen[inside] += rng.normal(0.0, 1.5)
     unseen = rng.random(n) < noise.unseen
     unseen[world.target] = False  # the target was seen: that is how it is known
     x = np.zeros((n, NODE_FEATURES), dtype=np.float32)

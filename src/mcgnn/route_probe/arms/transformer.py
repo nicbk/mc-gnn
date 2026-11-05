@@ -4,7 +4,10 @@ Each node is a token: its perceived features plus Fourier features of its
 position relative to the target (``(dx, dz, dy)`` in blocks). From positions
 alone a transformer can work out which nodes are neighbours, so it has every
 piece of information the graph arms have; what it lacks is the edges as
-structure. Four layers of global attention; then each candidate move's value is read
+structure. Four layers of global attention (``NodeTransformer``), or one
+shared layer applied ``2 W`` times like the iterated graph arms
+(``LoopedTransformer``: the control that separates the edges from the number of
+rounds); then each candidate move's value is read
 from its two ends' tokens (``MoveReadout``): the moves are the decision to be
 scored, so they are named there, but no attention follows them.
 """
@@ -51,3 +54,24 @@ class NodeTransformer(nn.Module):
         dense, mask = to_dense_batch(tokens, batch.batch)  # (G, T, hidden), (G, T)
         out = self.layers(dense, src_key_padding_mask=~mask)
         return self.readout(out[mask], batch.edge_index, batch.edge_attr)
+
+
+class LoopedTransformer(nn.Module):
+    """The ``transformer_loop`` arm: one shared attention layer applied ``iterations`` times."""
+
+    def __init__(self, hidden: int, heads: int = 4):
+        """``hidden``: the token width."""
+        super().__init__()
+        self.encode = mlp([NODE_FEATURES + 6 * FREQUENCIES, hidden, hidden])
+        self.layer = nn.TransformerEncoderLayer(
+            hidden, heads, 2 * hidden, dropout=0.0, batch_first=True
+        )
+        self.readout = MoveReadout(hidden)
+
+    def forward(self, batch: Batch, iterations: int) -> torch.Tensor:
+        """``(P,)`` predicted trip cost of every candidate move, after ``iterations`` rounds."""
+        tokens = self.encode(torch.cat([batch.x, fourier(batch.pos)], 1))
+        dense, mask = to_dense_batch(tokens, batch.batch)  # (G, T, hidden), (G, T)
+        for _ in range(iterations):
+            dense = self.layer(dense, src_key_padding_mask=~mask)
+        return self.readout(dense[mask], batch.edge_index, batch.edge_attr)

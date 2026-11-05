@@ -16,7 +16,8 @@ read a move's value from its two ends (``move_readout``):
 - ``costs_dijkstra``: the same move-cost network trained on the true move
   costs (labels from the simulator), then an exact Dijkstra (``arms.bellman``).
 - ``transformer``: a transformer over the same nodes with their positions,
-  no edges (``arms.transformer``).
+  no edges (``arms.transformer``); ``transformer_loop``: one shared layer
+  applied ``K`` times, as many rounds as the iterated graph arms.
 - ``vin``: a value-iteration network on a top-down grid, one cell per column
   (``arms.vin``).
 - ``oracle``: the true costs, a ceiling and a check of the rollout.
@@ -27,7 +28,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-ARMS = ("gnn", "bellman", "costs_dijkstra", "transformer", "vin", "oracle")
+ARMS = ("gnn", "bellman", "costs_dijkstra", "transformer", "transformer_loop", "vin", "oracle")
 
 
 def mlp(sizes: list[int]) -> nn.Sequential:
@@ -58,7 +59,7 @@ def build(arm: str, hidden: int = 64) -> nn.Module:
     """A fresh model for ``arm`` (``oracle`` has none: see ``rollout``)."""
     from mcgnn.route_probe.arms.bellman import BellmanFord, MoveCosts
     from mcgnn.route_probe.arms.gnn import IteratedGNN
-    from mcgnn.route_probe.arms.transformer import NodeTransformer
+    from mcgnn.route_probe.arms.transformer import LoopedTransformer, NodeTransformer
     from mcgnn.route_probe.arms.vin import GridVIN
 
     if arm == "gnn":
@@ -69,6 +70,8 @@ def build(arm: str, hidden: int = 64) -> nn.Module:
         return MoveCosts(hidden)
     if arm == "transformer":
         return NodeTransformer(hidden)
+    if arm == "transformer_loop":
+        return LoopedTransformer(hidden)
     if arm == "vin":
         return GridVIN(hidden // 2)
     raise ValueError(f"no model for arm {arm!r}")

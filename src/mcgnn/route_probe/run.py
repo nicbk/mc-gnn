@@ -3,7 +3,7 @@
     python -m mcgnn.route_probe.run --arm gnn --train-size 2000 --seed 0
 
 Writes ``outputs/route_probe/<arm>-n<size>-s<seed>.json`` (with ``-t<steps>``
-and ``-clean`` before the seed when the step budget or the perception noise is
+and ``-clean`` or ``-patchy`` before the seed when the step budget or the perception noise is
 not the default; the config, the
 training time and loss, and the scores per test width) and skips the run if
 that file already exists. Runs on one CPU thread, so several runs can share a
@@ -29,7 +29,12 @@ TEST_WIDTHS = (12, 20, 32)
 DEFAULT_STEPS = 2000  # a run with another budget gets "-t<steps>" in its file name
 # Perception: the default noise, or none at all (isolates planning from denoising);
 # a run without the default gets "-<name>" in its file name.
-NOISES = {"default": Noise(), "clean": Noise(flip=0.0, height_noise=0.0, unseen=0.0)}
+NOISES = {
+    "default": Noise(),
+    "clean": Noise(flip=0.0, height_noise=0.0, unseen=0.0),
+    # Correlated error: regions seen wrong as a whole, plus milder independent noise.
+    "patchy": Noise(flip=0.05, height_noise=0.3, unseen=0.1, patch_density=1.5),
+}
 
 
 def main() -> None:

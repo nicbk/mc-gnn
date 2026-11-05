@@ -23,7 +23,11 @@ configs, repositories), 2026-11-04. Parent: [index.md](./index.md).
   ResNet. **Memory:** "Transformer-XL-style" relative attention over keys and
   values from earlier chunks of the same video, causally masked (App. E.1).
 - **Released `.model` configs** (read with pickletools): 4 transformer layers,
-  `clipped_causal` masking, `attention_memory_size: 256`, `timesteps: 128`;
+  `clipped_causal` masking, `attention_memory_size: 256`, `timesteps: 128`.
+  **Context: 128 frames, 6.4 s at 20 Hz**: `lib/masked_attention.py` sets
+  `maxlen = memory_size - timesteps` (256 − 128), and Jucys et al. 2024
+  (arXiv 2407.12161) state the same (an agent's earlier "about 12.8 s",
+  read from the memory size alone, was wrong, 2026-11-05);
   hidden size 1024 / 2048 / 3072 for 1x / 2x / 3x. 2x is 248M parameters
   (STEVE-1 §4.4, JARVIS-VLA Table 1). App. E.1's stated sizes match none of
   the released configs (unexplained).

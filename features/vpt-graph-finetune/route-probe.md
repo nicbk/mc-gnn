@@ -79,6 +79,7 @@ noise; mean over seeds, range in brackets.
 | costs_dijkstra | 2000 | 3 | 0.69 (0.66–0.71) | 0.51 (0.49–0.53) | 0.35 (0.33–0.38) |
 | gnn (generic) | 200 | 1 | 0.75 | 0.00 | 0.00 |
 | gnn (generic) | 2000 | 1 | 0.68 | 0.00 | 0.00 |
+| gnn (generic), random rounds in training | 200 | 1 | 0.65 | 0.33 | 0.15 |
 | transformer | 200 | 3 | 0.23 (0.19–0.26) | 0.09 (0.08–0.11) | 0.00 (0.00–0.01) |
 | transformer | 2000 | 3 | 0.28 (0.25–0.34) | 0.10 (0.08–0.14) | 0.01 (0.00–0.02) |
 | transformer, 3× steps | 2000 | 1 | 0.33 | 0.16 | 0.00 |
@@ -114,7 +115,9 @@ Other conditions (seed 0, 2,000 worlds, success at W 12 / 20 / 32):
    network is the best at the training width (next-step 0.90) but collapses on
    wider maps (success 0.00; next-step 0.47 at W 32): it was trained with 24
    rounds and is run with 40–64 (the known weakness of untied iteration
-   counts). `bellman` and `costs_dijkstra` keep next-step 0.87 at 2.7× the
+   counts). Trained with a random number of rounds (`W` to `3 W` per batch),
+   it holds much better (next-step 0.87 / 0.87 / 0.80; success 0.65 / 0.33 /
+   0.15), still below `bellman`. `bellman` and `costs_dijkstra` keep next-step 0.87 at 2.7× the
    training width; their success falls with width only because longer routes
    have more decisions to get wrong.
 4. **Learned planning versus a classical one: a modest, consistent edge.**

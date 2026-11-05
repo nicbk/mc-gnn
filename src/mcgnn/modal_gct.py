@@ -174,7 +174,9 @@ def data() -> dict[str, Any]:
 GPU_RES = modal_app.Resources(cpu=8.0, memory_mb=49152, gpu="L4")
 # HDBSCAN for the graph stage only; the training image stays the base image, so the
 # evaluation's library check against the training record passes.
-mining_image = modal_app.image.pip_install("hdbscan==0.8.44")
+mining_image = modal_app.base_image.pip_install("hdbscan==0.8.44").add_local_python_source(
+    "mcgnn", ignore=modal_app.package_ignore
+)
 SEEDS = (0, 1, 2)
 
 

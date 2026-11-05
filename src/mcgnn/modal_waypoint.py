@@ -110,10 +110,15 @@ FOLLOWER_DIR = "waypoint/follower-v1"
     retries=0,
     scaledown_window=2,
 )
-def train_follower(steps: int = 1500, tag: str = "") -> dict[str, Any]:
+def train_follower(
+    steps: int = 1500,
+    tag: str = "",
+    data: str = ROLLOUTS_DIR,
+    weights: str = "rl-from-foundation-2x",
+) -> dict[str, Any]:
     """Fit the waypoint follower and run its offline gate (``waypoint.train_follower``).
 
-    Reads ``waypoint/rollouts-v1/``; writes ``waypoint/follower-v1<tag>/``
+    Reads ``data`` (a rollouts folder on the Volume); writes ``waypoint/follower-v1<tag>/``
     (``result.json``, ``follower.pt``). Estimated (2026-11-05, unmeasured): an L4
     for 15–25 minutes at 1,500 steps, about $0.3–0.5.
     """
@@ -123,9 +128,8 @@ def train_follower(steps: int = 1500, tag: str = "") -> dict[str, Any]:
 
     started = time.time()
     out = modal_app.VOLUME_ROOT / (FOLLOWER_DIR + tag)
-    result = run(
-        modal_app.VOLUME_ROOT / ROLLOUTS_DIR, out, Path("/tmp/vpt"), FollowerConfig(steps=steps)
-    )
+    cfg = FollowerConfig(steps=steps, weights=weights)
+    result = run(modal_app.VOLUME_ROOT / data, out, Path("/tmp/vpt"), cfg)
     result["cost_usd_est"] = costs.estimate_cost(
         time.time() - started, FOLLOWER_RES.gpu, FOLLOWER_RES.cpu, FOLLOWER_RES.memory_mb / 1024
     )
@@ -135,6 +139,11 @@ def train_follower(steps: int = 1500, tag: str = "") -> dict[str, Any]:
 
 
 @app.local_entrypoint()
-def follower(steps: int = 1500, tag: str = "") -> None:
+def follower(
+    steps: int = 1500,
+    tag: str = "",
+    data: str = ROLLOUTS_DIR,
+    weights: str = "rl-from-foundation-2x",
+) -> None:
     """Train the follower once and print its result."""
-    print(json.dumps(train_follower.remote(steps, tag), indent=2))
+    print(json.dumps(train_follower.remote(steps, tag, data, weights), indent=2))

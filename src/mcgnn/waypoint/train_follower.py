@@ -9,7 +9,8 @@ when following a planner. Ticks with no later goal tick in the episode are
 left out of the loss. A whole chunk's goal is dropped (all zeros) with
 probability ``GOAL_DROP`` (classifier-free guidance, decision 20).
 
-**Model**: ``follower.make_follower`` on VPT (``rl-from-foundation-2x``);
+**Model**: ``follower.make_follower`` on VPT (``FollowerConfig.weights``: the
+decided ``rl-from-foundation-2x``, or another 2x checkpoint);
 the loss is VPT's own negative log-likelihood of the action it took (both
 heads, as VPT's behavioural cloning). Only LoRA and the goal injection train.
 
@@ -52,6 +53,7 @@ class FollowerConfig:
     rank: int = 8
     validation_seeds: tuple[int, ...] = (14, 15)
     seed: int = 0
+    weights: str = "rl-from-foundation-2x"
 
 
 def load(folder: Path) -> dict[int, dict[str, np.ndarray]]:
@@ -104,14 +106,27 @@ def nll(policy, injection, chunks: dict[str, np.ndarray], goal: np.ndarray, devi
     """Mean negative log-likelihood of the recorded actions over the masked ticks."""
     injection.goal = torch.from_numpy(goal).to(device)
     frames = torch.from_numpy(chunks["frames"]).to(device)
-    latents, _ = policy({"image": frames}, None)
+    logits = _pi_logits(policy, frames)
     actions = {
         "buttons": torch.from_numpy(chunks["buttons"]).to(device)[..., None],
         "camera": torch.from_numpy(chunks["camera"]).to(device)[..., None],
     }
-    logp = policy.pi_head.logprob(actions, latents["pi_logits"])  # (B, T)
+    logp = policy.pi_head.logprob(actions, logits)  # (B, T)
     mask = torch.from_numpy(chunks["mask"]).to(device)
     return -(logp * mask).sum() / mask.sum().clamp(min=1)
+
+
+def _pi_logits(policy, frames: torch.Tensor) -> dict[str, torch.Tensor]:
+    """VPT's action logits for ``(B, T, 128, 128, 3)`` frames, from an empty memory.
+
+    The same steps as MineStudio's ``VPTPolicy.forward``, called directly: that
+    method catches every exception to open a debugger, which hides the error.
+    """
+    b, t = frames.shape[:2]
+    first = torch.zeros(b, t, dtype=torch.bool, device=frames.device)
+    state = policy.initial_state(b)
+    (pi_h, _), _ = policy.net({"image": frames}, state, context={"first": first})
+    return policy.pi_head(pi_h)
 
 
 def run(folder: Path, out: Path, cache: Path, cfg: FollowerConfig) -> dict[str, Any]:
@@ -125,9 +140,10 @@ def run(folder: Path, out: Path, cache: Path, cfg: FollowerConfig) -> dict[str, 
     episodes = load(folder)
     val = [s for s in cfg.validation_seeds if s in episodes]
     train = [s for s in episodes if s not in val]
-    model_path, weights_path = fetch_vpt(cache)
-    policy = load_vpt_policy(str(model_path), str(weights_path)).to(device)
+    model_path, weights_path = fetch_vpt(cache, cfg.weights)
+    policy = load_vpt_policy(str(model_path), str(weights_path))
     injection, replaced = make_follower(policy, cfg.rank)
+    policy.to(device)  # after the LoRA layers are added, so they move too
     injection.to(device)
     params = [
         p for p in list(policy.parameters()) + list(injection.parameters()) if p.requires_grad
@@ -167,6 +183,7 @@ def run(folder: Path, out: Path, cache: Path, cfg: FollowerConfig) -> dict[str, 
         }
     result = {
         "config": asdict(cfg),
+        "data": str(folder),
         "train_seeds": train,
         "validation_seeds": val,
         "lora_layers": replaced,

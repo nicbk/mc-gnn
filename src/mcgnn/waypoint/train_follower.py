@@ -16,8 +16,10 @@ heads, as VPT's behavioural cloning). Only LoRA and the goal injection train.
 
 **The gate, offline** (validation episodes, held out by seed): the loss with
 the true goal, with a goal taken from another chunk (shuffled), and with no
-goal. A follower that uses its goal has true < shuffled and true < none; the
-script reports the three and whether that holds. Nothing online is run here.
+goal. A follower that uses its goal beats both by at least ``GATE_MARGIN``
+nats (fixed 2026-11-05 before the first full run: a 5-step shakeout already
+showed "true < shuffled" by 0.001, noise); the script reports the three and
+whether that holds. Nothing online is run here.
 
 Shapes: frames ``(B, CHUNK, 128, 128, 3)`` uint8; goal ``(B, CHUNK, 7)``;
 actions ``(B, CHUNK, 1)`` int64 per head.
@@ -41,6 +43,7 @@ from mcgnn.waypoint.rollouts import fetch_vpt
 CHUNK = 64
 GAP = (20, 100)  # ticks between packed goals: 1 to 5 seconds
 GOAL_DROP = 0.1
+GATE_MARGIN = 0.05  # nats per tick the true goal must beat a shuffled goal and no goal by
 
 
 @dataclass(frozen=True)
@@ -191,7 +194,9 @@ def run(folder: Path, out: Path, cache: Path, cfg: FollowerConfig) -> dict[str, 
         "loss_first_50": float(np.mean(losses[:50])),
         "loss_last_50": float(np.mean(losses[-50:])),
         "validation_nll": scores,
-        "uses_goal": scores["true_goal"] < min(scores["shuffled_goal"], scores["no_goal"]),
+        "gate_margin": GATE_MARGIN,
+        "uses_goal": scores["true_goal"] + GATE_MARGIN
+        <= min(scores["shuffled_goal"], scores["no_goal"]),
         "seconds": time.time() - began,
     }
     out.mkdir(parents=True, exist_ok=True)

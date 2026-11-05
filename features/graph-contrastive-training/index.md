@@ -219,3 +219,28 @@ See the open items of section 4 that the second round left: the HDBSCAN counts a
 3. Then the remaining items of section 4, in the order building needs them:
    data → trajectory encoder → graph and its embedding → pair sampling → policy
    and baseline → evaluation.
+
+## 7. Stage A as built (2026-11-05)
+
+Code: `src/mcgnn/gct/` (one module per step; the package docstring lists them),
+`src/mcgnn/stages/grid_extract.py`, `src/mcgnn/features/grid.py`,
+`src/mcgnn/modal_gct.py` (entry points `data`, `stage_a`, `shakeout`). Tests:
+`tests/test_gct_data.py`, `tests/test_gct_pipeline.py` (end to end on
+synthetic data, CPU). The evaluation runs `mcgnn.stages.evaluate` unchanged
+through `gct/evaluate_main.py` (memory agent and mining task added at import,
+so earlier evaluations keep their keys).
+
+**The agent's choices while building (not decided by the user; review):**
+
+| Where | Choice |
+|---|---|
+| Data (U37) | 1,500 windows of 60 s in 9 groups, about 500 per family (`gct/data_config.py`); every step's goal is its window's event, as a task sentence embedded with Qwen3-Embedding |
+| Storage (U47) | the 145 vision tokens are projected from 1024 to their top 256 principal components (fitted on training tokens) and requantised, so a training batch gathers 4× fewer bytes; the same projection runs live |
+| Clustering (U29, U30, U45) | HDBSCAN on 16 PCA dims of the CLS and of the action embedding, fitted on 50k instances, `min_cluster_size` 100 (look) and 200 (action); goal texts clustered directly (`min_cluster_size` 2); membership threshold 0.95 |
+| Walks (U12, U31, U44) | p = q = 4, length 20; each of an instance's time neighbours and hubs is one channel, picked uniformly (A1); bias by rejection sampling |
+| Node embedding (U13-U16, U34, U43) | MLP 2,200 → 512 → 512, q and k of 128; InfoNCE at τ = 0.1 over [walk positive, walk hard negative, other anchors' positives]; candidates exclude the anchor's own episode within ±10 steps (2 s); 3,000 steps of 512 anchors |
+| Trajectory encoder (U8-U11, U41) | 2 layers, width 256, bottleneck 64; 25 past memories; trained on whole episodes, truncated backpropagation every 50 steps, 20 epochs |
+| Pairs (U17, U18) | K = 2,000 K-means medoids over [q, k]; 16 partners each, global top q·k, excluding the origin's own moment |
+| Policy (U21, U38) | 4 layers, width 256, memory 256; grid-distance attention bias (Manhattan 0-4, 5+) per head |
+| Training (U24-U26, U40, A2) | subsequences of 50 steps (10 s), batch 32, 8,000 updates, AdamW 3e-4 with warm-up and cosine; loss ramp 0.5 → 1; memory loss 0.1 · relu(cos); graph arm: 8 pairs + 16 uniform per batch, importance weights with β = 0.5; final weights kept (U39) |
+| Evaluation (U46) | crafting table (400 ticks), kill sheep (300), mine iron ore (500; setup from MineStudio's `mine_iron_ore.yaml`); 30 trials each, each trial its own world, the same 90 worlds and seeds for every policy; 6 videos per task; temperature 1 |

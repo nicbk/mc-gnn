@@ -24,6 +24,7 @@ import torch
 from mcgnn.gct.embedding import SAME_MOMENT
 
 K_ORIGINS, PARTNERS, KMEANS_ITERS = 2000, 16, 25
+CANDIDATES, PARTNER_CAP = 64, 2  # each instance is a partner at most twice
 
 
 def kmeans_medoids(x: torch.Tensor, k: int, seed: int) -> torch.Tensor:
@@ -51,17 +52,42 @@ def mine_pairs(
         (pos[None] - pos[origins, None]).abs() <= SAME_MOMENT
     )
     scores = scores.masked_fill(same, float("-inf"))
-    top = scores.topk(PARTNERS, dim=1)
-    pairs = torch.stack([origins[:, None].expand(-1, PARTNERS), top.indices], -1).reshape(-1, 2)
+    top = scores.topk(CANDIDATES, dim=1)
+    chosen = torch.as_tensor(_capped(top.indices.cpu().numpy(), top.values.cpu().numpy()))
+    chosen = chosen.to(q.device)
+    keep = chosen >= 0
+    owner = origins[:, None].expand(-1, PARTNERS)[keep]
+    partner = chosen[keep]
+    pairs = torch.stack([owner, partner], -1)
     return pairs, {
         "origins": len(origins),
         "pairs": len(pairs),
-        "score_mean": float(top.values.mean()),
-        "distinct_partners": int(torch.unique(top.indices).numel()),
-        "partners_in_other_episode": float(
-            (episode[top.indices] != episode[origins, None]).float().mean()
-        ),
+        "score_mean": float((q[owner] * k[partner]).sum(-1).mean()),
+        "distinct_partners": int(torch.unique(partner).numel()),
+        "distinct_partners_without_cap": int(torch.unique(top.indices[:, :PARTNERS]).numel()),
+        "partners_in_other_episode": float((episode[partner] != episode[owner]).float().mean()),
     }
+
+
+def _capped(candidates: np.ndarray, scores: np.ndarray) -> np.ndarray:
+    """``(K, PARTNERS)`` partners from ``(K, CANDIDATES)`` ranked candidates (-1: none left).
+
+    Each instance is a partner at most ``PARTNER_CAP`` times. Inner-product
+    search returns the same few instances for many origins (the shakeout of
+    2026-11-05: 350 distinct partners in 31,456 pairs); the cap keeps the
+    pairs spread over the data (U17's intent). Greedy, best scores first.
+    """
+    out = np.full((len(candidates), PARTNERS), -1, dtype=np.int64)
+    filled = np.zeros(len(candidates), dtype=np.int64)
+    used: dict[int, int] = {}
+    for flat in np.argsort(-scores, axis=None, kind="stable"):
+        o, r = divmod(int(flat), candidates.shape[1])
+        c = int(candidates[o, r])
+        if filled[o] < PARTNERS and used.get(c, 0) < PARTNER_CAP and np.isfinite(scores[o, r]):
+            out[o, filled[o]] = c
+            filled[o] += 1
+            used[c] = used.get(c, 0) + 1
+    return out
 
 
 def describe(pairs_idx: np.ndarray, hubs: np.ndarray, traj_unit: np.ndarray) -> dict:

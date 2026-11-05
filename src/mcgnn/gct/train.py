@@ -45,7 +45,7 @@ from mcgnn.gct.policy import HISTORY, MemoryPolicy, PolicyConfig
 if TYPE_CHECKING:
     from mcgnn.gct.dataset import Dataset
 
-LENGTH, BATCH, STEPS = 50, 32, 8000
+LENGTH, BATCH, STEPS = 50, 32, 3000  # 0.8 s per update on an L4 (2026-11-05 shakeout)
 LR, WARMUP, MIN_LR_FRACTION = 3e-4, 200, 0.1
 RAMP_START = 0.5
 MEMORY_WEIGHT, BETA = 0.1, 0.5

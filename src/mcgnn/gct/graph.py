@@ -15,7 +15,7 @@ Edges:
 
 Clustering runs on PCA projections (``PCA_DIMS``, fitted on the training
 instances) and is fitted on a subsample (``FIT_SAMPLE``); every instance's
-memberships are then predicted (``hdbscan.membership_vector``). The cluster
+memberships are then predicted (``soft_clusters``). The cluster
 counts follow from ``MIN_CLUSTER`` (the user's 128 / 32 / 32 "were just
 guesses", U45); the agent's starting values (2026-11-05). The goal texts are
 few (one per event), so they are clustered directly, each instance taking its
@@ -63,25 +63,54 @@ def _pca(x: np.ndarray, dims: int) -> np.ndarray:
     return (x @ vt[:dims].T).astype(np.float64)
 
 
-def soft_clusters(x: np.ndarray, min_cluster: int, rng: np.random.Generator) -> np.ndarray:
-    """``(N, F)`` points → ``(N,)`` cluster id where membership ≥ ``THRESHOLD``, else -1."""
+def soft_clusters(
+    fit_points: np.ndarray, predict: np.ndarray, min_cluster: int, rng: np.random.Generator
+) -> np.ndarray:
+    """HDBSCAN fitted on ``fit_points`` (subsampled to ``FIT_SAMPLE``); ``(len(predict),)`` ids.
+
+    A point joins its cluster when HDBSCAN does not call it noise
+    (``approximate_predict``) and its soft membership in that cluster, **given
+    that it is in some cluster**, is at least ``THRESHOLD``. HDBSCAN's raw
+    membership vectors do not sum to 1 (the rest is the chance of being noise)
+    and spread over all clusters: on 6 perfectly separated synthetic clusters
+    only 8% of points reached 0.95 raw, 99% after dividing by the row sum
+    (agent's check, 2026-11-05; recorded as U48 in
+    features/graph-contrastive-training). Others get -1.
+    """
     import hdbscan
 
-    fit = x if len(x) <= FIT_SAMPLE else x[rng.choice(len(x), FIT_SAMPLE, replace=False)]
+    fit = fit_points
+    if len(fit) > FIT_SAMPLE:
+        fit = fit[rng.choice(len(fit), FIT_SAMPLE, replace=False)]
     model = hdbscan.HDBSCAN(
         min_cluster_size=min_cluster,
         min_samples=min(min_cluster, 10),
         prediction_data=True,
         core_dist_n_jobs=-1,
     ).fit(fit)
+    out = np.full(len(predict), -1, dtype=np.int64)
     if model.labels_.max() < 0:
-        return np.full(len(x), -1, dtype=np.int64)
-    out = np.full(len(x), -1, dtype=np.int64)
-    for i in range(0, len(x), 20000):
-        m = np.atleast_2d(hdbscan.membership_vector(model, x[i : i + 20000]))
-        best = m.argmax(1)
-        out[i : i + 20000] = np.where(m.max(1) >= THRESHOLD, best, -1)
+        return out
+    for i in range(0, len(predict), 20000):
+        chunk = predict[i : i + 20000]
+        labels, _ = hdbscan.approximate_predict(model, chunk)
+        m = np.atleast_2d(hdbscan.membership_vector(model, chunk))
+        given_in_a_cluster = m / m.sum(1, keepdims=True).clip(min=1e-12)
+        confident = (labels >= 0) & (given_in_a_cluster.max(1) >= THRESHOLD)
+        out[i : i + 20000] = np.where(confident, given_in_a_cluster.argmax(1), -1)
     return out
+
+
+def _goal_hubs(goals: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """``(G,)`` hub index per distinct goal text.
+
+    HDBSCAN-soft over the goal texts; every goal it calls noise is its own hub
+    (identical texts are as similar as texts can be).
+    """
+    ids = soft_clusters(goals, goals, MIN_CLUSTER["goal"], rng)
+    alone = np.flatnonzero(ids < 0)
+    ids[alone] = ids.max(initial=-1) + 1 + np.arange(len(alone))
+    return ids
 
 
 def build(
@@ -96,18 +125,14 @@ def build(
     """The graph over the training rows; returns it and a summary of the clusters."""
     rng = np.random.default_rng([seed, 2])
     rows = np.flatnonzero(~is_val)
+    look = _pca(np.asarray(cls[rows], dtype=np.float32), PCA_DIMS["look"])
+    action = _pca(action_emb[rows], PCA_DIMS["action"])
+    # Goals: the distinct goal texts are clustered (one point each).
+    goals = _pca(goal_vectors.astype(np.float32), min(PCA_DIMS["look"], len(goal_vectors)))
     assigned = {
-        "look": soft_clusters(
-            _pca(np.asarray(cls[rows], dtype=np.float32), PCA_DIMS["look"]),
-            MIN_CLUSTER["look"],
-            rng,
-        ),
-        "action": soft_clusters(
-            _pca(action_emb[rows], PCA_DIMS["action"]), MIN_CLUSTER["action"], rng
-        ),
-        "goal": soft_clusters(goal_vectors.astype(np.float64), MIN_CLUSTER["goal"], rng)[
-            goal[rows]
-        ],
+        "look": soft_clusters(look, look, MIN_CLUSTER["look"], rng),
+        "action": soft_clusters(action, action, MIN_CLUSTER["action"], rng),
+        "goal": _goal_hubs(goals, rng)[goal[rows]],
     }
     hubs = np.full((len(rows), 3), -1, dtype=np.int64)
     hub_type, offset = [], 0

@@ -31,13 +31,13 @@ hindsight goal, as in STEVE-1's relabelling); no other labelling.
 from __future__ import annotations
 
 import json
+import shutil
+import tempfile
 import time
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import numpy as np
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 PCA_DIM = 256
 PCA_FIT_TOKENS = 200_000  # training tokens sampled to fit the projection
@@ -159,7 +159,10 @@ def prepare(grid_dir: Path, labels_dir: Path, out: Path, device: str) -> dict[st
     np.savez(out / "pca.npz", mean=mean.cpu().numpy(), basis=basis.cpu().numpy())
 
     # Project every step, and keep the raw CLS.
-    tokens = np.lib.format.open_memmap(out / "tokens.npy", "w+", np.int8, (n, 145, PCA_DIM))
+    # Built on the container's local disk, then moved to ``out`` whole: the Volume serves
+    # large sequential files well and random writes poorly.
+    local = Path(tempfile.mkdtemp()) / "tokens.npy"
+    tokens = np.lib.format.open_memmap(local, "w+", np.int8, (n, 145, PCA_DIM))
     token_scales = np.zeros((n, 145), dtype=np.float16)
     cls = np.zeros((n, grids[0].shape[-1]), dtype=np.float16)
     for s, (g, sc) in enumerate(zip(grids, scales, strict=False)):
@@ -174,6 +177,8 @@ def prepare(grid_dir: Path, labels_dir: Path, out: Path, device: str) -> dict[st
             token_scales[rows] = qs.cpu().numpy()
             cls[rows] = raw[:, 0].cpu().numpy().astype(np.float16)
     tokens.flush()
+    del tokens
+    shutil.move(str(local), out / "tokens.npy")
     np.save(out / "token_scales.npy", token_scales)
     np.save(out / "cls.npy", cls)
     by_event: dict[str, int] = {}

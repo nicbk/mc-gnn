@@ -52,7 +52,7 @@ def run(
     device: str,
     seed: int = 0,
     log=print,
-    trajectory_epochs: int = 20,
+    trajectory_epochs: int = 8,
     embedding_steps: int = 3000,
 ) -> dict[str, Any]:
     """The whole graph stage (module docstring)."""

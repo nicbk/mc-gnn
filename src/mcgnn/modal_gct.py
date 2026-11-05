@@ -172,6 +172,8 @@ def data() -> dict[str, Any]:
 # --- Stage A: dataset → graph mining → 6 trainings → 6 evaluations -----------------------
 
 GPU_RES = modal_app.Resources(cpu=8.0, memory_mb=49152, gpu="L4")
+# Training holds the 145 × 256 int8 tokens of every step in memory (about 17 GB).
+TRAIN_RES = modal_app.Resources(cpu=4.0, memory_mb=32768, gpu="L4")
 # HDBSCAN for the graph stage only; the training image stays the base image, so the
 # evaluation's library check against the training record passes.
 mining_image = modal_app.base_image.pip_install("hdbscan==0.8.44").add_local_python_source(
@@ -233,11 +235,11 @@ def mine(dataset_key: str) -> dict[str, Any]:
 
 @app.function(
     volumes={VOLUME_MOUNT: volume},
-    timeout=2 * 3600,  # expected ~30-45 min (8,000 updates)
+    timeout=2 * 3600,  # expected ~45 min (3,000 updates at 0.8 s)
     retries=0,
-    gpu=GPU_RES.gpu,
-    cpu=GPU_RES.cpu,
-    memory=GPU_RES.memory_mb,
+    gpu=TRAIN_RES.gpu,
+    cpu=TRAIN_RES.cpu,
+    memory=TRAIN_RES.memory_mb,
 )
 def train(dataset_key: str, mine_key: str, arm: str, seed: int) -> dict[str, Any]:
     """One arm, one seed (``gct.train``); writes ``policy.pt`` for the evaluation."""
@@ -269,7 +271,7 @@ def train(dataset_key: str, mine_key: str, arm: str, seed: int) -> dict[str, Any
     )
     summary |= {"encoder": "dinov3_vitl", "ticks_per_step": 4}
     return modal_app._finish(
-        key, "gct_train", config, dataset_key, started, summary, GPU_RES, attempts
+        key, "gct_train", config, dataset_key, started, summary, TRAIN_RES, attempts
     )
 
 

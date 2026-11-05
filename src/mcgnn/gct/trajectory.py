@@ -184,7 +184,7 @@ def run_episodes(
 
 
 def fit_and_embed(
-    data: Dataset, device: str, epochs: int = 30, batch: int = 64, seed: int = 0, log=print
+    data: Dataset, device: str, epochs: int = 8, batch: int = 128, seed: int = 0, log=print
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Train on the training episodes, then embed every step; ``(N, 64)`` float32 and a summary."""
     torch.manual_seed(seed)
@@ -219,6 +219,7 @@ def fit_and_embed(
                 "val": float(np.mean(val_loss)) if val_loss else None,
             }
         )
+        curve[-1]["seconds"] = round(time.time() - started, 1)
         log(f"trajectory epoch {epoch}: {curve[-1]}")
     out = np.zeros((len(data), BOTTLENECK), dtype=np.float32)
     model.eval()

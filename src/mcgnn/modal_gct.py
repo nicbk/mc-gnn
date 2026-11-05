@@ -241,15 +241,19 @@ def mine(dataset_key: str) -> dict[str, Any]:
     cpu=TRAIN_RES.cpu,
     memory=TRAIN_RES.memory_mb,
 )
-def train(dataset_key: str, mine_key: str, arm: str, seed: int) -> dict[str, Any]:
-    """One arm, one seed (``gct.train``); writes ``policy.pt`` for the evaluation."""
+def train(dataset_key: str, mine_key: str, arm: str, seed: int, steps: int = 0) -> dict[str, Any]:
+    """One arm, one seed (``gct.train``); writes ``policy.pt`` for the evaluation.
+
+    ``steps``: 0 for ``gct.train.STEPS``; fewer only for the evaluation's smoke test.
+    """
     import numpy as np
     import torch
 
     from mcgnn.gct import train as stage
     from mcgnn.gct.dataset import Dataset
 
-    config = {"arm": arm, "seed": seed, "steps": stage.STEPS, "mine": mine_key}
+    steps = steps or stage.STEPS
+    config = {"arm": arm, "seed": seed, "steps": steps, "mine": mine_key}
     key, out = _keyed("gct_train", config, "mcgnn.gct.train", dataset_key)
     if (existing := runs.read_record(out)) is not None:
         return existing
@@ -257,7 +261,9 @@ def train(dataset_key: str, mine_key: str, arm: str, seed: int) -> dict[str, Any
     root = modal_app._result_dir(dataset_key)
     data = Dataset(root, tokens="memory")
     pairs = np.load(modal_app._result_dir(mine_key) / "pairs.npy") if arm == "graph" else None
-    policy, summary = stage.run(data, arm, pairs, seed, "cuda", log=lambda m: print(m, flush=True))
+    policy, summary = stage.run(
+        data, arm, pairs, seed, "cuda", steps=steps, log=lambda m: print(m, flush=True)
+    )
     pca = np.load(root / "pca.npz")
     torch.save(
         {
@@ -383,3 +389,27 @@ def shakeout(episodes: int = 200, train_steps: int = 100) -> dict[str, Any]:
             seconds, GPU_RES.gpu, GPU_RES.cpu, GPU_RES.memory_mb / 1024
         ),
     }
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: volume},
+    timeout=3 * 3600,
+    retries=0,
+    cpu=COORD_RES.cpu,
+    memory=COORD_RES.memory_mb,
+    nonpreemptible=COORD_RES.nonpreemptible,
+)
+def smoke(grid: str, labels: str) -> dict[str, Any]:
+    """The live path in the real simulator, before the 6 full runs.
+
+    Dataset and mining (cached, so ``stage_a`` reuses them), then a 50-update
+    policy played for one trial of each task.
+    """
+    from dataclasses import replace
+
+    data = dataset.remote(grid, labels)
+    mined = mine.remote(data["key"])
+    trained = train.remote(data["key"], mined["key"], "graph", 0, 50)
+    cfg = replace(eval_config(), trials=1, videos_per_task=1)
+    evaluated = modal_app.evaluate.remote(cfg, trained["key"], script="mcgnn.gct.evaluate_main")
+    return {"dataset": data, "mine": mined, "train": trained["summary"], "evaluate": evaluated}

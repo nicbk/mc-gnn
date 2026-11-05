@@ -66,8 +66,8 @@ def _summary(hits1, hits5, novel) -> dict[str, float]:
     return out
 
 
-def run_k(episodes: list[dict], k: int) -> dict:
-    """The whole test at one ``k`` (module docstring)."""
+def run_k(episodes: list[dict], k: int, device: str = "cpu") -> dict:
+    """The whole test at one ``k`` (module docstring); ``device``: where the learned arms train."""
     began = time.time()
     rng = np.random.default_rng([SEED, k])
     graph = build(episodes, k, WINDOW, rng)
@@ -100,24 +100,44 @@ def run_k(episodes: list[dict], k: int) -> dict:
     counts_cost = costs_from_counts(graph.counts)
     noise = rng.random(counts_cost.shape) * 1e-6  # break ties among unseen transitions at random
     planner("counts", counts_cost, np.where(np.isfinite(counts_cost), counts_cost, 1e3) + noise)
+    tuning: dict = {}
     for kind in ("mlp", "mf", "gnn"):
-        model = fit_transitions(kind, graph.features, graph.train_counts, val_counts, SEED)
+        model, tuning[kind] = fit_transitions(
+            kind, graph.features, graph.train_counts, val_counts, SEED, device
+        )
         with torch.no_grad():
-            cost = -model.log_probs().numpy().astype(np.float64)
+            cost = -model.log_probs().cpu().numpy().astype(np.float64)
         planner(kind, cost, cost)
     train_samples, val_samples = hindsight(graph.train), hindsight(graph.val)
     for kind in ("flat", "gnn_goal"):
-        model = fit_next_hop(
-            kind, graph.features, graph.train_counts, train_samples, val_samples, SEED
+        model, tuning[kind] = fit_next_hop(
+            kind, graph.features, graph.train_counts, train_samples, val_samples, SEED, device
         )
         with torch.no_grad():
             hop = np.concatenate([
-                -model(torch.from_numpy(s[i : i + 256]), torch.from_numpy(g[i : i + 256])).numpy()
+                -model(torch.from_numpy(s[i : i + 256]).to(device),
+                       torch.from_numpy(g[i : i + 256]).to(device)).cpu().numpy()
                 for i in range(0, len(s), 256)
             ])  # fmt: skip
         result["arms"][kind] = {"next_step": _summary(*_hits(hop, nxt), novel_hop)}
+    result["tuning"] = tuning
     result["seconds"] = time.time() - began
     return result
+
+
+def print_table(result: dict) -> None:
+    """The arms' scores at one ``k``, as a plain table."""
+    print(f"\nk={result['k']}: {result['held_transitions']} held-out transitions, "
+          f"{result['held_transitions_unseen_in_fitting']:.0%} never seen in fitting "
+          f"({result['seconds'] / 60:.1f} min)")  # fmt: skip
+    print("arm       next top1  top5 | novel top1  top5 | transitions MRR top5 | novel MRR top5")
+    for name, arm in result["arms"].items():
+        n = arm["next_step"]
+        t = arm.get("transitions", {})
+        print(f"{name:9s} {n['top1']:9.3f} {n['top5']:5.3f} | {n.get('novel_top1', 0):10.3f} "
+              f"{n.get('novel_top5', 0):5.3f} | {t.get('mrr', float('nan')):15.3f} "
+              f"{t.get('top5', float('nan')):4.3f} | {t.get('novel_mrr') or float('nan'):9.3f} "
+              f"{t.get('novel_top5') or float('nan'):4.3f}", flush=True)  # fmt: skip
 
 
 def main() -> None:
@@ -131,19 +151,7 @@ def main() -> None:
     for k in args.k:
         result = run_k(episodes, k)
         (OUT / f"transitions-k{k}.json").write_text(json.dumps(result, indent=2))
-        print(f"\nk={k}: {result['held_transitions']} held-out transitions, "
-              f"{result['held_transitions_unseen_in_fitting']:.0%} never seen in fitting "
-              f"({result['seconds'] / 60:.1f} min)")  # fmt: skip
-        print(
-            "arm       next top1  top5 | novel top1  top5 | transitions MRR top5 | novel MRR top5"
-        )
-        for name, arm in result["arms"].items():
-            n = arm["next_step"]
-            t = arm.get("transitions", {})
-            print(f"{name:9s} {n['top1']:9.3f} {n['top5']:5.3f} | {n.get('novel_top1', 0):10.3f} "
-                  f"{n.get('novel_top5', 0):5.3f} | {t.get('mrr', float('nan')):15.3f} "
-                  f"{t.get('top5', float('nan')):4.3f} | {t.get('novel_mrr') or float('nan'):9.3f} "
-                  f"{t.get('novel_top5') or float('nan'):4.3f}", flush=True)  # fmt: skip
+        print_table(result)
 
 
 if __name__ == "__main__":

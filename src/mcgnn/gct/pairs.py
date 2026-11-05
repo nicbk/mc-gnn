@@ -24,7 +24,7 @@ import torch
 from mcgnn.gct.embedding import SAME_MOMENT
 
 K_ORIGINS, PARTNERS, KMEANS_ITERS = 2000, 16, 25
-CANDIDATES, PARTNER_CAP = 64, 2  # each instance is a partner at most twice
+CANDIDATES, PARTNER_CAP = 512, 2  # each instance is a partner at most twice
 
 
 def kmeans_medoids(x: torch.Tensor, k: int, seed: int) -> torch.Tensor:

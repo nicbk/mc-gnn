@@ -40,7 +40,7 @@ is trained more efficiently and performs better.
 | # | Decision (user) |
 |---|---|
 | U1 | **Precompute the DINO embeddings** over the training set, so the modelling over embeddings never recomputes them. (Fact: DINOv3 features are already cached, at 5 Hz decision steps; see 5.1.) |
-| U2 | An **instance** is the pair (DINO embeddings, actions) for a single training frame. |
+| U2 | An **instance** is (DINO embeddings, actions, goal text embedding) for a single training frame (revised by the user 2026-11-05, second round: "instance now also composes of the goal as well"; first version was the pair (DINO embeddings, actions)). |
 | U3 | **Probabilistically cluster over the DINO embeddings**, forming clusters of instances whose DINO embeddings are "highly similar beyond some threshold value". |
 | U4 | **Separately, probabilistically cluster over the actions**, forming clusters of instances whose action embeddings are highly similar beyond some threshold value. |
 | U5 | **Also cluster over the goal text embeddings** (the user's addition), so the graph also carries "superficial task similarity, but where individual instances along subsequences may also have a component of the trajectories up to that point still being informatively different". |
@@ -93,6 +93,25 @@ is trained more efficiently and performs better.
 |---|---|
 | U28 | **The data problem must be addressed:** "4.8s clips of just hitting things is all that the model will learn." How is not decided (section 4). |
 
+### 2.8 Second round (user, 2026-11-05, after the compaction)
+
+| # | Decision (user) |
+|---|---|
+| U29 | **Clustering is HDBSCAN-soft**, "thresholding similarity at some high value like 0.95". (The agent reads the threshold as a soft-membership probability ≥ 0.95 for joining a hub; **interpretation, to confirm**.) |
+| U30 | **Starting cluster counts:** "perhaps 64 or 128 for vision, maybe 32 for actions, 32 for goals"; the agent chooses a sane starting value. (HDBSCAN has no K parameter; how the counts are reached is open, section 4.) |
+| U31 | **Walks biased to breadth: high p and q.** The user's reason: similarity is built pairwise, so a few hops depth-wise "could just be an instance that is trivially highly different"; biasing toward breadth "can help stay within a truly similar neighborhood (with respect to instance similarity)". |
+| U32 | **The action embedding:** "we use the best option" (the agent's choice; section 4). |
+| U33 | **Hub nodes carry no feature:** "a separate type of node altogether that just links together nodes of other instances; in a random walk, we ignore the hub node when comparing node features." |
+| U34 | **A10 resolved with the agent's earlier fix:** random nodes from outside the walk as extra negatives. |
+| U35 | **Adapt to 5 Hz** (A13): long-term memory every 0.2 s over the past 5 s (25 memories); the "five ticks" short-term memory becomes the previous 5 steps (1 s), inside those 25; "t+5" is the next 5 steps; "3 s ahead" is 15 steps; actions still predicted per tick. |
+| U36 | **The trajectory encoder is conditioned on the task text embedding** (replacing A16's same-task-family neighbours). |
+| U37 | **Data: high quality and diversity**, "as long as we have or can generate the goal. (this is a simple goal label, it doesn't need to be some complicated labeling)". A14's 60 s windows from the raw recordings accepted. (Fact: the cutter records every event in a window with its frame, so each frame's goal can be its window's next event.) |
+| U38 | **The policy's vision path:** keep the patch inputs with **grid-style edge information between patches** ("no need to take away this information now"), and no single action-node bottleneck: "a much simpler single transformer mapping from vision inputs and memory embeddings to an output action classifier". |
+| U39 | **Judge by the policy's end-goal metrics.** Next-action accuracy is "not a good metric, recall from our earlier experiments. These statistics are not good and misleading." The user also prefers end-goal metrics over the trajectory-embedding check (A15). |
+| U40 | **The memory contrastive loss's form (U25) and the weighting curve (U26) are the agent's choice**, with the user's condition on U26: "we do need good loss signal across the subsequence, regardless." |
+| U41 | **Encoder bottleneck width:** the agent chooses a sane value. |
+| U42 | **A4's question (user):** "are we doing GraphSAGE style message passing to construct the input features or to execute the actual graph node feature learning? Because I thought the graph node feature learning was done node2vec style?" (Answered in chat; the choice is open, section 4.) |
+
 ### 2.7 Things the user explicitly rejected or set aside
 
 - **Trajectory stitching:** "I'm not necessarily arguing for trajectory stitching", with the concern "how different minecraft trajectories can be given the highly open-ended and complex world". Not part of the design.
@@ -104,25 +123,25 @@ is trained more efficiently and performs better.
 
 | # | Proposal (agent) | Status |
 |---|---|---|
-| A1 | Give each edge type its own walk transition probability, and down-weight hub edges by cluster size (e.g. 1/size), so huge clusters (e.g. "forward pressed", about half of all frames) do not dominate walks (metapath2vec-style typed walks) | not answered |
-| A2 | Mix informative-pair batches with uniform ones (e.g. half and half), with importance weights, as in prioritised replay, to avoid forgetting easy frames and keep the data's true distribution | **not decided**; the user said informative-pair sampling only (U19) |
+| A1 | Give each edge type its own walk transition probability, and down-weight hub edges by cluster size (e.g. 1/size), so huge clusters (e.g. "forward pressed", about half of all frames) do not dominate walks (metapath2vec-style typed walks) | **accepted** (user, round 2: "A1 yes") |
+| A2 | Mix informative-pair batches with uniform ones (e.g. half and half), with importance weights, as in prioritised replay, to avoid forgetting easy frames and keep the data's true distribution | **accepted** (user, round 2: "A2 yes we can do that"); supersedes the earlier "not decided" |
 | A3 | For "look" edges, use visual (DINO) similarity only; action hubs make frames that look nothing alike close | superseded: the user kept action and goal hubs (U4, U5, U7) |
 | A4 | Superficial node features: DINOv3 CLS (linear projection); action (20 keys on/off plus camera bins; small MLP); goal text embedding from the hindsight event label, a learned "unknown" vector for unlabelled footage; a type vector; summed or concatenated then projected; then GraphSAGE-style message passing over temporal and hub edges, with two heads (query, key) | the inputs accepted in substance by U15, **plus** the memory embedding (U15); the exact encodings not confirmed |
-| A5 | Hub-node features: the cluster's centroid in its own feature, plus a hub-type vector (visual / action / goal) | not answered |
-| A6 | Baselines for the pair-mining stage: (A) random walks from each origin, re-ranked by trajectory dissimilarity; (B) a learned superficial embedding, then retrieve-and-re-rank; (C) the user's unified query/key embedding. C beating B shows the joint learned space adds something | not decided |
+| A5 | Hub-node features: the cluster's centroid in its own feature, plus a hub-type vector (visual / action / goal) | **rejected**: hubs carry no feature; they are a separate node type that only links instances, and walks ignore hubs when comparing node features (U33) |
+| A6 | Baselines for the pair-mining stage: (A) random walks from each origin, re-ranked by trajectory dissimilarity; (B) a learned superficial embedding, then retrieve-and-re-rank; (C) the user's unified query/key embedding. C beating B shows the joint learned space adds something | **accepted** (user, round 2: "Yes this works") |
 | A7 | The distance-space problem: a single distance cannot express "close in look, different in function" (triangle inequality: frames 1, 2, 3 with functions A, B, A want d(1,2) and d(2,3) small but d(1,3) large) | led to A9, which the user took up (U14) |
 | A8 | Leaving the trajectory embedding out of the inputs (shortcut q = f(t), k = −f(t)) | **superseded by U15** (the user includes the memory embedding); the agent's condition on it is A10 |
 | A9 | The unified space as **query/key inner products** (two vectors per node from the same encoder; inner product, not a distance, so not bound by the triangle inequality); retrieval by maximum inner-product search | taken up by the user (U14), with cosine on normalised vectors (U16) |
-| A10 | **The agent's concern with U16, not raised to the user before this record:** the user's negatives are only (same look, same function). With the memory embedding as input (U15), pairs of **different look and different function** are left unconstrained, so the encoder could score them high (the shortcut), and retrieval over the whole set could return partners that look nothing like the origin. The agent's earlier fix was random nodes from outside the walk as extra negatives; the user's U16 explicitly allows different-look pairs to be close. **To raise with the user after the compaction.** | open |
-| A11 | Weighting later steps more is also justified by memory warm-up ("burn-in", as in R2D2): early steps of a subsequence have too little context | not answered (the user's reason is U26) |
-| A12 | On U27: the precedent is for *sampling* informative examples more often (prioritised experience replay, online hard-example mining, curriculum learning; all from memory, unchecked); the **order** of updates matters much less than **what is in each batch** (both halves of a contrastive pair in the same batch) | not answered |
-| A13 | Adapt U9/U21 to the 5 Hz data (5.1): long-term memory every 0.2 s (25) or 0.4 s (13) over the past 5 s; short-term = the previous 5 steps (1 s); "3 s ahead" = 15 steps | **not answered**: the user's wording (quarter-second intervals, five ticks) stands until they decide |
-| A14 | Data fix: cut longer windows (≥ 8 s = 40 steps, for 5 s of history plus the 3 s target) from the raw VPT recordings with the existing window cutter (`stages/windows.py`; measured about $0.15–0.55 per 300 windows of 30 s), a few thousand windows, quoted first | not decided (the user's concern U28) |
-| A15 | Check, before using it, that the trajectory embeddings carry purpose: do they cluster by the hindsight goal (which event follows) on held-out clips (NMI)? | proposed earlier for the one-step version; not answered for U10 |
-| A16 | Neighbours for "function" comparisons should come from the same task family, else disagreement measures task mixing | proposed for an earlier variant; not answered |
-| A17 | Policy arms: (1) uniform (U22); (2) decision-frame weighting, no graph (Wen et al. 2021, keyframe-focused imitation; "copycat problem", Wen et al. 2020; from memory, unchecked); (3) hard pairs by walks plus re-ranking; (4) the user's full pipeline. Same policy (U20, U21) in every arm. Offline first: held-out next-action accuracy on decision frames and which event comes next, at 25% and 100% of the data, 3 seeds; pass: (3) or (4) beats (1) and (2) at 25%; (4) must beat (3) for the learned embedding to count | not decided |
-| A18 | The policy's vision path: experiment 1's (DINOv3 patches through GPS rounds) | not decided |
-| A19 | The online evaluation must need what the graph teaches (today's worlds spawn one mob straight ahead; validation loss did not predict play in experiment 7) | not decided |
+| A10 | **The agent's concern with U16, not raised to the user before this record:** the user's negatives are only (same look, same function). With the memory embedding as input (U15), pairs of **different look and different function** are left unconstrained, so the encoder could score them high (the shortcut), and retrieval over the whole set could return partners that look nothing like the origin. The agent's earlier fix was random nodes from outside the walk as extra negatives; the user's U16 explicitly allows different-look pairs to be close. **To raise with the user after the compaction.** | **accepted: the earlier fix** (user, round 2: "We can use your earlier fix"): random nodes from outside the walk as extra negatives (U34) |
+| A11 | Weighting later steps more is also justified by memory warm-up ("burn-in", as in R2D2): early steps of a subsequence have too little context | **accepted** (user, round 2) |
+| A12 | On U27: the precedent is for *sampling* informative examples more often (prioritised experience replay, online hard-example mining, curriculum learning; all from memory, unchecked); the **order** of updates matters much less than **what is in each batch** (both halves of a contrastive pair in the same batch) | **accepted** (user, round 2: "sure") |
+| A13 | Adapt U9/U21 to the 5 Hz data (5.1): long-term memory every 0.2 s (25) or 0.4 s (13) over the past 5 s; short-term = the previous 5 steps (1 s); "3 s ahead" = 15 steps | **accepted: adapt to 5 Hz** (user, round 2); the mapping is U35 |
+| A14 | Data fix: cut longer windows (≥ 8 s = 40 steps, for 5 s of history plus the 3 s target) from the raw VPT recordings with the existing window cutter (`stages/windows.py`; measured about $0.15–0.55 per 300 windows of 30 s), a few thousand windows, quoted first | **accepted** (user, round 2: "sure"), with the goal-label requirement U37 |
+| A15 | Check, before using it, that the trajectory embeddings carry purpose: do they cluster by the hindsight goal (which event follows) on held-out clips (NMI)? | **rejected as a gate**: the user prefers the policy's end-goal metrics (U39) |
+| A16 | Neighbours for "function" comparisons should come from the same task family, else disagreement measures task mixing | **replaced** by conditioning the trajectory encoder on the task text embedding (U36) |
+| A17 | Policy arms: (1) uniform (U22); (2) decision-frame weighting, no graph (Wen et al. 2021, keyframe-focused imitation; "copycat problem", Wen et al. 2020; from memory, unchecked); (3) hard pairs by walks plus re-ranking; (4) the user's full pipeline. Same policy (U20, U21) in every arm. Offline first: held-out next-action accuracy on decision frames and which event comes next, at 25% and 100% of the data, 3 seeds; pass: (3) or (4) beats (1) and (2) at 25%; (4) must beat (3) for the learned embedding to count | **metric rejected**: next-action accuracy is "not a good metric ... misleading" (user, round 2); the arms are open again (section 4) |
+| A18 | The policy's vision path: experiment 1's (DINOv3 patches through GPS rounds) | **replaced** by U38 (one transformer with grid edges between patches) |
+| A19 | The online evaluation must need what the graph teaches (today's worlds spawn one mob straight ahead; validation loss did not predict play in experiment 7) | **accepted** (user, round 2: "yes") |
 
 ## 4. Not decided by anyone
 
@@ -179,7 +198,11 @@ is trained more efficiently and performs better.
 About **$1.90** on the user's Modal workspace (simulator check, VPT rollouts
 and latents, shakeouts, the transition test). Nothing is running.
 
-## 6. Next steps (to agree with the user after the compaction)
+## 6. Next steps (as of the second round)
+
+See the open items of section 4 that the second round left: the HDBSCAN counts and threshold, A4's encoder, the patch storage, the arms and the evaluation budget.
+
+### Earlier next steps (before the second round)
 
 1. Raise A10 (the unconstrained different-look pairs) and A13 (5 Hz).
 2. Decide the data fix (U28; A14 is one option) and quote it.

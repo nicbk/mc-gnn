@@ -319,3 +319,63 @@ def stage_a(grid: str, labels: str, evaluate: bool = True) -> dict[str, Any]:
         out["evaluated"] = {name: e["key"] for name, e in zip(out["trained"], evals, strict=False)}
         out["cost_usd_est"] = round(out["cost_usd_est"] + sum(e["cost_usd_est"] for e in evals), 4)
     return out
+
+
+@app.function(
+    image=mining_image,
+    volumes={VOLUME_MOUNT: volume},
+    timeout=30 * 60,
+    retries=0,
+    gpu=GPU_RES.gpu,
+    cpu=GPU_RES.cpu,
+    memory=GPU_RES.memory_mb,
+)
+def shakeout(episodes: int = 200, train_steps: int = 100) -> dict[str, Any]:
+    """The GPU path on synthetic data (``gct.synthetic``): mining, then both arms; times each.
+
+    Not cached and writes nothing to the Volume. Expected ~10 min on an L4 (~$0.15).
+    """
+    import tempfile
+
+    import numpy as np
+
+    from mcgnn.gct import mining
+    from mcgnn.gct import train as stage
+    from mcgnn.gct.synthetic import make_dataset
+
+    started = time.time()
+    root = Path(tempfile.mkdtemp())
+    data = make_dataset(root / "data", episodes=episodes, steps=300)
+    t0 = time.time()
+    summary = mining.run(
+        data,
+        root / "mine",
+        "cuda",
+        trajectory_epochs=1,
+        embedding_steps=100,
+        log=lambda m: print(m, flush=True),
+    )
+    mining_seconds = time.time() - t0
+    pairs = np.load(root / "mine" / "pairs.npy")
+    timings = {}
+    for arm in stage.ARMS:
+        t0 = time.time()
+        _, s = stage.run(
+            data,
+            arm,
+            pairs if arm == "graph" else None,
+            0,
+            "cuda",
+            steps=train_steps,
+            log=lambda m: print(m, flush=True),
+        )
+        timings[arm] = {"seconds_per_update": (time.time() - t0) / train_steps, "curve": s["curve"]}
+    seconds = time.time() - started
+    return {
+        "mining_seconds": round(mining_seconds, 1),
+        "mining": summary,
+        "train": timings,
+        "cost_usd_est": costs.estimate_cost(
+            seconds, GPU_RES.gpu, GPU_RES.cpu, GPU_RES.memory_mb / 1024
+        ),
+    }

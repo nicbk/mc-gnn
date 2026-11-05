@@ -5,6 +5,10 @@ its window, pack and camera-label stages unchanged; every result is cached on
 the Volume by key, so a rerun returns the stored record.
 
     MODAL_TOKEN_ID=... MODAL_TOKEN_SECRET=... modal run --detach src/mcgnn/modal_gct.py::data
+    ... modal run --detach src/mcgnn/modal_gct.py::gct_stage_a --grid <key> --labels <key>
+
+Functions are prefixed ``gct_`` (except ``data``, whose name is free): Modal registers
+functions by name, and the base app already has ``train`` and ``evaluate``.
 
 Stages:
 
@@ -196,7 +200,7 @@ def _keyed(stage: str, config: Any, module: str, upstream: str) -> tuple[str, Pa
     cpu=GPU_RES.cpu,
     memory=GPU_RES.memory_mb,
 )
-def dataset(grid: str, labels: str) -> dict[str, Any]:
+def gct_dataset(grid: str, labels: str) -> dict[str, Any]:
     """The experiment's dataset (``gct.dataset.prepare``), cached by key."""
     from mcgnn.gct.dataset import prepare
 
@@ -219,7 +223,7 @@ def dataset(grid: str, labels: str) -> dict[str, Any]:
     cpu=GPU_RES.cpu,
     memory=GPU_RES.memory_mb,
 )
-def mine(dataset_key: str) -> dict[str, Any]:
+def gct_mine(dataset_key: str) -> dict[str, Any]:
     """Trajectory embeddings, the graph, the node embedding and the mined pairs (``gct.mining``)."""
     from mcgnn.gct import mining
     from mcgnn.gct.dataset import Dataset
@@ -241,7 +245,9 @@ def mine(dataset_key: str) -> dict[str, Any]:
     cpu=TRAIN_RES.cpu,
     memory=TRAIN_RES.memory_mb,
 )
-def train(dataset_key: str, mine_key: str, arm: str, seed: int, steps: int = 0) -> dict[str, Any]:
+def gct_train(
+    dataset_key: str, mine_key: str, arm: str, seed: int, steps: int = 0
+) -> dict[str, Any]:
     """One arm, one seed (``gct.train``); writes ``policy.pt`` for the evaluation.
 
     ``steps``: 0 for ``gct.train.STEPS``; fewer only for the evaluation's smoke test.
@@ -297,17 +303,17 @@ def eval_config() -> Any:
     memory=COORD_RES.memory_mb,
     nonpreemptible=COORD_RES.nonpreemptible,
 )
-def stage_a(grid: str, labels: str, evaluate: bool = True) -> dict[str, Any]:
+def gct_stage_a(grid: str, labels: str, evaluate: bool = True) -> dict[str, Any]:
     """Dataset → mining → both arms × ``SEEDS`` (in parallel) → their evaluations (in parallel).
 
     Every step is cached, so a rerun after a failure redoes only what failed.
     """
-    data = dataset.remote(grid, labels)
-    mined = mine.remote(data["key"])
+    data = gct_dataset.remote(grid, labels)
+    mined = gct_mine.remote(data["key"])
     jobs = [
         (data["key"], mined["key"], arm, seed) for arm in ("uniform", "graph") for seed in SEEDS
     ]
-    trained = list(train.starmap(jobs))
+    trained = list(gct_train.starmap(jobs))
     out: dict[str, Any] = {
         "dataset": data["key"],
         "mine": mined["key"],
@@ -340,7 +346,7 @@ def stage_a(grid: str, labels: str, evaluate: bool = True) -> dict[str, Any]:
     cpu=GPU_RES.cpu,
     memory=GPU_RES.memory_mb,
 )
-def shakeout(episodes: int = 200, train_steps: int = 100) -> dict[str, Any]:
+def gct_shakeout(episodes: int = 200, train_steps: int = 100) -> dict[str, Any]:
     """The GPU path on synthetic data (``gct.synthetic``): mining, then both arms; times each.
 
     Not cached and writes nothing to the Volume. Expected ~10 min on an L4 (~$0.15).
@@ -399,7 +405,7 @@ def shakeout(episodes: int = 200, train_steps: int = 100) -> dict[str, Any]:
     memory=COORD_RES.memory_mb,
     nonpreemptible=COORD_RES.nonpreemptible,
 )
-def smoke(grid: str, labels: str) -> dict[str, Any]:
+def gct_smoke(grid: str, labels: str) -> dict[str, Any]:
     """The live path in the real simulator, before the 6 full runs.
 
     Dataset and mining (cached, so ``stage_a`` reuses them), then a 50-update
@@ -407,9 +413,9 @@ def smoke(grid: str, labels: str) -> dict[str, Any]:
     """
     from dataclasses import replace
 
-    data = dataset.remote(grid, labels)
-    mined = mine.remote(data["key"])
-    trained = train.remote(data["key"], mined["key"], "graph", 0, 50)
+    data = gct_dataset.remote(grid, labels)
+    mined = gct_mine.remote(data["key"])
+    trained = gct_train.remote(data["key"], mined["key"], "graph", 0, 50)
     cfg = replace(eval_config(), trials=1, videos_per_task=1)
     evaluated = modal_app.evaluate.remote(cfg, trained["key"], script="mcgnn.gct.evaluate_main")
     return {"dataset": data, "mine": mined, "train": trained["summary"], "evaluate": evaluated}

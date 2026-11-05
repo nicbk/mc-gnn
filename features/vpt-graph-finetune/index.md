@@ -8,6 +8,9 @@ is in [analysis.md](./analysis.md).
 The evidence it builds on: [lessons.md](./lessons.md) (experiments 1–7);
 prior VPT conditioning results: [prior-work.md](./prior-work.md); where longer,
 more diverse data can come from: [data-sources.md](./data-sources.md).
+**New evidence (2026-11-05, not yet discussed with the user):** an offline
+route-planning probe and a simulator check, [route-probe.md](./route-probe.md);
+the graph planner beats a transformer and a grid VIN by a wide margin there.
 The goal below was revised in the review: no format can *require* a GNN
 (analysis.md), so the claim is sample efficiency and generalisation.
 

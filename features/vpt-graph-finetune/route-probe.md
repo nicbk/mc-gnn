@@ -64,9 +64,88 @@ move costs followed by Dijkstra, on maps up to 2.7× wider than training?**
   Bellman-Ford on the true costs reproduces the true values; the grid keeps the
   deck, not the water).
 
-## Results
+## Results (2026-11-05; full tables: `python scripts/route_probe_table.py`)
 
-(Being filled in as runs finish; seed 0 only so far.)
+Success rate (share of 100 test worlds reached), training width 12, default
+noise; mean over seeds, range in brackets.
+
+| Arm | Worlds | Seeds | W 12 | W 20 | W 32 |
+|---|---|---|---|---|---|
+| oracle | — | 1 | 1.00 | 1.00 | 1.00 |
+| **bellman** | 200 | 3 | **0.81** (0.77–0.87) | **0.59** (0.56–0.63) | **0.37** (0.36–0.40) |
+| **bellman** | 2000 | 3 | **0.82** (0.80–0.85) | **0.61** (0.60–0.62) | **0.36** (0.34–0.37) |
+| bellman | 50 | 1 | 0.82 | 0.60 | 0.34 |
+| costs_dijkstra | 200 | 3 | 0.68 (0.68–0.69) | 0.51 (0.49–0.53) | 0.32 (0.30–0.35) |
+| costs_dijkstra | 2000 | 3 | 0.69 (0.66–0.71) | 0.51 (0.49–0.53) | 0.35 (0.33–0.38) |
+| gnn (generic) | 200 | 1 | 0.75 | 0.00 | 0.00 |
+| gnn (generic) | 2000 | 1 | 0.68 | 0.00 | 0.00 |
+| transformer | 200 | 3 | 0.23 (0.19–0.26) | 0.09 (0.08–0.11) | 0.00 (0.00–0.01) |
+| transformer | 2000 | 3 | 0.28 (0.25–0.34) | 0.10 (0.08–0.14) | 0.01 (0.00–0.02) |
+| transformer, 3× steps | 2000 | 1 | 0.33 | 0.16 | 0.00 |
+| vin | 200 | 3 | 0.16 (0.14–0.18) | 0.04 (0.03–0.06) | 0.00 (0.00–0.01) |
+| vin | 2000 | 3 | 0.23 (0.15–0.31) | 0.09 (0.05–0.14) | 0.02 (0.00–0.04) |
+| vin, 3× steps | 2000 | 1 | 0.14 | 0.05 | 0.00 |
+
+Next-step accuracy (seed means, 2,000 worlds): bellman 0.88 / 0.89 / 0.87,
+costs_dijkstra 0.89 / 0.88 / 0.87, gnn 0.90 / 0.80 / 0.47, transformer
+0.82 / 0.72 / 0.65, vin 0.79 / 0.74 / 0.69 (widths 12 / 20 / 32).
+
+Other conditions (seed 0, 2,000 worlds, success at W 12 / 20 / 32):
+
+| Condition | bellman | costs_dijkstra | transformer | vin |
+|---|---|---|---|---|
+| no perception noise | 0.97 / 0.91 / 0.78 | **1.00 / 1.00 / 1.00** | 0.27 / 0.11 / 0.00 | 0.08 / 0.01 / 0.02 |
+| patchy (correlated) noise | 0.72 / 0.62 / 0.26 | 0.70 / 0.51 / 0.29 | 0.31 / 0.13 / 0.02 | 0.10 / 0.04 / 0.00 |
+
+### What the results say (the agent's reading)
+
+1. **Using the graph's moves is what matters, by a wide margin.** Every arm
+   that passes information along the candidate moves (`bellman`,
+   `costs_dijkstra`, `gnn` in distribution) reaches 0.68–0.82 at width 12; the
+   transformer over the same nodes reaches 0.23–0.28 and the grid VIN
+   0.16–0.23. **The gap holds without any perception noise** (0.97–1.00
+   against 0.27 and 0.08), so it is about planning, not denoising, and it holds
+   under correlated noise. The largest structure-versus-no-structure gap this
+   project has measured (experiments 2–5 tied).
+2. **Sample efficiency:** `bellman` from 50 worlds equals `bellman` from 2,000
+   (0.82 vs 0.82); the transformer gains little from 10× the data (0.23 → 0.28)
+   or 3× the steps (0.33).
+3. **Larger maps need the algorithm's shape.** The generic message-passing
+   network is the best at the training width (next-step 0.90) but collapses on
+   wider maps (success 0.00; next-step 0.47 at W 32): it was trained with 24
+   rounds and is run with 40–64 (the known weakness of untied iteration
+   counts). `bellman` and `costs_dijkstra` keep next-step 0.87 at 2.7× the
+   training width; their success falls with width only because longer routes
+   have more decisions to get wrong.
+4. **Learned planning versus a classical one: a modest, consistent edge.**
+   End-to-end `bellman` beats learned costs followed by exact Dijkstra by
+   0.13 at W 12 and 0.10 at W 20 (three seeds each, ranges not overlapping), and
+   ties at W 32, without any move-cost labels. But with perfect perception the
+   classical algorithm is perfect and `bellman` is not (0.97 / 0.91 / 0.78), so
+   the learned planning step earns its place only when perception is noisy.
+   A reading: trained through the planner, the cost network learns the costs
+   that matter for routes (XLVIN's "algorithmic bottleneck" argument).
+5. **Baselines were given a fair chance, with limits.** The VIN's first
+   version was replaced (one cost channel could not express height
+   differences); with 3× the steps neither the VIN nor the transformer improves
+   much. The VIN's errors grow with distance from the target (next-step 0.93
+   within cost 10, 0.54 beyond 40, noise-free) and are worst on bridge decks
+   (0.73, the aliasing); a better-tuned VIN might do better (not exhausted).
+   **The looped-transformer control (one shared layer, 24 rounds, as many as
+   the graph arms) did not train** (final loss 0.42, untrained level;
+   next-step 0.45), so whether iteration depth alone closes the gap is
+   **untested**.
+
+### Limits
+
+- Synthetic worlds and synthetic perception noise, not Minecraft frames or
+  VPT features; one rollout rule; small models (hidden 64); 100 test worlds per
+  width; 1–3 seeds.
+- `2 W` rounds cap how far a value travels: `bellman`'s next-step accuracy
+  falls from 0.98 to 0.81 beyond cost 30 (noise-free, W 12).
+- What the probe cannot say: whether a place graph can be built from VPT's
+  features with this little noise, and whether VPT can follow waypoints (the
+  gates in [analysis.md](./analysis.md)).
 
 ## Simulator check (`evaluation/sim_info_check.py`, `modal_s2.sim_info_check`)
 

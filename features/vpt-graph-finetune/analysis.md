@@ -87,3 +87,56 @@ index.md, not here.
      vocabulary; graph noise in training; a cloud-vs-local agreement check.
   5. *Movement gets worse* (experiment 7): movement metrics against VPT alone,
      offline then online.
+
+## Is terrain route planning well motivated by graphs? (2026-11-05)
+
+The agent's critical assessment, written before the probe ran, then the probe's
+answer ([route-probe.md](./route-probe.md)).
+
+**Before running.**
+
+- *Real:* shortest-path planning over perceived costs is a graph algorithm;
+  message passing with minimum aggregation mirrors Bellman-Ford, the setting
+  where learned graph models are known to need fewer samples and to carry to
+  larger graphs (Xu et al. 2020; Veličković et al. 2020); a classical planner
+  cannot run without the move costs.
+- *Weak:* on a flat 2-D grid a graph network is a convolution, and the
+  standard grid planner (a value-iteration network) would likely tie; so the
+  terrain must be multi-level (bridges over water, cliffs that can be dropped
+  but not climbed), and the grid VIN is a required baseline.
+- *Honest caveat:* the task is one chosen to give the graph a job. It is a real
+  Minecraft problem (agents get stuck on detours) but not one of the user's
+  three tasks.
+
+**After the probe (synthetic worlds, synthetic noise; seeds 1–3).**
+
+- The planners that pass information along the moves beat a transformer over
+  the same nodes and a grid VIN by 0.4–0.6 in success at the training width,
+  **with or without perception noise**, and from as few as 50 training worlds.
+  This is the clearest structure-versus-no-structure gap the project has.
+- Only planners shaped like the algorithm (`bellman`: a GNN of learned move
+  costs, then Bellman-Ford rounds, trained end to end; or learned costs then
+  Dijkstra) hold on maps 1.7–2.7× wider; a generic message-passing network,
+  best at the training width, collapses on wider maps.
+- End-to-end `bellman` beats learned costs + Dijkstra by about 0.1 at the
+  smaller widths under noise and needs no move-cost labels; with perfect
+  perception the classical algorithm wins. So the case for *learning* the
+  planning step, rather than only the costs, is modest; the case for the
+  *graph* is strong.
+- Untested: a transformer given as many rounds as the graph arms (the first
+  looped version did not train; a pre-norm version is being rerun).
+
+**Adjusted design (the agent's proposal, not decided).**
+
+- The planner is `bellman`-shaped: a graph network predicts each move's cost
+  from what is perceived around it, and minimum-aggregation message passing
+  (Bellman-Ford rounds, PyG `MessagePassing` with `aggr="min"`) turns the costs
+  into the next waypoint; trained end to end from trip costs (in the real
+  system: how long VPT actually took), so no per-move cost labels are needed.
+- Baselines in the course comparison: transformer over the same place tokens,
+  grid VIN, learned costs + Dijkstra, generic GNN; test on wider maps than
+  training.
+- What still decides whether the real system works, in order: (1) can VPT
+  follow waypoints at all (the A* waypoint gate in the simulator, with true
+  voxels); (2) can the place graph be built from VPT's features with
+  perception errors no worse than the probe's.

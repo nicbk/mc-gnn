@@ -63,9 +63,12 @@ class LoopedTransformer(nn.Module):
         """``hidden``: the token width."""
         super().__init__()
         self.encode = mlp([NODE_FEATURES + 6 * FREQUENCIES, hidden, hidden])
+        # Pre-norm: the first version (post-norm, 2026-11-05) did not train at 24 rounds
+        # (final loss 0.42, the untrained level); pre-norm is the usual fix for depth.
         self.layer = nn.TransformerEncoderLayer(
-            hidden, heads, 2 * hidden, dropout=0.0, batch_first=True
+            hidden, heads, 2 * hidden, dropout=0.0, batch_first=True, norm_first=True
         )
+        self.norm = nn.LayerNorm(hidden)
         self.readout = MoveReadout(hidden)
 
     def forward(self, batch: Batch, iterations: int) -> torch.Tensor:
@@ -74,4 +77,4 @@ class LoopedTransformer(nn.Module):
         dense, mask = to_dense_batch(tokens, batch.batch)  # (G, T, hidden), (G, T)
         for _ in range(iterations):
             dense = self.layer(dense, src_key_padding_mask=~mask)
-        return self.readout(dense[mask], batch.edge_index, batch.edge_attr)
+        return self.readout(self.norm(dense[mask]), batch.edge_index, batch.edge_attr)

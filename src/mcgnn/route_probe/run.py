@@ -2,7 +2,9 @@
 
     python -m mcgnn.route_probe.run --arm gnn --train-size 2000 --seed 0
 
-Writes ``outputs/route_probe/<arm>-n<size>-s<seed>.json`` (the config, the
+Writes ``outputs/route_probe/<arm>-n<size>-s<seed>.json`` (with ``-t<steps>``
+and ``-clean`` before the seed when the step budget or the perception noise is
+not the default; the config, the
 training time and loss, and the scores per test width) and skips the run if
 that file already exists. Runs on one CPU thread, so several runs can share a
 machine.
@@ -24,6 +26,10 @@ from mcgnn.route_probe.train import evaluate, fit, make_set
 OUT = Path("outputs/route_probe")
 TRAIN_WIDTH = 12
 TEST_WIDTHS = (12, 20, 32)
+DEFAULT_STEPS = 2000  # a run with another budget gets "-t<steps>" in its file name
+# Perception: the default noise, or none at all (isolates planning from denoising);
+# a run without the default gets "-<name>" in its file name.
+NOISES = {"default": Noise(), "clean": Noise(flip=0.0, height_noise=0.0, unseen=0.0)}
 
 
 def main() -> None:
@@ -31,16 +37,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arm", choices=ARMS, required=True)
     parser.add_argument("--train-size", type=int, default=2000)
-    parser.add_argument("--steps", type=int, default=2000)
+    parser.add_argument("--steps", type=int, default=DEFAULT_STEPS)
     parser.add_argument("--test-size", type=int, default=100)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--noise", choices=sorted(NOISES), default="default")
     args = parser.parse_args()
     torch.set_num_threads(1)
-    path = OUT / f"{args.arm}-n{args.train_size}-s{args.seed}.json"
+    budget = "" if args.steps == DEFAULT_STEPS else f"-t{args.steps}"
+    perceived = "" if args.noise == "default" else f"-{args.noise}"
+    path = OUT / f"{args.arm}-n{args.train_size}{budget}{perceived}-s{args.seed}.json"
     if path.exists():
         print("exists", path)
         return
-    noise = Noise()
+    noise = NOISES[args.noise]
     train = make_set(args.seed, TRAIN_WIDTH, args.train_size, "train", noise)
     fitted = fit(args.arm, train, args.steps, args.seed)
     record = {

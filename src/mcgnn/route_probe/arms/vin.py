@@ -3,10 +3,13 @@
 The standard planner for grid maps. Each column becomes one cell, holding the
 features of its **highest** node, so a bridge column shows its deck and hides
 the water under it (the aliasing a top-down grid cannot avoid). A small conv
-net turns the cells into a per-cell cost map; then ``K`` rounds of
-``V ← min over actions of conv3×3([cost, V])`` (8 action channels; minimum
-because these are costs) spread the cost to go from the target, whose cell is
-marked in the input. Each node reads its column's value (its state: the
+net turns the cells into ``TERRAIN`` channels of terrain features (Tamar's
+reward map, widened: whether a move is possible here depends on the height
+*difference* between two cells, which one cost per cell cannot express; the
+first version had one channel and was replaced, 2026-11-05); then ``K`` rounds
+of ``V ← min over actions of conv3×3([terrain, V])`` (8 action channels;
+minimum because these are costs) spread the cost to go from the target, whose
+cell is marked in the input. Each node reads its column's value (its state: the
 value, the cost map's channels there, and its own features), and each move's
 value is read from its two ends (``MoveReadout``).
 """
@@ -25,6 +28,7 @@ if TYPE_CHECKING:
     from torch_geometric.data import Batch
 
 ACTIONS = 8
+TERRAIN = 8  # terrain-feature channels the value iteration reads
 
 
 def top_cells(batch: Batch) -> tuple[torch.Tensor, int]:
@@ -56,19 +60,19 @@ class GridVIN(nn.Module):
             nn.ReLU(),
             nn.Conv2d(hidden, hidden, 3, padding=1),
             nn.ReLU(),
-            nn.Conv2d(hidden, 1, 1),
+            nn.Conv2d(hidden, TERRAIN, 1),
         )
-        self.q = nn.Conv2d(2, ACTIONS, 3, padding=1, bias=False)
+        self.q = nn.Conv2d(TERRAIN + 1, ACTIONS, 3, padding=1, bias=False)
         self.node = mlp([1 + NODE_FEATURES, 2 * hidden, 2 * hidden])
         self.readout = MoveReadout(2 * hidden)
 
     def forward(self, batch: Batch, iterations: int) -> torch.Tensor:
         """``(P,)`` predicted trip cost of every candidate move."""
         grid, w = top_cells(batch)
-        cost = nn.functional.softplus(self.cost_map(grid))  # (G, 1, W, W)
-        value = torch.zeros_like(cost)
+        terrain = self.cost_map(grid)  # (G, TERRAIN, W, W)
+        value = torch.zeros_like(terrain[:, :1])
         for _ in range(iterations):
-            value = self.q(torch.cat([cost, value], 1)).amin(1, keepdim=True)
+            value = self.q(torch.cat([terrain, value], 1)).amin(1, keepdim=True)
         per_node = value.flatten()[batch.batch * w * w + batch.cell]  # (N,) its column's value
         h = self.node(torch.cat([per_node[:, None], batch.x], 1))
         return self.readout(h, batch.edge_index, batch.edge_attr)

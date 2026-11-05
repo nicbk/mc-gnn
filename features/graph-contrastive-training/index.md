@@ -122,6 +122,14 @@ is trained more efficiently and performs better.
 | U46 | **Evaluation tasks: crafting table, kill sheep, mining.** Kill zombie is dropped: "the policy can trivially learn to just keep attacking, do slight tracking and otherwise wait for the zombie to come up." |
 | U47 | **Stage A authorised** (arm 1 uniform vs arm 4 the full pipeline, 3 seeds each), to run autonomously on the user's and the teammate's Modal workspaces, under the agent's quoted cap of **$30**. The agent's remaining round-two recommendations (9×16 pooled patch grid, the 88-number action embedding, bottleneck 64, the U25 hinge and U26 ramp) stand as quoted, since the user authorised the run on them. |
 
+### 2.10 Agent decisions made during the autonomous run (to confirm)
+
+| # | Decision |
+|---|---|
+| U48 | **(agent, 2026-11-05, while the user was away; to confirm)** The 0.95 threshold (U29) is applied to HDBSCAN's soft membership **given that the point is in some cluster** (each membership vector divided by its sum), and only to points HDBSCAN does not call noise. Evidence: HDBSCAN's raw membership vectors do not sum to 1 (the remainder is the chance of being noise) and spread over every cluster; on 6 perfectly separated synthetic clusters only 8% of points reached 0.95 raw (99% after normalising), and in the GPU shakeout 91% of instances were in no hub and 2% of walks reached a second look cluster, failing U45's own criterion. The threshold itself is not lowered. Goal texts: clustered directly (they are few); each goal HDBSCAN calls noise is its own hub. |
+| U49 | **(agent)** Each instance is a partner at most twice (greedy over each origin's top 64 by q·k): the first shakeout's pairs used only 350 distinct partners in 31,456 pairs (inner-product "hubness"), against U17's aim of covering diverse functional differences. |
+| U50 | **(agent)** 3,000 updates per training run (not 8,000): the shakeout measured 0.8 s per update on an L4, and 8,000 would have put stage A over the $30 cap. 3,000 × 32 × 50 steps is about 12 passes over the training steps; both arms the same. |
+
 ### 2.7 Things the user explicitly rejected or set aside
 
 - **Trajectory stitching:** "I'm not necessarily arguing for trajectory stitching", with the concern "how different minecraft trajectories can be given the highly open-ended and complex world". Not part of the design.

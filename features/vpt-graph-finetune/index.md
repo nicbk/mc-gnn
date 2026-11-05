@@ -58,6 +58,7 @@ Who: the user. When: 2026-11-04 (direction), 2026-11-04 to 2026-11-05 (review).
 | 16 | All three tasks are evaluated: chasing and attacking a specific mob, mining, crafting | not built (the harness has `craft_item:crafting_table`, `kill_entity:sheep`, `kill_entity:zombie` only) |
 | 17 | The graph is informative and well structured; it does not artificially split information to handicap set functions (merging attributes into their node is valid and every arm gets it) | not designed |
 | 18 | No leakage: training graphs carry nothing the evaluation graphs cannot (lessons.md, finding 2) | not built |
+| 29 | **No command nodes** in the graph (user, 2026-11-05): VPT has already learned its motor policy, and generated commands would only add confusion. The graph holds the task and beliefs (entities, their locations, inventory and recipe state); this also removes the hindsight-command leak (lessons.md, finding 2) | not built |
 
 ### Risk mitigations (proposed by the agent, accepted by the user, 2026-11-05)
 
@@ -77,7 +78,10 @@ Who: the user. When: 2026-11-04 (direction), 2026-11-04 to 2026-11-05 (review).
 ## Not decided by anyone
 
 - LoRA's exact rank and target layers; λ; the counterfactual and movement pass bars;
-- the graph format for each task (node and edge types, the vocabulary);
+- the graph format for each task (node and edge types, the vocabulary), beyond
+  decision 29;
+- whether the released STEVE-1 checkpoint is evaluated as is, as a reference
+  (agent's proposal, 2026-11-05: in stage 1, beside VPT alone);
 - whether arm 12's summary is written in the same Qwen call as the graph
   (agent's proposal: yes, so both carry the same information);
 - the data recipe: windows per task, the strata, the sizes of the two

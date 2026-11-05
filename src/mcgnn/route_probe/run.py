@@ -3,8 +3,8 @@
     python -m mcgnn.route_probe.run --arm gnn --train-size 2000 --seed 0
 
 Writes ``outputs/route_probe/<arm>-n<size>-s<seed>.json`` (with ``-t<steps>``
-and ``-clean`` or ``-patchy`` before the seed when the step budget or the perception noise is
-not the default; the config, the
+``-clean`` or ``-patchy``, and ``-rr`` before the seed when the step budget, the
+perception noise or the rounds are not the default; the config, the
 training time and loss, and the scores per test width) and skips the run if
 that file already exists. Runs on one CPU thread, so several runs can share a
 machine.
@@ -46,17 +46,19 @@ def main() -> None:
     parser.add_argument("--test-size", type=int, default=100)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--noise", choices=sorted(NOISES), default="default")
+    parser.add_argument("--random-rounds", action="store_true")
     args = parser.parse_args()
     torch.set_num_threads(1)
     budget = "" if args.steps == DEFAULT_STEPS else f"-t{args.steps}"
     perceived = "" if args.noise == "default" else f"-{args.noise}"
-    path = OUT / f"{args.arm}-n{args.train_size}{budget}{perceived}-s{args.seed}.json"
+    varied = "-rr" if args.random_rounds else ""
+    path = OUT / f"{args.arm}-n{args.train_size}{budget}{perceived}{varied}-s{args.seed}.json"
     if path.exists():
         print("exists", path)
         return
     noise = NOISES[args.noise]
     train = make_set(args.seed, TRAIN_WIDTH, args.train_size, "train", noise)
-    fitted = fit(args.arm, train, args.steps, args.seed)
+    fitted = fit(args.arm, train, args.steps, args.seed, args.random_rounds)
     record = {
         "config": vars(args) | {"train_width": TRAIN_WIDTH, "noise": asdict(noise)},
         "train_seconds": fitted.seconds,

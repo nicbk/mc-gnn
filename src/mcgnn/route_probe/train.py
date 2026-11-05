@@ -12,7 +12,10 @@
   costs instead (possible or not, and the cost of the possible ones).
 - **Rounds**: an iterated arm runs ``2 W`` rounds on a ``W``-wide map, in
   training and in testing alike (information moves one column per round, and a
-  detour can be about twice the width).
+  detour can be about twice the width). With ``random_rounds`` training draws
+  the count uniformly from ``W`` to ``3 W`` for each batch instead (a common
+  way to make an iterated network hold up when run for more rounds than it was
+  trained with); testing still runs ``2 W``.
 """
 
 from __future__ import annotations
@@ -56,7 +59,7 @@ class Fitted:
     final_loss: float
 
 
-def fit(arm: str, data: list[Data], steps: int, seed: int) -> Fitted:
+def fit(arm: str, data: list[Data], steps: int, seed: int, random_rounds: bool = False) -> Fitted:
     """Train ``arm`` on ``data`` for ``steps`` batches (``oracle``: nothing to train)."""
     if arm == "oracle":
         return Fitted(arm, None, 0.0, 0.0)
@@ -68,7 +71,8 @@ def fit(arm: str, data: list[Data], steps: int, seed: int) -> Fitted:
     began, losses = time.time(), []
     for _ in range(steps):
         batch = Batch.from_data_list([data[i] for i in rng.integers(0, len(data), BATCH)])
-        loss = _loss(arm, model, batch, width)
+        k = int(rng.integers(width, 3 * width + 1)) if random_rounds else rounds(width)
+        loss = _loss(arm, model, batch, k)
         optimiser.zero_grad()
         loss.backward()
         nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -77,7 +81,7 @@ def fit(arm: str, data: list[Data], steps: int, seed: int) -> Fitted:
     return Fitted(arm, model, time.time() - began, float(np.mean(losses[-50:])))
 
 
-def _loss(arm: str, model: nn.Module, batch: Batch, width: int) -> torch.Tensor:
+def _loss(arm: str, model: nn.Module, batch: Batch, k: int) -> torch.Tensor:
     """The training loss of one batch (module docstring)."""
     if arm == "costs_dijkstra":
         assert isinstance(model, MoveCosts)
@@ -86,7 +90,7 @@ def _loss(arm: str, model: nn.Module, batch: Batch, width: int) -> torch.Tensor:
         ok = torch.isfinite(truth)
         bce = nn.functional.binary_cross_entropy_with_logits(possible, ok.float())
         return bce + nn.functional.huber_loss(cost[ok], truth[ok])
-    predicted = model(batch, rounds(width))
+    predicted = model(batch, k)  # k rounds (ignored by the non-iterated arms)
     return nn.functional.huber_loss(*_move_targets(predicted, batch))
 
 

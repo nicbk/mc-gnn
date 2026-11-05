@@ -8,9 +8,12 @@ is in [analysis.md](./analysis.md).
 The evidence it builds on: [lessons.md](./lessons.md) (experiments 1–7);
 prior VPT conditioning results: [prior-work.md](./prior-work.md); where longer,
 more diverse data can come from: [data-sources.md](./data-sources.md).
-**New evidence (2026-11-05, not yet discussed with the user):** an offline
-route-planning probe and a simulator check, [route-probe.md](./route-probe.md);
-the graph planner beats a transformer and a grid VIN by a wide margin there.
+**Scratched (user, 2026-11-05):** terrain route planning as the graph's job,
+and the waypoint follower for it. The offline probe behind it gave the planners
+the whole map at once, so it did not test the real, partially observed task;
+record in [route-probe.md](./route-probe.md). Still valid from it: the simulator
+check (position, voxels, terrain commands, VPT-2x loading) and the finding that
+VPT's own play gives almost only straight-ahead hindsight goals.
 The goal below was revised in the review: no format can *require* a GNN
 (analysis.md), so the claim is sample efficiency and generalisation.
 

@@ -1,5 +1,14 @@
 # Route-Planning Probe and Simulator Check (2026-11-05)
 
+> **Scratched by the user (2026-11-05):** "This is doomed then; this is a bad
+> experiment. Scratch these ideas." Terrain route planning as the graph's job,
+> and the waypoint follower built for it, are abandoned. The reason, found on
+> the user's question: the probe gave every planner the **whole map** at once
+> (noisy, but complete), so it tested planning over a known map, not what the
+> real task needs (planning while exploring, from only what has been seen).
+> Kept as a negative record; the code (`src/mcgnn/route_probe/`,
+> `src/mcgnn/waypoint/`) is not used by anything else.
+
 **Kind:** an offline probe (free, laptop CPU) and a simulator check (Modal,
 about $0.02), run by the agent while the user was away (the user's go-ahead,
 2026-11-05: "full permission to run experiments … explore this idea and see if

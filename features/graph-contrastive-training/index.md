@@ -112,6 +112,16 @@ is trained more efficiently and performs better.
 | U41 | **Encoder bottleneck width:** the agent chooses a sane value. |
 | U42 | **A4's question (user):** "are we doing GraphSAGE style message passing to construct the input features or to execute the actual graph node feature learning? Because I thought the graph node feature learning was done node2vec style?" (Answered in chat; the choice is open, section 4.) |
 
+### 2.9 Third round (user, 2026-11-05): decisions and authorisation
+
+| # | Decision (user) |
+|---|---|
+| U43 | **A4: option (a).** The node encoder is an MLP of the node's own inputs (look, action, goal, memory embedding); the graph enters through the walk-mined pairs only. No message passing. |
+| U44 | **p and q on the instance level** (the agent's fix, agreed): a hop instance → hub → instance counts as one step, so two instances sharing a hub are at distance 1 for the node2vec bias; then high p and q keep walks among instances sharing a hub with the previous one. Starting values p = q = 4 (agent). |
+| U45 | **HDBSCAN-soft counts and threshold:** the user's numbers (128 / 32 / 32) "were just guesses". Not every frame needs a cluster, "as long as there is a path across clusters where a random walk has significant probability of reaching". Lower the 0.95 threshold "only if well motivated". |
+| U46 | **Evaluation tasks: crafting table, kill sheep, mining.** Kill zombie is dropped: "the policy can trivially learn to just keep attacking, do slight tracking and otherwise wait for the zombie to come up." |
+| U47 | **Stage A authorised** (arm 1 uniform vs arm 4 the full pipeline, 3 seeds each), to run autonomously on the user's and the teammate's Modal workspaces, under the agent's quoted cap of **$30**. The agent's remaining round-two recommendations (9×16 pooled patch grid, the 88-number action embedding, bottleneck 64, the U25 hinge and U26 ramp) stand as quoted, since the user authorised the run on them. |
+
 ### 2.7 Things the user explicitly rejected or set aside
 
 - **Trajectory stitching:** "I'm not necessarily arguing for trajectory stitching", with the concern "how different minecraft trajectories can be given the highly open-ended and complex world". Not part of the design.

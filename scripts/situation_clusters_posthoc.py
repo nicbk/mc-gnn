@@ -20,15 +20,7 @@ import numpy as np
 sys.path.insert(0, "scripts")
 import situation_clusters as sc
 
-
-def smooth(x: np.ndarray, window: int) -> np.ndarray:
-    """``(T, D)`` mean over the current tick and the ``window - 1`` before it."""
-    if window <= 1:
-        return x
-    total = np.cumsum(np.vstack([np.zeros((1, x.shape[1])), x]), 0)
-    t = np.arange(len(x))
-    lo = np.maximum(0, t - window + 1)
-    return (total[t + 1] - total[lo]) / (t + 1 - lo)[:, None]
+from mcgnn.situations.cluster import smooth
 
 
 def main() -> None:

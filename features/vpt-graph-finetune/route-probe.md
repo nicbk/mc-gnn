@@ -172,3 +172,38 @@ the rates; 97 s inside the simulator).
   (the last frame), most likely punching it. Frames: start (the wall), middle
   (open terrain), end (stone close up), in `outputs/route_probe/sim_frames/`
   locally and `checks/sim-info/result/` on the Volume.
+
+## Waypoint-follower data (gate 1's inputs; 2026-11-05)
+
+The follower is to learn "go to this point" from VPT's own play relabelled
+afterwards (GCSL): each tick's goal is where VPT was some ticks later
+(`waypoint/rollouts.py`, `modal_waypoint.rollouts`; statistics by
+`scripts/waypoint_rollout_stats.py`). Plains worlds, 1,200 ticks (60 s) each.
+
+| Data | Episodes | Forward / attack pressed | Under 1 block in 5 s | Goal ahead / right / left / behind (5 s, of the rest) | Cost |
+|---|---|---|---|---|---|
+| `rl-from-foundation-2x` (the decided checkpoint) | 16 | 0.16 / 0.59 | 0.67 | 0.80 / 0.10 / 0.08 / 0.02 | $0.41 |
+| `foundation-model-2x` | 4 | 0.49 / 0.39 | 0.50 | 0.94 / 0.03 / 0.03 / 0.00 | $0.09 |
+| `foundation-model-2x` + scripted turns | 16 | 0.57 / 0.13 | **0.14** | **0.51 / 0.17 / 0.17 / 0.15** | $0.42 |
+
+- **VPT's own play is poor waypoint data.** The decided checkpoint mostly
+  punches (the RL fine-tune gathers resources), and both checkpoints walk
+  where they face and rarely turn, so future positions are almost always
+  straight ahead: a follower trained on it could learn "stay" or "go straight",
+  not "turn and go there".
+- **The adjustment (the agent's):** scripted camera turns (45–180°, either way,
+  at 10° per tick, every 3–7 s) inserted into the play; those ticks' labels are
+  the turn in VPT's own action indices, so the follower sees "goal to the side →
+  turn". Checked: the turns rotate the player 10° per tick and are recorded as
+  one camera class. With them, goals spread to every side.
+- **Not decided:** this data is from `foundation-model-2x`, not the decided
+  `rl-from-foundation-2x` (which barely walks); the follower's base checkpoint
+  is the user's call.
+- **Shakeout of the follower's training** (5 steps on an L4, $0.085, app
+  `ap-FOFVmAzkFw6WdLBFTMSqCw`): LoRA on the 8 attention projections (790,528
+  trainable parameters), training, the offline gate and saving all run. Its gate
+  numbers (true 4.3719, shuffled 4.3726, none 4.3766 nats) are noise at 5 steps;
+  the gate now needs a 0.05-nat margin, fixed before any full run.
+
+**Spend in this session** (estimates from the rates): simulator check $0.02,
+rollouts $0.41 + $0.09 + $0.42, shakeouts about $0.13: **about $1.10**.

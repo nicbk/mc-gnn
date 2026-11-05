@@ -147,3 +147,49 @@ def follower(
 ) -> None:
     """Train the follower once and print its result."""
     print(json.dumps(train_follower.remote(steps, tag, data, weights), indent=2))
+
+
+LATENTS_RES = Resources(cpu=8.0, memory_mb=32 * 1024, gpu="L4")
+LATENTS_DIR = "waypoint/latents-v1"
+LATENT_FOLDERS = (
+    "rollouts-v1",
+    "rollouts-foundation-model-2x",
+    "rollouts-foundation-model-2x-turns",
+)
+
+
+@app.function(
+    image=modal_app.sim_image,
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    gpu=LATENTS_RES.gpu,
+    cpu=LATENTS_RES.cpu,
+    memory=LATENTS_RES.memory_mb,
+    timeout=30 * 60,
+    retries=0,
+    scaledown_window=2,
+)
+def vpt_latents(weights: str = "foundation-model-2x") -> dict[str, Any]:
+    """VPT's hidden states over every recorded episode (``waypoint.latents``).
+
+    Writes ``waypoint/latents-v1/<data set>/seed<seed>.npz``; an episode already
+    there is skipped. Estimated (2026-11-05): an L4 for 3–8 minutes, about $0.05–0.15.
+    """
+    from pathlib import Path
+
+    from mcgnn.waypoint.latents import run
+
+    started = time.time()
+    root = modal_app.VOLUME_ROOT / "waypoint"
+    result = run(root, list(LATENT_FOLDERS), modal_app.VOLUME_ROOT / LATENTS_DIR,
+                 Path("/tmp/vpt"), weights)  # fmt: skip
+    result["cost_usd_est"] = costs.estimate_cost(
+        time.time() - started, LATENTS_RES.gpu, LATENTS_RES.cpu, LATENTS_RES.memory_mb / 1024
+    )
+    modal_app.volume.commit()
+    return result
+
+
+@app.local_entrypoint()
+def latents(weights: str = "foundation-model-2x") -> None:
+    """Compute the latents once and print the counts and cost."""
+    print(json.dumps(vpt_latents.remote(weights), indent=2))

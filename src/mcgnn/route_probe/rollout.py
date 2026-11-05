@@ -71,8 +71,30 @@ def score(graph: Data, predicted: torch.Tensor) -> Score:
     next_step = hits / max(total, 1)
 
     # The rollout.
+    steps = trace(graph, predicted)
+    reached = (steps[-1].node if steps else start) == target
+    paid = sum(s.cost for s in steps)
+    spl = float(reached) * best[start] / max(paid, best[start])
+    return Score(bool(reached), float(spl), float(next_step))
+
+
+@dataclass(frozen=True)
+class Step:
+    """One tick of a rollout: where the agent is after it, what it paid, and if it bumped."""
+
+    node: int
+    cost: float
+    bumped: bool  # the chosen move was impossible: the agent stayed and lost a step
+
+
+def trace(graph: Data, predicted: torch.Tensor) -> list[Step]:
+    """The greedy rollout (module docstring), step by step, for scoring and for videos."""
+    pred = predicted.detach().cpu().numpy().astype(np.float64)
+    best = graph.y.numpy().astype(np.float64)
+    succ = _successors(graph)
+    start, target = int(graph.start_index), int(graph.target_index)
     hops = _best_hops(graph, succ, best, start, target)
-    v, paid, failed = start, 0.0, set()
+    v, failed, steps = start, set(), []
     for _ in range(4 * hops + 20):
         if v == target:
             break
@@ -81,13 +103,12 @@ def score(graph: Data, predicted: torch.Tensor) -> Score:
             break
         e, u, c = min(options, key=lambda s: pred[s[0]])
         if np.isfinite(c):
-            v, paid = u, paid + c
+            v = u
+            steps.append(Step(v, float(c), False))
         else:
             failed.add(e)
-            paid += 1.0
-    reached = v == target
-    spl = float(reached) * best[start] / max(paid, best[start])
-    return Score(bool(reached), float(spl), float(next_step))
+            steps.append(Step(v, 1.0, True))
+    return steps
 
 
 def _best_hops(graph, succ, best, start, target) -> int:

@@ -400,6 +400,52 @@ def camera_scale() -> dict[str, Any]:
     return {k: v for k, v in result.items() if k != "rows"}
 
 
+# -- Simulator info and VPT check (features/vpt-graph-finetune/route-probe.md) --------------------
+SIM_INFO_RES = Resources(cpu=4.0, memory_mb=12 * 1024)
+
+
+@app.function(
+    image=modal_app.sim_image,
+    volumes={VOLUME_MOUNT: modal_app.volume},
+    secrets=[modal_app.hf_secret],
+    cpu=SIM_INFO_RES.cpu,
+    memory=SIM_INFO_RES.memory_mb,
+    timeout=20 * 60,
+    retries=0,
+    scaledown_window=2,
+)
+def sim_info_check() -> dict[str, Any]:
+    """Info keys, terrain commands and VPT-2x in the simulator (``evaluation.sim_info_check``).
+
+    Runs the check under ``xvfb-run``, as ``camera_scale`` does, and stores the
+    result (and three frames) on the Volume under ``checks/sim-info/``.
+    """
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    import mcgnn
+
+    started = time.time()
+    out = modal_app.VOLUME_ROOT / "checks" / "sim-info" / "result.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    package_parent = str(Path(mcgnn.__file__).resolve().parent.parent)
+    command = [
+        "xvfb-run", "-a", "-s", "-screen 0 1024x768x24",
+        sys.executable, "-u", "-m", "mcgnn.evaluation.sim_info_check", str(out),
+    ]  # fmt: skip
+    env = {**os.environ, "PYTHONPATH": package_parent}
+    subprocess.run(command, check=True, timeout=17 * 60, env=env)
+    result = json.loads(out.read_text())
+    result["cost_usd_est"] = costs.estimate_cost(
+        time.time() - started, None, SIM_INFO_RES.cpu, SIM_INFO_RES.memory_mb / 1024
+    )
+    out.write_text(json.dumps(result, indent=2))
+    modal_app.volume.commit()
+    return result
+
+
 # -- E4-min (features/system2-graph/e4-design.md) -----------------------------------------------
 E4_SYSTEM2 = "Qwen/Qwen3.5-9B"
 E4_EPOCHS = 12  # T3; the gate's original recipe peaked at epochs 12-13

@@ -104,11 +104,13 @@ def test_training_runs_and_learns(data, arm, monkeypatch):
         assert s["curve"][0]["memory_loss"] > 0  # the pair loss is active
 
 
-def test_sampler_weights_downweight_pair_ends(data):
+def test_sampler_weights(data, monkeypatch):
     rows = np.flatnonzero(~data.is_val)
     p = np.stack([rows[:5], rows[100:105]], 1)
-    s = train.Sampler(data, "graph", p, 0)
-    w = s.weight(np.array([rows[0], rows[300]]))
+    ends = np.array([rows[0], rows[300]])
+    assert (train.Sampler(data, "graph", p, 0).weight(ends) == 1).all()  # off (U54)
+    monkeypatch.setattr(train, "IMPORTANCE_WEIGHTS", True)
+    w = train.Sampler(data, "graph", p, 0).weight(ends)
     assert w[1] == pytest.approx(1.0)
     assert w[0] < 1.0
 

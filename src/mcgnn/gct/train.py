@@ -20,8 +20,9 @@ across the subsequence, regardless"; A11: early steps have little memory).
   ends (A2). A pair (origin, partner; ``gct.pairs``) puts both subsequences
   in the same batch (A12), and a **memory loss** pushes apart their end
   memories (U25): ``MEMORY_WEIGHT · relu(cos(m_origin, m_partner))``, the
-  agent's form (U40). Samples carry prioritised-replay importance weights
-  ``(1 / (N · P(i)))^BETA``, normalised by their maximum (A2).
+  agent's form (U40). Prioritised-replay importance weights
+  ``(1 / (N · P(i)))^BETA`` (A2) are implemented but **off** (``IMPORTANCE_WEIGHTS``,
+  U54): every sample weighs 1 in both arms.
 
 Both arms take the same number of updates, batch size and length, so they
 see the same number of supervised steps. Validation loss is logged to catch a
@@ -49,6 +50,9 @@ LENGTH, BATCH, STEPS = 50, 32, 3000  # 0.8 s per update on an L4 (2026-11-05 sha
 LR, WARMUP, MIN_LR_FRACTION = 3e-4, 200, 0.1
 RAMP_START = 0.5
 MEMORY_WEIGHT, BETA = 0.1, 0.5
+# Off (user, 2026-11-06, U54): they were a second difference from the baseline and cut an
+# origin's loss to a tenth, undoing most of the emphasis the sampling puts on it.
+IMPORTANCE_WEIGHTS = False
 ARMS = ("uniform", "graph")
 
 
@@ -76,7 +80,7 @@ class Sampler:
 
     def weight(self, rows: np.ndarray) -> np.ndarray:
         """``(B,)`` float32 importance weights of subsequences ending at ``rows`` (A2)."""
-        if self.arm == "uniform":
+        if self.arm == "uniform" or not IMPORTANCE_WEIGHTS:
             return np.ones(len(rows), dtype=np.float32)
         p = np.array([self.uniform_prob + self.pair_prob.get(int(r), 0.0) for r in rows])
         return ((1 / (self.n * p)) ** BETA / self.max_weight).astype(np.float32)

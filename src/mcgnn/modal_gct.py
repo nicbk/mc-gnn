@@ -277,7 +277,13 @@ def gct_train(
     from mcgnn.gct.dataset import Dataset
 
     steps = steps or stage.STEPS
-    config = {"arm": arm, "seed": seed, "steps": steps, "mine": mine_key}
+    # The uniform arm reads no pairs, so its key leaves the mining out: a re-mine never retrains it.
+    config = {
+        "arm": arm,
+        "seed": seed,
+        "steps": steps,
+        "mine": mine_key if arm == "graph" else None,
+    }
     key, out = _keyed("gct_train", config, "mcgnn.gct.train", dataset_key)
     if (existing := runs.read_record(out)) is not None:
         return existing
@@ -358,6 +364,35 @@ def gct_stage_a(grid: str, labels: str, evaluate: bool = True) -> dict[str, Any]
         out["evaluated"] = {name: e["key"] for name, e in zip(out["trained"], evals, strict=False)}
         out["cost_usd_est"] = round(out["cost_usd_est"] + sum(e["cost_usd_est"] for e in evals), 4)
     return out
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: volume},
+    timeout=6 * 3600,
+    retries=0,
+    cpu=COORD_RES.cpu,
+    memory=COORD_RES.memory_mb,
+    nonpreemptible=COORD_RES.nonpreemptible,
+)
+def gct_arm(dataset_key: str, arm: str, mine_key: str = "") -> dict[str, Any]:
+    """One arm: its ``SEEDS`` trainings in parallel, then their evaluations in parallel.
+
+    ``mine_key`` only for the graph arm. Cached step by step, like ``gct_stage_a``.
+    """
+    trained = list(gct_train.starmap([(dataset_key, mine_key, arm, s) for s in SEEDS]))
+    cfg = eval_config()
+    evals = list(
+        _evaluate().starmap(
+            [(cfg, t["key"]) for t in trained], kwargs={"script": "mcgnn.gct.evaluate_main"}
+        )
+    )
+    return {
+        "arm": arm,
+        "trained": [t["key"] for t in trained],
+        "evaluated": [e["key"] for e in evals],
+        "success": [e["summary"].get("tasks") for e in evals],
+        "cost_usd_est": round(sum(r["cost_usd_est"] for r in trained + evals), 4),
+    }
 
 
 @app.function(

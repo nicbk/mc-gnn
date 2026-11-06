@@ -1,7 +1,6 @@
 # Graph-Mined Contrastive Training of a Memory Policy (Design, 2026-11-05)
 
-**Kind:** experiment design. **Status:** being designed with the user;
-**nothing built, nothing run, nothing decided about cost.** Recorded before a
+**Kind:** experiment design. **Status:** stage A built and run (2026-11-06): no difference between the arms, both near zero ([results-stage-a.md](./results-stage-a.md)). Recorded before a
 context compaction at the user's request (2026-11-05): "we need to record
 down all the little details in everything I said, because there is a lot of
 important details necessary for this to potentially work: if you assume

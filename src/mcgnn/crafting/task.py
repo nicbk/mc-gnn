@@ -36,7 +36,7 @@ from typing import Any
 import numpy as np
 
 from mcgnn.crafting.layout import HOTBAR, INVENTORY, ROLES, mc_slot
-from mcgnn.crafting.recipes import DISTRACTORS, ingredients
+from mcgnn.crafting.recipes import DISTRACTORS, all_recipes, ingredients
 from mcgnn.evaluation.tasks import BASE_SEED, InventoryItem, TaskSpec
 
 DISTRACTOR_P = 0.3
@@ -57,7 +57,9 @@ class Layout:
 
 def layout_for(recipe: str, seed: int) -> Layout:
     """The trial's inventory, from its own generator (module docstring)."""
-    rng = np.random.default_rng([seed, 7])
+    # The recipe is part of the stream: with the seed alone, trial k of every recipe put its
+    # stacks in the same slots (seen 2026-11-06).
+    rng = np.random.default_rng([seed, 7, all_recipes().index(recipe)])
     items = [(item, n + int(rng.integers(0, 3))) for item, n in ingredients(recipe).items()]
     if rng.random() < DISTRACTOR_P:
         names = rng.choice(DISTRACTORS, size=int(rng.integers(1, 3)), replace=False)

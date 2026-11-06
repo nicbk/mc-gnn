@@ -34,7 +34,7 @@ from mcgnn import costs, modal_app
 app = modal.App("mcgnn-crafting", image=modal_app.image)
 volume = modal_app.volume
 ROOT = Path(modal_app.VOLUME_MOUNT) / "crafting"
-RUN_TAG = "v3"  # v1: exact-slot metric; v2: raw DINO vectors (slot leak through compression); 2026-11-06
+RUN_TAG = "v4"  # v1 exact-slot metric; v2 raw DINO (slot leak); v3 codebook merged iron+gold; 2026-11-06
 TRAIN_GPUS = ["L4", "A10G"]
 GPU = "A10G"
 CHUNK = 40_000  # crops per call (40k × 768 B = 31 MB in, 82 MB out as float16)

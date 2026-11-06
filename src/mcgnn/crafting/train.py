@@ -1,8 +1,7 @@
 """Behaviour cloning of the move-edge decisions (C5) for one arm and seed.
 
 **Data** (``Table``): the decisions of the training split (``features``); a
-sample's node vectors are its 47 crops' item codes (the centres of their DINO
-vectors' codes, ``features.quantise_table``), its goal the Qwen3-Embedding
+sample's node vectors are its 47 crops' item codes (their codes' centres, ``items``), its goal the Qwen3-Embedding
 vector of a task text: the episode's own paraphrase or the template
 (``recipes.task_text``), each with probability ½ (evaluation uses the template).
 
@@ -31,6 +30,7 @@ import torch
 
 from mcgnn.crafting.arms import ARMS, build, count
 from mcgnn.crafting.graph import Thresholds, empty
+from mcgnn.crafting.items import Items
 from mcgnn.crafting.layout import HOTBAR, INVENTORY, N_SLOTS, ROLES
 from mcgnn.crafting.recipes import all_recipes, task_text
 
@@ -75,8 +75,8 @@ def load(table: Path, embed=None) -> Table:
     return Table(
         crop=d["crop"], source=d["source"], target=d["target"], split=d["split"],
         recipe=d["recipe"], episode=d["episode"],
-        # Each crop's item code's centre (``features.quantise_table``), not its raw vector.
-        vectors=torch.from_numpy(np.load(table / "centres.npy")[np.load(table / "codes.npy")]),
+        # Each crop's item code's centre (``items``), not its raw vector.
+        vectors=torch.from_numpy(Items.load(table / "items.npz").centres[np.load(table / "codes.npy")]),
         own_goal=np.array([index[tasks[int(e)]] for e in d["episode"]]),
         template_goal=np.array([index[task_text(recipes[r])] for r in d["recipe"]]),
         goals=torch.from_numpy(vectors.astype(np.float32)), texts=texts,

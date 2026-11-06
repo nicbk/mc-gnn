@@ -44,7 +44,9 @@ NOT_IN_DATA = ("diamond_pickaxe", "wooden_pickaxe")
 
 # Items that appear in a recipe's inventory but in none of its cells, as the dataset shows some
 # (string, logs, a pickaxe in a diamond-axe episode). The evaluation adds a few (``task``).
-DISTRACTORS = ("string", "oak_log", "feather", "flint", "coal", "wheat", "bone", "apple")
+# Oak logs are left out: their crops are within the item codes' reject threshold of oak
+# planks (``items``), so a log would read as planks.
+DISTRACTORS = ("string", "feather", "flint", "coal", "wheat", "bone", "apple")
 
 
 def all_recipes() -> list[str]:

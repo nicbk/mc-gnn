@@ -42,6 +42,21 @@ DIM = 1024
 SPLITS = (TRAIN, VAL, HELD)
 
 
+COUNT_BOX = (slice(8, 16), slice(9, 16))  # rows, columns of a crop where the stack size is drawn
+
+
+def mask_count(crops: np.ndarray) -> np.ndarray:
+    """A copy of ``(N, 16, 16, 3)`` crops with the stack-size digits' corner set to the slot grey.
+
+    The digits moved DINO's vector more than some items differ (2026-11-06,
+    ``items`` module docstring); the icon loses its bottom-right corner, the same
+    for every crop.
+    """
+    out = np.array(crops, copy=True)
+    out[:, COUNT_BOX[0], COUNT_BOX[1]] = 139
+    return out
+
+
 class CropEncoder:
     """Frozen DINOv3 ViT-L/16 over upscaled slot crops (module docstring)."""
 
@@ -70,7 +85,8 @@ class CropEncoder:
 
     @torch.inference_mode()
     def __call__(self, crops: np.ndarray, batch: int = 256) -> np.ndarray:
-        """``(N, 16, 16, 3)`` uint8 → ``(N, DIM)`` float32 CLS vectors."""
+        """``(N, 16, 16, 3)`` uint8 → ``(N, DIM)`` float32 CLS vectors of the count-masked crops."""
+        crops = mask_count(crops)
         out = []
         for i in range(0, len(crops), batch):
             x = torch.from_numpy(crops[i : i + batch]).to(self.device)
@@ -166,81 +182,3 @@ def encode(out: Path, encoder: CropEncoder, log=print) -> None:
         done_path.write_text(str(min(i + step, len(crops))))
         log(f"encoded {min(i + step, len(crops))}/{len(crops)}")
 
-
-def codebook(vectors: np.ndarray, counts: np.ndarray, threshold: float) -> tuple[np.ndarray, np.ndarray]:
-    """Item codes: one vector per item type, from the crops' DINO vectors.
-
-    Why (2026-11-06): a slot's crop also tells *which slot* it is. The dataset's
-    video compression leaves a different artifact pattern in each slot, and the
-    grid cell was identified from its empty crop alone in 84% of validation
-    decisions (chance 11%). Positions then leak to every arm through the pixels,
-    including the "no-position" arm 1, and the pattern does not carry over to the
-    simulator's frames. Quantising each crop to its item's code removes it, and is
-    the user's own wording of C6 ("each item type has a separate node feature value").
-
-    Leader clustering in order of frequency: a crop joins the first code whose
-    vector is within ``threshold`` cosine (gate 3's equality threshold), else
-    starts a new code, so two codes are never as close as the threshold. Returns
-    ``(centres (K, D) float32 unit, code (U,) int64)``.
-
-    Args:
-        vectors: ``(U, D)`` the unique crops' vectors.
-        counts: ``(U,)`` how often each unique crop occurs (most frequent lead).
-        threshold: the cosine at or above which two crops show the same item.
-    """
-    unit = vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
-    order = np.argsort(-counts, kind="stable")
-    centres: list[np.ndarray] = []
-    code = np.full(len(unit), -1, dtype=np.int64)
-    for i in order:
-        if centres:
-            sims = np.stack(centres) @ unit[i]
-            j = int(sims.argmax())
-            if sims[j] >= threshold:
-                code[i] = j
-                continue
-        code[i] = len(centres)
-        centres.append(unit[i])
-    return np.stack(centres).astype(np.float32), code
-
-
-EMPTY_CODE = 0
-
-
-def quantise_table(table: Path) -> dict:
-    """Write ``codes.npy`` ``(U,)`` and ``centres.npy`` ``(K, D)``: each unique crop's item code.
-
-    Code ``EMPTY_CODE`` is every crop gate 3 calls empty (cosine to the empty
-    vector at least ``empty_cos``), its centre the empty vector: the empty slots
-    alone formed four codes by their compression patterns. The other crops get
-    ``codebook`` codes from 1. Training and evaluation read a node's vector as
-    its code's centre (``train.load``, ``agent.LearnedPolicy``).
-    """
-    d = np.load(table / "decisions.npz")
-    vec = np.load(table / "vectors.npy").astype(np.float32)
-    th = json.loads((table / "thresholds.json").read_text())
-    empty_vec = np.load(table / "empty_vector.npy")
-    unit = vec / np.linalg.norm(vec, axis=1, keepdims=True)
-    is_empty = unit @ empty_vec >= th["empty_cos"]
-    counts = np.bincount(d["crop"].ravel(), minlength=len(vec))
-    full = np.flatnonzero(~is_empty)
-    centres, code_full = codebook(vec[full], counts[full], th["equal_cos"])
-    codes = np.full(len(vec), EMPTY_CODE, dtype=np.int64)
-    codes[full] = code_full + 1
-    centres = np.concatenate([empty_vec[None].astype(np.float32), centres])
-    np.save(table / "codes.npy", codes)
-    np.save(table / "centres.npy", centres)
-    summary = {"codes": len(centres), "empty_share_of_unique": round(float(is_empty.mean()), 4)}
-    (table / "codebook.json").write_text(json.dumps(summary))
-    return summary
-
-
-def quantise(vectors: np.ndarray, centres: np.ndarray, empty_cos: float) -> np.ndarray:
-    """``(N, D)`` live crop vectors → ``(N, D)`` their codes' centres (``quantise_table``'s rule).
-
-    Empty when within ``empty_cos`` of the empty centre; otherwise the nearest item code.
-    """
-    unit = vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
-    sims = unit @ centres.T
-    code = np.where(sims[:, EMPTY_CODE] >= empty_cos, EMPTY_CODE, 1 + sims[:, 1:].argmax(1))
-    return centres[code]

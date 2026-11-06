@@ -113,20 +113,17 @@ def test_tooltip_detector():
 
 
 def test_graph_edges():
-    ends, typ = fixed_edges()
+    _, typ = fixed_edges()
     assert (typ < 8).sum() == 40  # 8-neighbour pairs of a 3×3 grid, both ways
     assert (typ == TO_OUTPUT).sum() == 9
-    empty = np.zeros(8)
-    empty[0] = 1
-    th = Thresholds(0.9, 0.9, empty)
-    v = torch.zeros(1, N_NODES, 8)
-    v[0, :, 0] = 1.0  # every crop empty
-    v[0, 3] = torch.tensor([0, 1, 0, 0, 0, 0, 0, 0.0])  # cell 3 and inventory 20: same item
-    v[0, 20] = v[0, 3]
-    v[0, 21] = torch.tensor([0, 0, 1, 0, 0, 0, 0, 0.0])  # another item
-    g, e, t = batch_edges(v, th)
-    eq = e[:, t == EQUAL].T.tolist()
-    assert sorted(eq) == [[3, 20], [20, 3]]
+    basis = torch.eye(8)
+    th = Thresholds(basis[0].numpy(), basis[1].numpy())  # code centres: empty, other
+    v = basis[0].repeat(1, N_NODES, 1)  # every slot empty
+    v[0, 3] = v[0, 20] = basis[2]  # the same item in cell 3 and inventory slot 20
+    v[0, 21] = basis[3]  # another item
+    v[0, 30] = v[0, 31] = basis[1]  # two unknown items: no edge between them
+    _, e, t = batch_edges(v, th)
+    assert sorted(e[:, t == EQUAL].T.tolist()) == [[3, 20], [20, 3]]
 
 
 @pytest.mark.parametrize("arm", ["gps_plain", "gps_slot_ids", "gps_gine", "tconv", "json"])
@@ -134,7 +131,7 @@ def test_arms_learn_a_batch(arm):
     from mcgnn.crafting.arms import build
 
     torch.manual_seed(0)
-    th = Thresholds(0.95, 0.95, np.ones(1024))
+    th = Thresholds(np.eye(1024)[0], np.eye(1024)[1])
     p = build(arm, th)
     v = torch.randn(8, N_NODES, 1024)
     g = torch.randn(8, 1024)

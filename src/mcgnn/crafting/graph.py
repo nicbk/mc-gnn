@@ -12,16 +12,12 @@ Edges, directed, each with a type:
 Inventory and hotbar slots have no adjacency edges (user, 2026-11-06: "we can
 leave out edges for inventory and hotbar").
 
-**Equality** (``equality``) compares the slots' DINO vectors: two non-empty
-crops are the same item when their cosine is at least ``EQUAL_COS``; a crop is
-empty when its cosine to the empty-slot vector is at least ``EMPTY_COS``. Both
-thresholds are fixed by gate 3 (``scripts/crafting_dino_gate.py``) and stored in
-the table (``thresholds.json``).
+**Equality** (``equality``): two nodes with the same item code (``items``),
+neither empty nor an unknown item (``Thresholds``).
 """
 
 from __future__ import annotations
 
-import json
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -55,17 +51,28 @@ def fixed_edges() -> tuple[torch.Tensor, torch.Tensor]:
 
 
 class Thresholds:
-    """Gate 3's cosine thresholds and the empty-slot vector."""
+    """What makes two nodes equal, and which nodes are empty or an unknown item.
 
-    def __init__(self, equal_cos: float, empty_cos: float, empty_vector: np.ndarray):
-        self.equal_cos, self.empty_cos = equal_cos, empty_cos
-        v = torch.as_tensor(empty_vector, dtype=torch.float32)
-        self.empty_vector = v / v.norm()
+    Node vectors are item codes' centres (``items``), so two nodes show the same
+    item exactly when their vectors are the same: ``equal_cos`` is just below 1.
+    Empty slots and ``OTHER`` items (distractors, crafted items) have no equality
+    edges: an empty slot is "the same" as every other one, and two unknown items
+    need not be the same item.
+    """
+
+    EXACT = 0.9999
+
+    def __init__(self, empty_vector: np.ndarray, other_vector: np.ndarray):
+        self.equal_cos = self.empty_cos = self.EXACT
+        e, o = (torch.as_tensor(v, dtype=torch.float32) for v in (empty_vector, other_vector))
+        self.empty_vector, self.other_vector = e / e.norm(), o / o.norm()
 
     @classmethod
     def load(cls, table: Path) -> Thresholds:
-        t = json.loads((table / "thresholds.json").read_text())
-        return cls(t["equal_cos"], t["empty_cos"], np.load(table / "empty_vector.npy"))
+        from mcgnn.crafting.items import Items
+
+        items = Items.load(table / "items.npz")
+        return cls(items.centres[items.empty], items.centres[items.other])
 
 
 def unit(vectors: torch.Tensor) -> torch.Tensor:
@@ -78,10 +85,11 @@ def empty(vectors: torch.Tensor, th: Thresholds) -> torch.Tensor:
 
 
 def equality(vectors: torch.Tensor, th: Thresholds) -> torch.Tensor:
-    """``(B, N_NODES, N_NODES)`` bool: same item, both non-empty, not the same node."""
+    """``(B, N_NODES, N_NODES)`` bool: same item code, neither empty nor ``OTHER``, not the same node."""
     u = unit(vectors)
     same = u @ u.transpose(1, 2) >= th.equal_cos
-    full = ~empty(vectors, th)
+    other = u @ th.other_vector.to(vectors.device) >= th.EXACT
+    full = ~empty(vectors, th) & ~other
     eye = torch.eye(N_NODES, dtype=torch.bool, device=vectors.device)
     return same & full[:, :, None] & full[:, None, :] & ~eye
 

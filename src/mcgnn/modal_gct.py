@@ -600,3 +600,38 @@ def gct_smoke_eval(train_key: str) -> dict[str, Any]:
 
     cfg = replace(eval_config(), trials=1, videos_per_task=1)
     return _evaluate().remote(cfg, train_key, script="mcgnn.gct.evaluate_main")
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: volume},
+    timeout=4 * 3600,
+    retries=0,
+    cpu=COORD_RES.cpu,
+    memory=COORD_RES.memory_mb,
+    nonpreemptible=COORD_RES.nonpreemptible,
+)
+def gct_evaluate(train_keys: str, gpu: str = "A10G") -> dict[str, Any]:
+    """Evaluate trained policies (comma-separated train keys) in parallel on ``gpu``.
+
+    2026-11-06: Modal had no L4s for the evaluations, so both arms are evaluated
+    on A10s (the same GPU type for every policy, so the encoder's numerics match).
+    The evaluation's own record prices an L4 (``modal_app.EVAL_RES``); the A10's
+    true cost is in this function's return value.
+    """
+    keys = [k.strip() for k in train_keys.split(",") if k.strip()]
+    evaluate = modal_app.evaluate.with_options(gpu=gpu)
+    cfg = eval_config()
+    evals = list(
+        evaluate.starmap([(cfg, k) for k in keys], kwargs={"script": "mcgnn.gct.evaluate_main"})
+    )
+    res = modal_app.EVAL_RES
+    gpu_key = "A10" if gpu.upper().startswith("A10") else gpu
+    true_cost = [
+        costs.estimate_cost(e["seconds"], gpu_key, res.cpu, res.memory_mb / 1024) for e in evals
+    ]
+    return {
+        "gpu": gpu,
+        "evaluated": dict(zip(keys, [e["key"] for e in evals], strict=True)),
+        "summaries": dict(zip(keys, [e["summary"] for e in evals], strict=True)),
+        "cost_usd": round(sum(true_cost), 4),
+    }

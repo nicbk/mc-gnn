@@ -11,8 +11,9 @@ At each decision it builds the observation the way training's table was built
   crop was at the pick-up decision, while a stack is held by the parser's rule
   (a pick-up until a put-down or an output take); else the training table's
   empty crop (``empty_crop.npy``);
-- the crops' DINO vectors (``features.CropEncoder``, the same checkpoint), and
-  the template task text's vector (the table's ``goals.npz``).
+- the crops' DINO vectors (``features.CropEncoder``, the same checkpoint),
+  quantised to the table's item codes (``features.quantise``), and the template
+  task text's vector (the table's ``goals.npz``).
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ import numpy as np
 import torch
 
 from mcgnn.crafting.arms import build
+from mcgnn.crafting.features import quantise
 from mcgnn.crafting.graph import Thresholds
 from mcgnn.crafting.layout import GRID, HELD_NODE, HOTBAR, INVENTORY, OUTPUT, ROLES, crops
 
@@ -60,6 +62,7 @@ class LearnedPolicy:
         goals = np.load(table / "goals.npz")
         self.goal_of = {str(t): v for t, v in zip(goals["texts"], goals["vectors"], strict=True)}
         self.empty = np.load(table / "empty_crop.npy")
+        self.centres = np.load(table / "centres.npy")
         self.encoder, self.device = encoder, device
         self.log: list[dict] = []
 
@@ -74,7 +77,9 @@ class LearnedPolicy:
         slot_crops = crops(compress(frame))
         held = self.held if self.held is not None else self.empty
         all_crops = np.concatenate([slot_crops, held[None]])
-        vectors = torch.from_numpy(self.encoder(all_crops)).float()[None].to(self.device)
+        raw = self.encoder(all_crops)
+        coded = quantise(raw, self.centres, self.th.empty_cos)
+        vectors = torch.from_numpy(coded).float()[None].to(self.device)
         src, tgt = (int(x) for x in self.policy.decide(vectors, self.goal))
         if src >= 0 and src != HELD_NODE and ROLES[src] != OUTPUT and ROLES[tgt] == GRID:
             self.held = slot_crops[src].copy()  # a pick-up (parser's rule)

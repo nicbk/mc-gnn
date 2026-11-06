@@ -34,7 +34,7 @@ from mcgnn import costs, modal_app
 app = modal.App("mcgnn-crafting", image=modal_app.image)
 volume = modal_app.volume
 ROOT = Path(modal_app.VOLUME_MOUNT) / "crafting"
-RUN_TAG = "v2"  # v1: one tconv run scored by exact slots only (2026-11-06)  # bump when the table, the arms or the training change
+RUN_TAG = "v3"  # v1: exact-slot metric; v2: raw DINO vectors (slot leak through compression); 2026-11-06
 TRAIN_GPUS = ["L4", "A10G"]
 GPU = "A10G"
 CHUNK = 40_000  # crops per call (40k × 768 B = 31 MB in, 82 MB out as float16)
@@ -165,14 +165,18 @@ def eval_run(run: str, group: str, recipes: list[str], trials: int) -> dict:
 
 
 @app.local_entrypoint()
-def evaluate(
-    runs: str, seen_trials: int = 2, held_trials: int = 20, groups: str = "held,seen"
-) -> None:
+def evaluate(runs: str, seen_trials: int = 2, held_trials: int = 20, chunks: int = 1) -> None:
+    """Each run on the held-out recipes, and on the seen ones split over ``chunks`` containers.
+
+    Chunks shorten the wall time; the cost is about the same (each container
+    also pays one Minecraft launch per recipe it holds).
+    """
     from mcgnn.crafting.recipes import HELD_OUT, all_recipes
 
     seen = [r for r in all_recipes() if r not in HELD_OUT]
-    plan = {"held": (list(HELD_OUT), held_trials), "seen": (seen, seen_trials)}
-    jobs = [(run, g, *plan[g]) for run in runs.split(",") for g in groups.split(",")]
+    groups = [("held", list(HELD_OUT), held_trials)]
+    groups += [(f"seen{c}", seen[c::chunks], seen_trials) for c in range(chunks)]
+    jobs = [(run, g, recipes, n) for run in runs.split(",") for g, recipes, n in groups]
     total = 0.0
     for r in eval_run.starmap(jobs):
         total += r["cost_usd"]

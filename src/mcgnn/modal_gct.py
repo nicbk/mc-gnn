@@ -188,12 +188,16 @@ def _priced(res: modal_app.Resources) -> modal_app.Resources:
     import torch
 
     name = torch.cuda.get_device_name(0)
-    gpu = next((g for g in ("L40S", "A10", "L4") if g in name), res.gpu)
+    known = {"L40S": "L40S", "A100": "A100-80GB", "A10": "A10", "L4": "L4"}
+    gpu = next((v for k, v in known.items() if k in name), res.gpu)
     return dataclasses.replace(res, gpu=gpu)
 
 
-# Training holds the 145 × 256 int8 tokens of every step in memory (about 17 GB).
-TRAIN_RES = modal_app.Resources(cpu=4.0, memory_mb=32768, gpu="L4")
+# Training holds the 145 × 256 int8 tokens of every step in memory (about 17 GB). Stage A'
+# trains 12 whole episodes per update: out of memory on a 22 GB L4/A10 (2026-11-06), so
+# 48 GB or more.
+TRAIN_RES = modal_app.Resources(cpu=4.0, memory_mb=32768, gpu="L40S")
+TRAIN_GPUS = ["L40S", "A100-80GB"]
 # HDBSCAN for the graph stage only; the training image stays the base image, so the
 # evaluation's library check against the training record passes.
 mining_image = modal_app.base_image.pip_install("hdbscan==0.8.44").add_local_python_source(
@@ -257,9 +261,9 @@ def gct_mine(dataset_key: str) -> dict[str, Any]:
 
 @app.function(
     volumes={VOLUME_MOUNT: volume},
-    timeout=2 * 3600,  # expected ~45 min (3,000 updates at 0.8 s)
+    timeout=3 * 3600,  # stage A': set from the timing run
     retries=0,
-    gpu=GPU_FALLBACK,
+    gpu=TRAIN_GPUS,
     cpu=TRAIN_RES.cpu,
     memory=TRAIN_RES.memory_mb,
 )

@@ -1,7 +1,6 @@
 # Object-Graph Controller (Design, 2026-11-06)
 
-**Kind:** experiment design. **Status:** direction chosen by the user;
-nothing built, nothing run.
+**Kind:** experiment design. **Status:** set aside (2026-11-06) for [../relational-crafting/](../relational-crafting/index.md): a star graph of player-to-object edges adds nothing a transformer over the same tokens lacks.
 
 ## The user's direction (2026-11-06)
 

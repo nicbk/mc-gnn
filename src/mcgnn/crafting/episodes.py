@@ -1,0 +1,70 @@
+"""The dataset's episodes this experiment uses, and their split (C9, C10).
+
+``mc_scripted_gui`` (GameWAM, Hugging Face ``Yunncheng/gamewam-minecraft``,
+Apache-2.0): 100 episodes per recipe. Kept: the experiment's recipes
+(``recipes.all_recipes``), hand-crafted episodes only (an episode that clicks
+the recipe-book button is dropped; features/relational-crafting/index.md).
+
+**Split** (``split_of``): a held-out recipe (``recipes.HELD_OUT``) is never
+trained on; of the others, ``VAL_SHARE`` of each recipe's episodes (by a
+hash of the episode index, so the split does not depend on order) are
+validation.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from mcgnn.crafting.recipes import HELD_OUT, all_recipes
+
+REPO_ID = "Yunncheng/gamewam-minecraft"
+ROOT = "mc_scripted_gui"
+BOOK_BUTTON = (246, 139)  # the recipe-book button's centre (px)
+VAL_SHARE = 0.1
+TRAIN, VAL, HELD = "train", "val", "held_out"
+
+
+@dataclass(frozen=True)
+class Episode:
+    index: int
+    recipe: str  # e.g. "iron_pickaxe"
+    task: str  # the episode's own task text (a paraphrase)
+
+    def parquet(self) -> str:
+        return f"{ROOT}/data/chunk-{self.index // 1000:03d}/episode_{self.index:06d}.parquet"
+
+    def video(self) -> str:
+        c = self.index // 1000
+        return f"{ROOT}/videos/chunk-{c:03d}/observation.images/episode_{self.index:06d}.mp4"
+
+
+def listed(meta_episodes: Path) -> list[Episode]:
+    """The experiment's recipes' episodes, from ``meta/episodes.jsonl`` (book ones not yet dropped)."""
+    wanted = set(all_recipes())
+    out = []
+    for line in meta_episodes.open():
+        e = json.loads(line)
+        recipe = e["event_key"].removeprefix("craft_item:")
+        if recipe in wanted:
+            out.append(Episode(int(e["episode_index"]), recipe, e["tasks"][0]))
+    return out
+
+
+def uses_book(actions: np.ndarray, cursor: np.ndarray) -> bool:
+    """Whether any left click lands on the recipe-book button (``actions`` ``(T, 22)``)."""
+    down = actions[:, 9] > 0.5
+    starts = np.flatnonzero(np.r_[down[0], down[1:] & ~down[:-1]])
+    near = np.abs(cursor[starts] - np.array(BOOK_BUTTON)).max(1) < 10
+    return bool(near.any())
+
+
+def split_of(e: Episode) -> str:
+    if e.recipe in HELD_OUT:
+        return HELD
+    h = int(hashlib.sha256(str(e.index).encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
+    return VAL if h < VAL_SHARE else TRAIN

@@ -1,32 +1,38 @@
 """Training the memory policy: the uniform baseline (arm 1) and the graph-mined arm (arm 4).
 
-**Sequence training with consistent memory** (U24). A sample is a
-subsequence of one episode, ``LENGTH`` steps (10 s) ending at a chosen step
-(shorter at an episode's start). It runs forward in time from empty memory,
-each step reading the memories the policy itself wrote at the steps before
-(backpropagation through the whole subsequence).
+**Stage A' scheme: run-up, then train to the episode's end** (user, 2026-11-06,
+U55). A sample is a **node** ``i`` (a training step) and its whole episode
+(a 60 s window that ends at its event):
 
-**Loss per step**: VPT's behavioural cloning (button cross-entropy on every
-tick; camera cross-entropy on ticks where the camera moved), weighted by a
-linear ramp from ``RAMP_START`` (0.5) at the subsequence's first step to 1 at
-its end (U26, U40: later steps count more, and "we do need good loss signal
-across the subsequence, regardless"; A11: early steps have little memory).
+1. **Run-up**: the policy runs forward from the episode's first step with
+   empty memory, exactly as it plays, so the memory at ``i`` is the one it
+   would really have. No gradient flows through steps before
+   ``i - MEMORY_GRAD_STEPS``.
+2. **Memory building** (the user: "we can train in the memory building as
+   well"): the ``MEMORY_GRAD_STEPS`` steps before ``i`` carry gradients but no
+   action loss, so the memory loss at ``i`` trains how memory is built.
+3. **Training** from ``i`` to the episode's end: VPT's behavioural cloning per
+   step (button cross-entropy on every tick; camera cross-entropy on ticks
+   where the camera moved), weighted by a ramp from ``RAMP_START`` at ``i`` to 1
+   at the end (U26, U40), and ×``EVENT_WEIGHT`` on the episode's last
+   ``EVENT_STEPS`` steps, where the approach, hits or recipe happen (user: ×3).
+   Every sample therefore contains its window's event; stage A's 50-step
+   subsequences ending at ``i`` reached the last 2 s only 3.3% of the time.
 
-**The arms** (U22, stage A; one variable between them is the sampling):
+**The arms** (one variable between them is which nodes are sampled):
 
-- ``uniform`` (arm 1, U22): every subsequence ends at a uniformly drawn
-  training step; no memory loss.
-- ``graph`` (arm 4): each batch is half graph-mined pairs and half uniform
-  ends (A2). A pair (origin, partner; ``gct.pairs``) puts both subsequences
-  in the same batch (A12), and a **memory loss** pushes apart their end
-  memories (U25): ``MEMORY_WEIGHT · relu(cos(m_origin, m_partner))``, the
-  agent's form (U40). Prioritised-replay importance weights
-  ``(1 / (N · P(i)))^BETA`` (A2) are implemented but **off** (``IMPORTANCE_WEIGHTS``,
-  U54): every sample weighs 1 in both arms.
+- ``uniform`` (arm 1, U22): every node is a uniformly drawn training step; no
+  memory loss.
+- ``graph``: half of each batch is graph-mined pairs (``gct.pairs``, both
+  nodes of a pair in the same batch, A12), half uniform nodes (A2). A **memory
+  loss** pushes apart the memories the policy writes at a pair's two nodes
+  (U25): ``MEMORY_WEIGHT · relu(cos(m_origin, m_partner))``. Importance
+  weights are off (U54): every sample weighs 1.
 
-Both arms take the same number of updates, batch size and length, so they
-see the same number of supervised steps. Validation loss is logged to catch a
-broken run, never to choose a checkpoint (U39): the final weights are kept.
+Both arms take the same number of updates and batch size. Validation loss
+(the same scheme, fixed validation nodes) is logged to catch a broken run,
+never to choose a checkpoint (U39): the final weights are kept. Stage A's
+scheme (subsequences of 50 steps ending at the node) is at commit ``af444a9``.
 """
 
 from __future__ import annotations
@@ -46,7 +52,11 @@ from mcgnn.gct.policy import HISTORY, MemoryPolicy, PolicyConfig
 if TYPE_CHECKING:
     from mcgnn.gct.dataset import Dataset
 
-LENGTH, BATCH, STEPS = 50, 32, 3000  # 0.8 s per update on an L4 (2026-11-05 shakeout)
+# Per update: BATCH episodes of up to 300 steps run in sequence, so an update is several times
+# a stage-A one; fewer updates keep the cost about the same (agent, 2026-11-06).
+BATCH, STEPS = 12, 1000
+MEMORY_GRAD_STEPS = 25  # steps before the node that carry gradients (memory building)
+EVENT_STEPS, EVENT_WEIGHT = 25, 3.0  # the last 5 s of an episode, weighted x3 (user)
 LR, WARMUP, MIN_LR_FRACTION = 3e-4, 200, 0.1
 RAMP_START = 0.5
 MEMORY_WEIGHT, BETA = 0.1, 0.5
@@ -86,32 +96,46 @@ class Sampler:
         return ((1 / (self.n * p)) ** BETA / self.max_weight).astype(np.float32)
 
     def batch(self) -> tuple[np.ndarray, int]:
-        """``(BATCH,)`` end rows and the number of leading pair slots (pairs interleaved)."""
+        """``(BATCH,)`` node rows and the number of leading pair slots (pairs interleaved)."""
         if self.arm == "uniform":
             return self.rng.choice(self.train_rows, BATCH), 0
-        n_pairs = BATCH // 4  # half the batch: BATCH / 4 pairs of two
+        n_pairs = BATCH // 4  # half the batch: BATCH / 4 pairs of two nodes
         chosen = self.pairs[self.rng.integers(0, len(self.pairs), n_pairs)].reshape(-1)
         rest = self.rng.choice(self.train_rows, BATCH - len(chosen))
         return np.concatenate([chosen, rest]), len(chosen)
 
 
-def gather(data: Dataset, ends: np.ndarray) -> dict[str, np.ndarray]:
-    """Subsequences ending at ``ends``, left-padded to ``LENGTH`` (``valid`` marks real steps)."""
-    b = len(ends)
-    starts = np.maximum(ends - LENGTH + 1, ends - data.pos[ends])
-    raw = np.arange(LENGTH)[None] + (ends - LENGTH + 1)[:, None]  # (B, L), may precede the episode
-    valid = raw >= starts[:, None]
-    idx = np.where(valid, raw, ends[:, None])  # padding reads a real row; its loss weight is 0
+def gather(data: Dataset, nodes: np.ndarray) -> dict[str, np.ndarray]:
+    """Each node's whole episode, right-padded to the longest (``valid`` marks real steps).
+
+    Also per sample: ``node`` (the node's step in its episode), the loss weight
+    of every step (``weight``: 0 before the node, the ramp from the node to the
+    end, ×``EVENT_WEIGHT`` on the last ``EVENT_STEPS``) and ``grad`` (True from
+    ``MEMORY_GRAD_STEPS`` before the node on).
+    """
+    b = len(nodes)
+    starts = nodes - data.pos[nodes]
+    lengths = np.array([data.episodes[data.episode[n]]["n_steps"] for n in nodes])
+    t = int(lengths.max())
+    steps = np.arange(t)[None]  # (1, T)
+    valid = steps < lengths[:, None]
+    idx = np.where(valid, starts[:, None] + steps, nodes[:, None])  # padding reads a real row
     flat = idx.reshape(-1)
+    node = data.pos[nodes][:, None]
+    span = (lengths[:, None] - 1 - node).clip(min=1)
+    ramp = RAMP_START + (1 - RAMP_START) * (steps - node) / span
+    weight = np.where(valid & (steps >= node), ramp, 0.0)
+    weight = np.where(steps >= lengths[:, None] - EVENT_STEPS, weight * EVENT_WEIGHT, weight)
     return {
-        "tokens": data.tokens[flat].reshape(b, LENGTH, *data.tokens.shape[1:]),
-        "scales": data.scales[flat].reshape(b, LENGTH, -1),
-        "buttons": data.buttons[flat].reshape(b, LENGTH, -1).astype(np.int64),
-        "camera": data.camera[flat].reshape(b, LENGTH, -1).astype(np.int64),
-        "goal": data.goal_vectors[data.goal[ends]],
+        "tokens": data.tokens[flat].reshape(b, t, *data.tokens.shape[1:]),
+        "scales": data.scales[flat].reshape(b, t, -1),
+        "buttons": data.buttons[flat].reshape(b, t, -1).astype(np.int64),
+        "camera": data.camera[flat].reshape(b, t, -1).astype(np.int64),
+        "goal": data.goal_vectors[data.goal[nodes]],
         "valid": valid,
-        "rank": np.cumsum(valid, 1) - 1,  # step number within the real subsequence
-        "length": valid.sum(1),
+        "weight": weight.astype(np.float32),
+        "grad": valid & (steps >= node - MEMORY_GRAD_STEPS),
+        "node": data.pos[nodes].astype(np.int64),
     }
 
 
@@ -128,43 +152,55 @@ def to_device(batch: dict[str, np.ndarray], device: str) -> dict[str, torch.Tens
 def unroll(
     policy: MemoryPolicy, x: dict[str, torch.Tensor], null_camera: int
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Run the subsequences forward; per-subsequence weighted BC loss ``(B,)`` and end memories."""
+    """Run every episode forward from its start (module docstring).
+
+    Returns the per-sample weighted BC loss ``(B,)`` and the memory each sample
+    wrote at its node ``(B, memory_dim)``. Steps before a sample's gradient
+    window still run (the run-up) but pass on a detached memory; steps before
+    every sample's window run without autograd at all.
+    """
     b, length = x["valid"].shape
-    m = policy.cfg.memory_dim
-    history = x["vision"].new_zeros(b, HISTORY, m)
+    history = x["vision"].new_zeros(b, HISTORY, policy.cfg.memory_dim)
     filled = torch.zeros(b, HISTORY, dtype=torch.bool, device=x["valid"].device)
     loss = x["vision"].new_zeros(b)
-    weights = (
-        RAMP_START
-        + (1 - RAMP_START) * x["rank"].float() / (x["length"][:, None] - 1).clamp(min=1).float()
-    )
-    weights = weights * x["valid"]
+    at_node = x["vision"].new_zeros(b, policy.cfg.memory_dim)
+    first_grad = int(x["grad"].float().argmax(1).min())  # the earliest gradient step in the batch
     for t in range(length):
-        logits_b, logits_c, mem = policy.step(x["vision"][:, t], x["goal"], history, filled)
-        nll_b = (
-            nn.functional.cross_entropy(
-                logits_b.flatten(0, 1).float(), x["buttons"][:, t].reshape(-1), reduction="none"
-            )
-            .reshape(b, -1)
-            .mean(1)
-        )
-        moved = (x["camera"][:, t] != null_camera).float()
-        nll_c = nn.functional.cross_entropy(
-            logits_c.flatten(0, 1).float(), x["camera"][:, t].reshape(-1), reduction="none"
-        ).reshape(b, -1)
-        nll_c = (nll_c * moved).sum(1) / moved.sum(1).clamp(min=1)
-        loss = loss + weights[:, t] * (nll_b + nll_c)
-        ok = x["valid"][:, t, None]
-        mem = torch.where(ok, mem.float(), history[:, 0])
-        history = torch.cat([mem[:, None], history[:, :-1]], 1)
-        filled = torch.cat([ok, filled[:, :-1]], 1)  # padding is only ever on the left
-    return loss / weights.sum(1).clamp(min=1e-6), history[:, 0]
+        with torch.set_grad_enabled(torch.is_grad_enabled() and t >= first_grad):
+            logits_b, logits_c, mem = policy.step(x["vision"][:, t], x["goal"], history, filled)
+            w = x["weight"][:, t]
+            if bool((w > 0).any()):
+                nll_b = (
+                    nn.functional.cross_entropy(
+                        logits_b.flatten(0, 1).float(),
+                        x["buttons"][:, t].reshape(-1),
+                        reduction="none",
+                    )
+                    .reshape(b, -1)
+                    .mean(1)
+                )
+                moved = (x["camera"][:, t] != null_camera).float()
+                nll_c = nn.functional.cross_entropy(
+                    logits_c.flatten(0, 1).float(), x["camera"][:, t].reshape(-1), reduction="none"
+                ).reshape(b, -1)
+                nll_c = (nll_c * moved).sum(1) / moved.sum(1).clamp(min=1)
+                loss = loss + w * (nll_b + nll_c)
+            mem = mem.float()
+            mem = torch.where(x["grad"][:, t, None], mem, mem.detach())  # run-up: no gradient
+            here = x["node"] == t
+            at_node = torch.where(here[:, None], mem, at_node)
+            ok = x["valid"][:, t, None]
+            mem = torch.where(ok, mem, history[:, 0])  # padding (right) keeps the last memory
+            history = torch.cat([mem[:, None], history[:, :-1]], 1)
+            filled = torch.cat([ok, filled[:, :-1]], 1)
+    return loss / x["weight"].sum(1).clamp(min=1e-6), at_node
 
 
-def _lr(step: int) -> float:
-    if step < WARMUP:
-        return LR * (step + 1) / WARMUP
-    progress = (step - WARMUP) / max(1, STEPS - WARMUP)
+def _lr(step: int, total: int) -> float:
+    warmup = min(WARMUP, total // 10)
+    if step < warmup:
+        return LR * (step + 1) / warmup
+    progress = (step - warmup) / max(1, total - warmup)
     return LR * (MIN_LR_FRACTION + (1 - MIN_LR_FRACTION) * 0.5 * (1 + math.cos(math.pi * progress)))
 
 
@@ -174,8 +210,8 @@ def _prefetch(data: Dataset, sampler: Sampler, steps: int) -> Queue:
 
     def work() -> None:
         for _ in range(steps):
-            ends, n_pair = sampler.batch()
-            q.put((gather(data, ends), sampler.weight(ends), n_pair))
+            nodes, n_pair = sampler.batch()
+            q.put((gather(data, nodes), sampler.weight(nodes), n_pair))
 
     threading.Thread(target=work, daemon=True).start()
     return q
@@ -202,29 +238,29 @@ def run(
     ).to(device)
     opt = torch.optim.AdamW(policy.parameters(), lr=LR, weight_decay=0.05)
     sampler = Sampler(data, arm, pairs, seed)
-    val_rows = np.flatnonzero(data.is_val & (data.pos >= LENGTH - 1))
-    val_ends = np.random.default_rng([seed, 9]).choice(
-        val_rows, min(256, len(val_rows)), replace=False
+    val_rows = np.flatnonzero(data.is_val)
+    val_nodes = np.random.default_rng([seed, 9]).choice(
+        val_rows, min(48, len(val_rows)), replace=False
     )
     batches = _prefetch(data, sampler, steps)
     started, curve = time.time(), []
     for step in range(steps):
         batch, weight, n_pair = batches.get()
         for g in opt.param_groups:
-            g["lr"] = _lr(step)
+            g["lr"] = _lr(step, steps)
         x = to_device(batch, device)
         with torch.autocast(
             "cuda" if device.startswith("cuda") else "cpu",
             dtype=torch.bfloat16,
             enabled=device.startswith("cuda"),
         ):
-            per_seq, ends = unroll(policy, x, null_camera)
+            per_seq, at_node = unroll(policy, x, null_camera)
         w = torch.from_numpy(weight).to(device)
         bc = (w * per_seq).sum() / w.sum()
         memory_loss = per_seq.new_zeros(())
         if n_pair:
-            e = nn.functional.normalize(ends[:n_pair].float(), dim=-1).reshape(
-                -1, 2, ends.shape[-1]
+            e = nn.functional.normalize(at_node[:n_pair].float(), dim=-1).reshape(
+                -1, 2, at_node.shape[-1]
             )
             memory_loss = torch.relu((e[:, 0] * e[:, 1]).sum(-1)).mean()
         loss = bc + MEMORY_WEIGHT * memory_loss
@@ -232,15 +268,15 @@ def run(
         loss.backward()
         nn.utils.clip_grad_norm_(policy.parameters(), 1.0)
         opt.step()
-        if step % 250 == 0 or step == steps - 1:
+        if step % 100 == 0 or step == steps - 1:
             row = {
                 "step": step,
-                "bc": float(bc),
-                "memory_loss": float(memory_loss),
+                "bc": float(bc.detach()),
+                "memory_loss": float(memory_loss.detach()),
                 "seconds": round(time.time() - started, 1),
             }
-            if step % 1000 == 0 or step == steps - 1:
-                row["val_bc"] = validate(policy, data, val_ends, null_camera, device)
+            if step % 500 == 0 or step == steps - 1:
+                row["val_bc"] = validate(policy, data, val_nodes, null_camera, device)
             curve.append(row)
             log(f"train {arm} seed {seed}: {row}")
     return policy.eval(), {
@@ -254,13 +290,13 @@ def run(
 
 @torch.no_grad()
 def validate(
-    policy: MemoryPolicy, data: Dataset, ends: np.ndarray, null_camera: int, device: str
+    policy: MemoryPolicy, data: Dataset, nodes: np.ndarray, null_camera: int, device: str
 ) -> float:
-    """Mean weighted BC loss on fixed validation subsequences (a health check, not a selector)."""
+    """Mean weighted BC loss on fixed validation nodes (a health check, not a selector)."""
     policy.eval()
     out = []
-    for i in range(0, len(ends), BATCH):
-        x = to_device(gather(data, ends[i : i + BATCH]), device)
+    for i in range(0, len(nodes), BATCH):
+        x = to_device(gather(data, nodes[i : i + BATCH]), device)
         with torch.autocast(
             "cuda" if device.startswith("cuda") else "cpu",
             dtype=torch.bfloat16,

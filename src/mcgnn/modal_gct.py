@@ -394,10 +394,13 @@ def gct_graph_arm(dataset_key: str) -> dict[str, Any]:
     memory=COORD_RES.memory_mb,
     nonpreemptible=COORD_RES.nonpreemptible,
 )
-def gct_arm(dataset_key: str, arm: str, mine_key: str = "") -> dict[str, Any]:
+def gct_arm(
+    dataset_key: str, arm: str, mine_key: str = "", eval_gpu: str = "A10G"
+) -> dict[str, Any]:
     """One arm: its ``SEEDS`` trainings in parallel, then their evaluations in parallel.
 
-    ``mine_key`` only for the graph arm. Cached step by step, like ``gct_stage_a``.
+    ``mine_key`` only for the graph arm. ``eval_gpu``: the evaluations' GPU type, the
+    same for every policy compared (Modal had no L4s on 2026-11-06). Cached step by step.
     """
     if arm == "graph":
         from mcgnn.gct.pairs import gate
@@ -414,7 +417,7 @@ def gct_arm(dataset_key: str, arm: str, mine_key: str = "") -> dict[str, Any]:
     trained = list(gct_train.starmap([(dataset_key, mine_key, arm, s) for s in SEEDS]))
     cfg = eval_config()
     evals = list(
-        _evaluate().starmap(
+        modal_app.evaluate.with_options(gpu=eval_gpu).starmap(
             [(cfg, t["key"]) for t in trained], kwargs={"script": "mcgnn.gct.evaluate_main"}
         )
     )

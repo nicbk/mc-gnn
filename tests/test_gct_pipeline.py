@@ -79,20 +79,52 @@ def test_mining_end_to_end(data, tmp_path, monkeypatch):
     assert np.isfinite(traj).all()
 
 
-def test_gather_pads_at_episode_start(data, monkeypatch):
-    monkeypatch.setattr(train, "LENGTH", 10)
-    ends = np.array([data.episodes[0]["start"] + 3, data.episodes[1]["start"] + 20])
-    x = train.gather(data, ends)
-    assert x["valid"][0].sum() == 4
-    assert x["valid"][0, -4:].all()
-    assert not x["valid"][0, :6].any()
-    assert x["valid"][1].all()
-    assert (x["rank"][0, -1], x["rank"][1, -1]) == (3, 9)
+def test_gather_runs_up_from_the_episode_start_and_weights_the_event(data):
+    ep = data.episodes[1]
+    node = ep["start"] + 30
+    x = train.gather(data, np.array([node, data.episodes[0]["start"]]))
+    n = ep["n_steps"]
+    assert x["valid"].shape == (2, n)
+    assert x["node"].tolist() == [30, 0]
+    w = x["weight"][0]
+    assert (w[:30] == 0).all()  # run-up: no action loss before the node
+    assert w[30] == pytest.approx(train.RAMP_START)
+    assert w[n - 1] == pytest.approx(train.EVENT_WEIGHT)  # ramp 1 at the end, x3 in the event
+    last = n - train.EVENT_STEPS
+    assert w[last] / w[last - 1] > 2.5  # the jump into the event window
+    grad = x["grad"][0]
+    assert not grad[: 30 - train.MEMORY_GRAD_STEPS].any()
+    assert grad[30 - train.MEMORY_GRAD_STEPS :].all()
+
+
+def test_memory_at_the_node_depends_on_the_run_up(data):
+    torch.manual_seed(0)
+    policy = MemoryPolicy(PolicyConfig(layers=1, width=32, heads=2, memory_dim=16)).eval()
+    node = data.episodes[0]["start"] + 40
+    x = train.to_device(train.gather(data, np.array([node])), "cpu")
+    with torch.no_grad():
+        _, m1 = train.unroll(policy, x, 60)
+        x["vision"][:, :10] = 0  # change only the run-up, far before the gradient window
+        _, m2 = train.unroll(policy, x, 60)
+    assert not torch.allclose(m1, m2)  # memory at the node carries the run-up
+
+
+def test_no_gradient_before_the_memory_window(data, monkeypatch):
+    monkeypatch.setattr(train, "MEMORY_GRAD_STEPS", 5)
+    torch.manual_seed(0)
+    policy = MemoryPolicy(PolicyConfig(layers=1, width=32, heads=2, memory_dim=16))
+    node = data.episodes[0]["start"] + 40
+    x = train.to_device(train.gather(data, np.array([node])), "cpu")
+    x["vision"].requires_grad_(True)
+    loss, m = train.unroll(policy, x, 60)
+    (loss.sum() + m.sum()).backward()
+    g = x["vision"].grad[0].abs().sum((1, 2))
+    assert (g[:35] == 0).all()  # before node - 5: the run-up passes no gradient
+    assert (g[35:41] > 0).all()  # memory building and the node itself
 
 
 @pytest.mark.parametrize("arm", train.ARMS)
 def test_training_runs_and_learns(data, arm, monkeypatch):
-    monkeypatch.setattr(train, "LENGTH", 8)
     monkeypatch.setattr(train, "BATCH", 8)
     rows = np.flatnonzero(~data.is_val)
     fake_pairs = np.stack([rows[::50][:10], rows[25::50][:10]], 1)

@@ -12,7 +12,8 @@ own generators, derived from the seed (sampling, goal choice, initialisation).
 
 **Validation** every ``EVAL_EVERY`` steps and at the end, on the validation
 split with the template text: the share of decisions whose source (or stop)
-and target are both right (``move_acc``). Gate 4 needs it ≥ 90% (arm 1, the
+and target are both right, a put-down's or output's target counting as right
+when it is any empty player slot (``move_acc``, ``evaluate``). Gate 4 needs it ≥ 90% (arm 1, the
 no-position floor, is exempt).
 """
 
@@ -28,7 +29,8 @@ import numpy as np
 import torch
 
 from mcgnn.crafting.arms import ARMS, build, count
-from mcgnn.crafting.graph import Thresholds
+from mcgnn.crafting.graph import Thresholds, empty
+from mcgnn.crafting.layout import HOTBAR, INVENTORY, N_SLOTS, ROLES
 from mcgnn.crafting.recipes import all_recipes, task_text
 
 if TYPE_CHECKING:
@@ -91,19 +93,34 @@ def batch(
 
 
 @torch.no_grad()
-def evaluate(policy, t: Table, rows: np.ndarray, device: str) -> dict[str, float]:
-    """Decision accuracy on ``rows`` with the template text (module docstring)."""
+def evaluate(policy, t: Table, rows: np.ndarray, device: str, th: Thresholds) -> dict[str, float]:
+    """Decision accuracy on ``rows`` with the template text (module docstring).
+
+    ``move_acc`` (gate 4): the source (or stop) is right and the target is right,
+    where a target in the inventory or hotbar (a put-down, or taking the output)
+    is right when it is any empty inventory or hotbar slot: the script puts
+    stacks down in an arbitrary empty slot (never back where they came from, 0 of
+    2,071 put-downs), so only "empty" can be learned, and it is all the game
+    needs. ``exact_move_acc`` also asks for the script's own slot.
+    """
     policy.eval()
-    right, n = 0, 0
+    right, exact, n = 0, 0, 0
+    player = torch.as_tensor(np.isin(ROLES[:N_SLOTS], (INVENTORY, HOTBAR)), device=device)
     for i in range(0, len(rows), 256):
         r = rows[i : i + 256]
         b = batch(t, r, t.template_goal[r], device)
         src, tgt = policy.decide(b["vectors"], b["goal"])
-        ok = (src == b["source"]) & ((b["source"] < 0) | (tgt == b["target"]))
-        right += int(ok.sum())
+        same_src = src == b["source"]
+        is_stop = b["source"] < 0
+        tgt_c = tgt.clamp(min=0)
+        free = empty(b["vectors"], th)[torch.arange(len(r)), tgt_c] & player[tgt_c]
+        wants_free = player[b["target"].clamp(min=0)] & ~is_stop
+        ok_target = (tgt == b["target"]) | (wants_free & free)
+        right += int((same_src & (is_stop | ok_target)).sum())
+        exact += int((same_src & (is_stop | (tgt == b["target"]))).sum())
         n += len(r)
     policy.train()
-    return {"move_acc": right / max(n, 1)}
+    return {"move_acc": right / max(n, 1), "exact_move_acc": exact / max(n, 1)}
 
 
 def run(t: Table, arm: str, seed: int, th: Thresholds, device: str = "cpu", steps: int = STEPS,
@@ -138,7 +155,7 @@ def run(t: Table, arm: str, seed: int, th: Thresholds, device: str = "cpu", step
         if (step + 1) % EVAL_EVERY == 0 or step + 1 == steps:
             point = {"step": step + 1, "loss": round(float(loss), 4),
                      **{k: round(float(v), 4) for k, v in stats.items()},
-                     **evaluate(policy, t, val_rows, device), "seconds": round(time.time() - t0)}  # fmt: skip
+                     **evaluate(policy, t, val_rows, device, th), "seconds": round(time.time() - t0)}  # fmt: skip
             curve.append(point)
             log(json.dumps({"arm": arm, "seed": seed, **point}))
     record = {"arm": arm, "seed": seed, "parameters": count(policy), "steps": steps, "batch": BATCH,

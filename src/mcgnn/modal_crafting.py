@@ -34,7 +34,7 @@ from mcgnn import costs, modal_app
 app = modal.App("mcgnn-crafting", image=modal_app.image)
 volume = modal_app.volume
 ROOT = Path(modal_app.VOLUME_MOUNT) / "crafting"
-RUN_TAG = "v1"  # bump when the table, the arms or the training change
+RUN_TAG = "v2"  # v1: one tconv run scored by exact slots only (2026-11-06)  # bump when the table, the arms or the training change
 TRAIN_GPUS = ["L4", "A10G"]
 GPU = "A10G"
 CHUNK = 40_000  # crops per call (40k × 768 B = 31 MB in, 82 MB out as float16)

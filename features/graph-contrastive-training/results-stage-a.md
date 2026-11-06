@@ -64,3 +64,23 @@ both are near zero. No trial errored (540 of 540 finished).
 
 Plus shakeouts, smoke runs, a stopped first mining and the stopped runs: about
 $2-3. **Stage A total: about $16-17** (under the $30 cap).
+
+## Stage A' (stopped by the user, 2026-11-06 05:50 UTC)
+
+Training scheme U55 (run-up from the episode start, train node → end, memory
+building trained, ×3 on the last 5 s), 2,000 updates × 12 episodes, on L40S
+GPUs; evaluations on A10s, the same 90 worlds. The user stopped the stage to
+move to a new direction; three policies were evaluated, the other three
+trainings were stopped at about update 1,700-1,800 and never evaluated.
+
+| Policy | Crafting table | Kill sheep | Mine iron ore | Total | Stage A, same arm, seed and trials |
+|---|---|---|---|---|---|
+| Uniform seed 0 | 0/30 | 2/30 | 2/30 | 4/90 | 2/90 |
+| Uniform seed 1 | 0/30 | 0/30 | 2/30 | 2/90 | 2/90 |
+| Graph seed 0 | 0/30 | 2/30 | 5/30 | 7/90 | 1/90 |
+
+The new scheme raised success on the same trials (13 vs 5 for these three
+policies; sheep 4 vs 0). The graph seed is ahead of both uniform seeds, but it
+is one seed, within the uniform seeds' spread (2-4), and mostly iron ore; no
+conclusion about the arms. Training cost about $2 per run on L40S (the three
+completed: $1.95-2.16); the stopped ones were billed up to the stop.

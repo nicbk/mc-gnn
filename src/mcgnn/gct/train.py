@@ -54,7 +54,9 @@ if TYPE_CHECKING:
 
 # Per update: BATCH episodes of up to 300 steps run in sequence, so an update is several times
 # a stage-A one. 2,000 updates x 12 episodes x ~150 trained steps is about 3.6M supervised
-# steps, experiment 1's amount (user, 2026-11-06: "let's match experiment 1's compute").
+# steps (user, 2026-11-06: "let's match experiment 1's compute"). Experiment 1 itself had
+# 2,385 updates and about 2.4M (15 epochs x 10,119 clips x one 16-step window; corrected
+# 2026-11-06 from an earlier 3.6M), so this is about 1.5x its supervised steps.
 BATCH, STEPS = 12, 2000
 MEMORY_GRAD_STEPS = 25  # steps before the node that carry gradients (memory building)
 EVENT_STEPS, EVENT_WEIGHT = 25, 3.0  # the last 5 s of an episode, weighted x3 (user)

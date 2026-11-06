@@ -38,7 +38,7 @@ def test_walks_stay_on_instances_and_move(data):
         data.cls, data.action_emb, data.goal, data.goal_vectors, data.episode, data.is_val
     )
     assert summary["instances"] == int((~data.is_val).sum())
-    assert summary["look"]["hubs"] >= 2  # the 6 synthetic looks are found
+    assert summary["look"]["hubs"] >= 2  # the synthetic looks are found
     walker = Walker(g, "cpu")
     path = walker.walk(torch.arange(50), 20, seed=0)
     assert path.shape == (50, 21)
@@ -192,9 +192,11 @@ def test_pairs_gate_refuses_pairs_that_do_not_look_alike():
     assert len(pairs.gate(good | {"pairs_traj_cosine": 0.9})) == 1
 
 
-def test_goal_hubs_are_off(data):
+def test_only_look_hubs_are_on(data):
     g, summary = graph.build(
         data.cls, data.action_emb, data.goal, data.goal_vectors, data.episode, data.is_val
     )
     assert summary["goal"]["hubs"] == 0
-    assert (g.hubs[:, 2] == -1).all()
+    assert summary["action"]["hubs"] == 0
+    assert (g.hubs[:, 1:] == -1).all()
+    assert summary["look"]["hubs"] > 0

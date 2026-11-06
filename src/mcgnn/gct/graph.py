@@ -35,6 +35,7 @@ MIN_CLUSTER = {"look": 50, "action": 200, "goal": 2}  # on the fitting subsample
 FIT_SAMPLE = 50_000
 TYPES = ("look", "action", "goal")
 GOAL_HUBS = False  # U52
+ACTION_HUBS = False  # U53
 
 
 @dataclass
@@ -148,7 +149,15 @@ def build(
         "look": soft_clusters(
             look, look, MIN_CLUSTER["look"], rng, selection="leaf", require_not_noise=False
         ),
-        "action": soft_clusters(action, action, MIN_CLUSTER["action"], rng),
+        # Action hubs are off too (user, 2026-11-06, U53): the policy never reads actions, so the
+        # pairs should be close in look only; action hubs joined frames that act alike (part of
+        # "same function") however they look. Actions stay in the trajectory encoder and as a
+        # node-encoder input. ``ACTION_HUBS`` turns them back on.
+        "action": (
+            soft_clusters(action, action, MIN_CLUSTER["action"], rng)
+            if ACTION_HUBS
+            else np.full(len(rows), -1)
+        ),
         # Goal hubs are off for now (user, 2026-11-06, U52): every frame was in one and they are
         # few and huge, so walks moved through them and the mined pairs shared goals instead of
         # looks. The goal stays an input everywhere; ``GOAL_HUBS`` turns them back on.

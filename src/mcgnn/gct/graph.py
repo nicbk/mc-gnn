@@ -31,7 +31,7 @@ import numpy as np
 
 THRESHOLD = 0.95
 PCA_DIMS = {"look": 16, "action": 16}
-MIN_CLUSTER = {"look": 100, "action": 200, "goal": 2}  # on the fitting subsample
+MIN_CLUSTER = {"look": 50, "action": 200, "goal": 2}  # on the fitting subsample
 FIT_SAMPLE = 50_000
 TYPES = ("look", "action", "goal")
 
@@ -64,7 +64,12 @@ def _pca(x: np.ndarray, dims: int) -> np.ndarray:
 
 
 def soft_clusters(
-    fit_points: np.ndarray, predict: np.ndarray, min_cluster: int, rng: np.random.Generator
+    fit_points: np.ndarray,
+    predict: np.ndarray,
+    min_cluster: int,
+    rng: np.random.Generator,
+    selection: str = "eom",
+    require_not_noise: bool = True,
 ) -> np.ndarray:
     """HDBSCAN fitted on ``fit_points`` (subsampled to ``FIT_SAMPLE``); ``(len(predict),)`` ids.
 
@@ -76,6 +81,10 @@ def soft_clusters(
     only 8% of points reached 0.95 raw, 99% after dividing by the row sum
     (agent's check, 2026-11-05; recorded as U48 in
     features/graph-contrastive-training). Others get -1.
+
+    ``selection``: HDBSCAN's ``cluster_selection_method``. ``require_not_noise``
+    False drops the noise condition, keeping only the threshold (the look hubs,
+    U51).
     """
     import hdbscan
 
@@ -85,6 +94,7 @@ def soft_clusters(
     model = hdbscan.HDBSCAN(
         min_cluster_size=min_cluster,
         min_samples=min(min_cluster, 10),
+        cluster_selection_method=selection,
         prediction_data=True,
         core_dist_n_jobs=-1,
     ).fit(fit)
@@ -96,7 +106,9 @@ def soft_clusters(
         labels, _ = hdbscan.approximate_predict(model, chunk)
         m = np.atleast_2d(hdbscan.membership_vector(model, chunk))
         given_in_a_cluster = m / m.sum(1, keepdims=True).clip(min=1e-12)
-        confident = (labels >= 0) & (given_in_a_cluster.max(1) >= THRESHOLD)
+        confident = given_in_a_cluster.max(1) >= THRESHOLD
+        if require_not_noise:
+            confident &= labels >= 0
         out[i : i + 20000] = np.where(confident, given_in_a_cluster.argmax(1), -1)
     return out
 
@@ -130,7 +142,11 @@ def build(
     # Goals: the distinct goal texts are clustered (one point each).
     goals = _pca(goal_vectors.astype(np.float32), min(PCA_DIMS["look"], len(goal_vectors)))
     assigned = {
-        "look": soft_clusters(look, look, MIN_CLUSTER["look"], rng),
+        # Look hubs (user, 2026-11-06, U51): HDBSCAN's leaf clusters (25 on the real data),
+        # membership >= 0.95 given a cluster, no noise condition.
+        "look": soft_clusters(
+            look, look, MIN_CLUSTER["look"], rng, selection="leaf", require_not_noise=False
+        ),
         "action": soft_clusters(action, action, MIN_CLUSTER["action"], rng),
         "goal": _goal_hubs(goals, rng)[goal[rows]],
     }

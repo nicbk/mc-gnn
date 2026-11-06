@@ -306,8 +306,8 @@ def gct_train(
 
 
 def _evaluate() -> Any:
-    """The base app's evaluation, allowed the same GPU fallback (its record prices an L4)."""
-    return modal_app.evaluate.with_options(gpu=GPU_FALLBACK)
+    """The base app's evaluation (on its L4; ``with_options`` takes one GPU type, not a list)."""
+    return modal_app.evaluate
 
 
 def eval_config() -> Any:
@@ -517,3 +517,19 @@ def look_sheets(exemplars: str, out_dir: str) -> None:
                 draw.text((label + c * w + 2, y + h), event, fill="black")
         sheet.save(out / f"looks-{setting}.png")
         print(out / f"looks-{setting}.png")
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: volume},
+    timeout=2 * 3600,
+    retries=0,
+    cpu=COORD_RES.cpu,
+    memory=COORD_RES.memory_mb,
+    nonpreemptible=COORD_RES.nonpreemptible,
+)
+def gct_smoke_eval(train_key: str) -> dict[str, Any]:
+    """One trial of each task for an already trained policy: the live path in the simulator."""
+    from dataclasses import replace
+
+    cfg = replace(eval_config(), trials=1, videos_per_task=1)
+    return _evaluate().remote(cfg, train_key, script="mcgnn.gct.evaluate_main")

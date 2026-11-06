@@ -442,3 +442,78 @@ def gct_smoke(grid: str, labels: str) -> dict[str, Any]:
     cfg = replace(eval_config(), trials=1, videos_per_task=1)
     evaluated = _evaluate().remote(cfg, trained["key"], script="mcgnn.gct.evaluate_main")
     return {"dataset": data, "mine": mined, "train": trained["summary"], "evaluate": evaluated}
+
+
+@app.function(volumes={VOLUME_MOUNT: volume}, timeout=30 * 60, retries=0, cpu=4.0, memory=8192)
+def gct_frames(items: list[dict[str, Any]], width: int = 320) -> list[bytes]:
+    """JPEG bytes of window frames, one per item, for contact sheets of clusters.
+
+    Each item names a ``clip_id`` (e.g. ``7xx-w60-012345``) and a decision
+    ``step``; the frame is the one starting that step, as the extraction encoded it.
+
+    Used by ``scripts/gct_look_clusters.py``; about $0.01.
+    """
+    import io
+
+    import av
+
+    out = []
+    for item in items:
+        split, _, index = item["clip_id"].rpartition("-")
+        episode = int(index)
+        path = (
+            modal_app.VOLUME_ROOT
+            / "gamewam"
+            / "vpt_event"
+            / split
+            / "videos"
+            / f"chunk-{episode // 1000:03d}"
+            / "observation.images"
+            / f"episode_{episode:06d}.mp4"
+        )
+        target = 4 * int(item["step"])
+        with av.open(str(path)) as container:
+            for i, frame in enumerate(container.decode(video=0)):
+                if i == target:
+                    image = frame.to_image()
+                    break
+        image = image.resize((width, width * image.height // image.width))
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=85)
+        out.append(buffer.getvalue())
+    return out
+
+
+@app.local_entrypoint()
+def look_sheets(exemplars: str, out_dir: str) -> None:
+    """Contact sheets (one PNG per setting) of the clusters in ``exemplars`` (a JSON list).
+
+    ``modal run src/mcgnn/modal_gct.py::look_sheets --exemplars <json> --out-dir <dir>``;
+    each row of a sheet is one cluster, labelled with its index and its frames' events.
+    """
+    import io
+
+    from PIL import Image, ImageDraw
+
+    items = json.loads(Path(exemplars).read_text())
+    images = [Image.open(io.BytesIO(b)) for b in gct_frames.remote(items)]
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    for setting in sorted({i["setting"] for i in items}):
+        rows: dict[int, list[int]] = {}
+        for k, item in enumerate(items):
+            if item["setting"] == setting:
+                rows.setdefault(item["cluster"], []).append(k)
+        w, h = images[0].size
+        label = 150
+        sheet = Image.new("RGB", (label + 8 * w, len(rows) * (h + 14)), "white")
+        draw = ImageDraw.Draw(sheet)
+        for r, (cluster, ks) in enumerate(sorted(rows.items())):
+            y = r * (h + 14)
+            draw.text((4, y + 4), f"cluster {cluster}", fill="black")
+            for c, k in enumerate(ks):
+                sheet.paste(images[k], (label + c * w, y))
+                event = items[k]["event"].split(":")[1][:22]
+                draw.text((label + c * w + 2, y + h), event, fill="black")
+        sheet.save(out / f"looks-{setting}.png")
+        print(out / f"looks-{setting}.png")

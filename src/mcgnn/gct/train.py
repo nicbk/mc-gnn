@@ -53,8 +53,9 @@ if TYPE_CHECKING:
     from mcgnn.gct.dataset import Dataset
 
 # Per update: BATCH episodes of up to 300 steps run in sequence, so an update is several times
-# a stage-A one; fewer updates keep the cost about the same (agent, 2026-11-06).
-BATCH, STEPS = 12, 1000
+# a stage-A one. 2,000 updates x 12 episodes x ~150 trained steps is about 3.6M supervised
+# steps, experiment 1's amount (user, 2026-11-06: "let's match experiment 1's compute").
+BATCH, STEPS = 12, 2000
 MEMORY_GRAD_STEPS = 25  # steps before the node that carry gradients (memory building)
 EVENT_STEPS, EVENT_WEIGHT = 25, 3.0  # the last 5 s of an episode, weighted x3 (user)
 LR, WARMUP, MIN_LR_FRACTION = 3e-4, 200, 0.1

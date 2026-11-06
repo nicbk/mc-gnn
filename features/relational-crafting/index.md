@@ -24,6 +24,8 @@ mining and mob chasing experiments".
 | C2 | **A visuomotor policy, behaviour learned**: "Given pixel inputs and action outputs, then craft. We are permitted to use e.g. DINO frozen vision backbone and other intermediary architectures, but this means that the behavior must be learned." (Agent's reading, to confirm: cropping the screen into slots by the menu's fixed layout is an allowed intermediary; which slot to click is learned.) |
 | C3 | **The structure is relational and permutation-equivariant**, not just per-slot features: "There's real permutation equivariant structure in modeling that e.g. any item of one type goes into a particular crafting grid slot and so forth for other slots that need to be filled, and then certain items follow certain structures in the crafting grid as well." |
 | C4 | **The test is compositional generalisation of a task-text-conditioned crafting policy**: "if ... the policy has seen diamonds for one recipe and pickaxes for another recipe but not how to craft diamond pickaxes, then a significant result would be if the policy can generalize to knowing how to carry out the crafting actions for e.g. 'diamond pickaxe'". |
+| C5 | **Action: choose a slot and a click type** (the agent's proposal; user, 2026-11-06: "we can try it for now"). The policy picks one of 47 slots (9 grid cells, the output, 36 inventory) and left/right/done; a fixed executor moves the cursor in a straight line to the slot centre and clicks, as the script does. The user flagged that recipe-book episodes remain in the data and might help or hurt (see the agent's proposal below). Not built. |
+| C6 | **Graph** (user, 2026-11-06): "the crafting grid is a 2D grid that always has a value: empty node has a value and then each item type has a separate node feature value. We could also model the main inventory and the hotbar as being disconnected 2D grid as well. Then across any slot we can have a separate link type for 'equality edge'." The user asked why the goal should link to every slot (agent's answer: it doesn't need dedicated edges, see below). Not built. |
 
 ## The agent's proposals (not decided)
 
@@ -105,6 +107,23 @@ MineStudio 1.1.6 locally (Java 8 + Xvfb, no Modal).
   (reward at step 127 of 152). In GUI mode the cursor moves `camera / 0.144`
   px per tick, as in the data; the GUI and slot positions are identical.
   Probe script: the agent's scratchpad (`probe/replay.py`), not in the repo.
+
+## The agent's proposals after C5-C6 (not decided)
+
+- **Drop the recipe-book episodes (21%)**: a slot-choice action cannot express
+  a click on the book or its panel, and an open book shifts the GUI so the
+  fixed slot crops are wrong. The kept episodes were checked: all 30,033 clicks
+  land on slot centres, none on the book.
+- **Per-slot DINO crops at decision steps only**, re-embedding only crops that
+  changed (hash cache); DINO size chosen by the slot-identification check.
+- **Inventory and hotbar adjacency edges**: the agent suggests leaving them
+  out, since starting slots are random and carry no crafting meaning;
+  adjacency then only lets the model memorise positions and breaks
+  equivariance to permuting the inventory. Grid edges carry their direction
+  (one relation type per offset).
+- **Goal**: broadcast to every node (a goal virtual node or FiLM), identically
+  in the flat baseline; no per-slot goal edges.
+- **Extra nodes**: the output slot and the item held on the cursor.
 
 ## Not decided
 

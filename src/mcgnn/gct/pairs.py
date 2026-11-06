@@ -90,8 +90,10 @@ def _capped(candidates: np.ndarray, scores: np.ndarray) -> np.ndarray:
     return out
 
 
-def describe(pairs_idx: np.ndarray, hubs: np.ndarray, traj_unit: np.ndarray) -> dict:
-    """Diagnostics of the mined pairs: shared look hub and trajectory cosine, vs random pairs."""
+def describe(
+    pairs_idx: np.ndarray, hubs: np.ndarray, traj_unit: np.ndarray, cls_unit: np.ndarray
+) -> dict:
+    """Diagnostics of the mined pairs against random pairs: look hub, CLS and trajectory cosine."""
     o, p = pairs_idx[:, 0], pairs_idx[:, 1]
     rng = np.random.default_rng(0)
     r = rng.integers(0, len(hubs), len(o))
@@ -102,4 +104,28 @@ def describe(pairs_idx: np.ndarray, hubs: np.ndarray, traj_unit: np.ndarray) -> 
         "random_share_look_hub": look(o, r),
         "pairs_traj_cosine": cos(o, p),
         "random_traj_cosine": cos(o, r),
+        "pairs_cls_cosine": float((cls_unit[o] * cls_unit[p]).sum(1).mean()),
+        "random_cls_cosine": float((cls_unit[o] * cls_unit[r]).sum(1).mean()),
     }
+
+
+CLS_MARGIN = 0.1  # fixed 2026-11-06, before the run it gates
+
+
+def gate(summary: dict) -> list[str]:
+    """Why the mined pairs must not train the graph arm (empty: they pass).
+
+    The pairs are meant to be same look, different function (U16): they must
+    look more alike than random pairs (DINOv3 CLS cosine above by
+    ``CLS_MARGIN``) and have less similar trajectories. The first real mining
+    (2026-11-06) failed this: CLS cosine -0.14 against 0.01 for random pairs.
+    """
+    failures = []
+    if summary["pairs_cls_cosine"] < summary["random_cls_cosine"] + CLS_MARGIN:
+        failures.append(
+            f"pairs do not look alike: CLS cosine {summary['pairs_cls_cosine']:.3f} "
+            f"vs random {summary['random_cls_cosine']:.3f} (+{CLS_MARGIN} needed)"
+        )
+    if summary["pairs_traj_cosine"] >= summary["random_traj_cosine"]:
+        failures.append("pairs' trajectories are not less similar than random pairs'")
+    return failures

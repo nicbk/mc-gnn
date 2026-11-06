@@ -374,11 +374,43 @@ def gct_stage_a(grid: str, labels: str, evaluate: bool = True) -> dict[str, Any]
     memory=COORD_RES.memory_mb,
     nonpreemptible=COORD_RES.nonpreemptible,
 )
+def gct_graph_arm(dataset_key: str) -> dict[str, Any]:
+    """Mine (cached), check the pairs (``gct.pairs.gate``), then the graph arm (``gct_arm``)."""
+    mined = gct_mine.remote(dataset_key)
+    return {
+        "mine": mined["key"],
+        "pairs": mined["summary"]["pairs"],
+        "graph": mined["summary"]["graph"],
+        "walk_reach": mined["summary"]["walk_reach"],
+        **gct_arm.local(dataset_key, "graph", mined["key"]),
+    }
+
+
+@app.function(
+    volumes={VOLUME_MOUNT: volume},
+    timeout=6 * 3600,
+    retries=0,
+    cpu=COORD_RES.cpu,
+    memory=COORD_RES.memory_mb,
+    nonpreemptible=COORD_RES.nonpreemptible,
+)
 def gct_arm(dataset_key: str, arm: str, mine_key: str = "") -> dict[str, Any]:
     """One arm: its ``SEEDS`` trainings in parallel, then their evaluations in parallel.
 
     ``mine_key`` only for the graph arm. Cached step by step, like ``gct_stage_a``.
     """
+    if arm == "graph":
+        from mcgnn.gct.pairs import gate
+
+        volume.reload()  # the mining record was written by another container
+        mined = runs.read_record(modal_app._result_dir(mine_key))
+        failures = gate(mined["summary"]["pairs"]) if mined else ["no completed mining record"]
+        if failures:
+            return {
+                "arm": arm,
+                "stopped": "the mined pairs failed their check",
+                "failures": failures,
+            }
     trained = list(gct_train.starmap([(dataset_key, mine_key, arm, s) for s in SEEDS]))
     cfg = eval_config()
     evals = list(

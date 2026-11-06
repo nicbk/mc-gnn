@@ -34,6 +34,7 @@ PCA_DIMS = {"look": 16, "action": 16}
 MIN_CLUSTER = {"look": 50, "action": 200, "goal": 2}  # on the fitting subsample
 FIT_SAMPLE = 50_000
 TYPES = ("look", "action", "goal")
+GOAL_HUBS = False  # U52
 
 
 @dataclass
@@ -148,7 +149,10 @@ def build(
             look, look, MIN_CLUSTER["look"], rng, selection="leaf", require_not_noise=False
         ),
         "action": soft_clusters(action, action, MIN_CLUSTER["action"], rng),
-        "goal": _goal_hubs(goals, rng)[goal[rows]],
+        # Goal hubs are off for now (user, 2026-11-06, U52): every frame was in one and they are
+        # few and huge, so walks moved through them and the mined pairs shared goals instead of
+        # looks. The goal stays an input everywhere; ``GOAL_HUBS`` turns them back on.
+        "goal": _goal_hubs(goals, rng)[goal[rows]] if GOAL_HUBS else np.full(len(rows), -1),
     }
     hubs = np.full((len(rows), 3), -1, dtype=np.int64)
     hub_type, offset = [], 0

@@ -177,3 +177,24 @@ def test_evaluate_main_registers_the_mining_task():
     evaluate.Agent = Agent  # undo the import's patch for the rest of the test session
     assert set(evaluate_main.TASKS_EVALUATED) <= set(TASKS)
     assert TASKS["mine_block:iron_ore"].max_steps == 500
+
+
+def test_pairs_gate_refuses_pairs_that_do_not_look_alike():
+    good = {
+        "pairs_cls_cosine": 0.5,
+        "random_cls_cosine": 0.0,
+        "pairs_traj_cosine": 0.6,
+        "random_traj_cosine": 0.8,
+    }
+    assert pairs.gate(good) == []
+    first_real_mining = good | {"pairs_cls_cosine": -0.138, "random_cls_cosine": 0.009}
+    assert len(pairs.gate(first_real_mining)) == 1
+    assert len(pairs.gate(good | {"pairs_traj_cosine": 0.9})) == 1
+
+
+def test_goal_hubs_are_off(data):
+    g, summary = graph.build(
+        data.cls, data.action_emb, data.goal, data.goal_vectors, data.episode, data.is_val
+    )
+    assert summary["goal"]["hubs"] == 0
+    assert (g.hubs[:, 2] == -1).all()

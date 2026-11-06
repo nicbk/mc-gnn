@@ -91,7 +91,10 @@ def run(
     )
     pair_idx = pair_idx.cpu().numpy()
     traj_unit = traj[g.rows] / np.linalg.norm(traj[g.rows], axis=1, keepdims=True).clip(1e-6)
-    pair_summary |= pairs.describe(pair_idx, g.hubs, traj_unit)
+    cls = np.asarray(data.cls[g.rows], dtype=np.float32)
+    cls -= cls.mean(0)
+    cls_unit = cls / np.linalg.norm(cls, axis=1, keepdims=True).clip(1e-6)
+    pair_summary |= pairs.describe(pair_idx, g.hubs, traj_unit, cls_unit)
     np.save(out / "pairs.npy", g.rows[pair_idx])
     log(f"pairs: {pair_summary}")
     return {

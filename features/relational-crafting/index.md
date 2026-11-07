@@ -170,7 +170,6 @@ Code: `src/mcgnn/crafting/` (package docstring lists the modules),
 
 ## State
 
-2026-11-07 ~01:45 UTC: v5 trained and evaluated (results-v5.md). Nothing is
-running on Modal. The experiment's Modal spend is **$10.83** (billing report),
-**$0.83 over the $10 cap**. No further paid work without the user's go-ahead.
-Spend this session before this experiment ≈ $30–31.
+2026-11-07 ~03:40 UTC: v6 trained (93 runs) and evaluated (96 runs); see
+results-v6.md. Nothing is running on Modal. The experiment's Modal spend is
+**$23.21** of the $23.83 limit (C16).

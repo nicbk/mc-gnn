@@ -4,6 +4,9 @@ Reads ``<root>/<arm>_f<fold>_s<seed>/<group>/trials.jsonl`` (``modal volume get
 mcgnn-data /crafting/eval/v6 <root>``). Groups: ``held`` and ``seen`` (empty grid),
 ``held_shift`` and ``seen_shift`` (shifted start, C14).
 
+For ``seen`` and ``seen_shift`` each seed saw its own half of the seen recipes, so
+there a seed's rate is its mean over its own recipes and only seeds are resampled.
+
 The independent units are training runs and recipes, not trials: a run's trials of
 one recipe are nearly copies of each other (v5: 56% of (run, recipe) cells were all
 or nothing). So for each arm and group the rate is the mean over folds, then recipes,
@@ -49,13 +52,23 @@ def load(root: Path):
     return rates, errors
 
 
+def _shared(seeds: dict) -> list[str]:
+    """The recipes every seed of a fold was evaluated on (none for ``seen``: they alternate)."""
+    return sorted(set.intersection(*(set(v) for v in seeds.values())))
+
+
+def _fold_rate(seeds: dict, chosen_seeds, recipes) -> float:
+    """A fold's rate: over shared recipes, or each seed's own recipes when none are shared."""
+    if recipes:
+        return float(np.mean([[seeds[s][r] for r in recipes] for s in chosen_seeds]))
+    return float(np.mean([np.mean(list(seeds[s].values())) for s in chosen_seeds]))
+
+
 def point(cell: dict) -> float:
     """Mean over folds, recipes and seeds."""
-    per_fold = []
-    for seeds in cell.values():
-        recipes = sorted(set.intersection(*(set(v) for v in seeds.values())))
-        per_fold.append(np.mean([[seeds[s][r] for r in recipes] for s in seeds]))
-    return float(np.mean(per_fold))
+    return float(
+        np.mean([_fold_rate(seeds, list(seeds), _shared(seeds)) for seeds in cell.values()])
+    )
 
 
 def draws(cells: list[dict], rng: np.random.Generator) -> np.ndarray:
@@ -66,11 +79,11 @@ def draws(cells: list[dict], rng: np.random.Generator) -> np.ndarray:
         per = np.zeros((len(folds), len(cells)))
         for i, f in enumerate(folds):
             recipes = sorted(set.intersection(*(set(v) for c in cells for v in c[f].values())))
-            pick = rng.choice(recipes, len(recipes))
+            pick = list(rng.choice(recipes, len(recipes))) if recipes else []
             for j, c in enumerate(cells):
                 seeds = list(c[f])
                 chosen = rng.choice(seeds, len(seeds))
-                per[i, j] = np.mean([[c[f][s][r] for r in pick] for s in chosen])
+                per[i, j] = _fold_rate(c[f], chosen, pick)
         out[b] = per.mean(0)
     return out
 

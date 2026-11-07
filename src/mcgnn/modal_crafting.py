@@ -128,7 +128,8 @@ EVAL_TIMEOUT_S = 3 * 3600
 
 
 @app.function(image=modal_app.sim_image, cpu=4, memory=12_288, timeout=EVAL_TIMEOUT_S, retries=0,
-              scaledown_window=2, volumes={modal_app.VOLUME_MOUNT: volume})  # fmt: skip
+              scaledown_window=2, volumes={modal_app.VOLUME_MOUNT: volume},
+              secrets=[modal_app.hf_secret])  # DINOv3 is gated  # fmt: skip
 def eval_run(run: str, group: str, recipes: list[str], trials: int) -> dict:
     """Evaluate a trained run (``"oracle"`` for the oracle) on ``recipes``; resumes from the Volume."""
     import os

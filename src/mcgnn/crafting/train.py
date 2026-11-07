@@ -50,7 +50,8 @@ class Table:
     split: np.ndarray  # (D,) 0 train, 1 val, 2 held out
     recipe: np.ndarray  # (D,)
     episode: np.ndarray  # (D,)
-    vectors: torch.Tensor  # (U, 1024) float16
+    codes: np.ndarray  # (U,) int64 each unique crop's item code
+    items: Items  # the codes' centres and the output slot's rule
     own_goal: np.ndarray  # (D,) row of ``goals`` with the episode's own task text
     template_goal: np.ndarray  # (D,) row of ``goals`` with the template
     goals: torch.Tensor  # (G, 1024) float32
@@ -75,10 +76,9 @@ def load(table: Path, embed=None) -> Table:
     return Table(
         crop=d["crop"], source=d["source"], target=d["target"], split=d["split"],
         recipe=d["recipe"], episode=d["episode"],
-        # Each crop's item code's centre (``items``), not its raw vector.
-        vectors=torch.from_numpy(
-            Items.load(table / "items.npz").centres[np.load(table / "codes.npy")]
-        ),
+        # Each crop's item code (``items``); a node's vector is its code's centre (``batch``).
+        codes=np.load(table / "codes.npy"),
+        items=Items.load(table / "items.npz"),
         own_goal=np.array([index[tasks[int(e)]] for e in d["episode"]]),
         template_goal=np.array([index[task_text(recipes[r])] for r in d["recipe"]]),
         goals=torch.from_numpy(vectors.astype(np.float32)), texts=texts,
@@ -93,8 +93,9 @@ def batch(
     ``vectors`` ``(B, N_NODES, D)`` float, ``goal`` ``(B, TEXT_DIM)``, ``source`` and ``target``
     ``(B,)``.
     """
+    codes = t.items.output_rule(t.codes[t.crop[rows]])  # (B, N_NODES)
     return {
-        "vectors": t.vectors[torch.from_numpy(t.crop[rows]).long()].float().to(device),
+        "vectors": torch.from_numpy(t.items.centres[codes]).float().to(device),
         "goal": t.goals[torch.from_numpy(goal_rows)].to(device),
         "source": torch.from_numpy(t.source[rows]).to(device),
         "target": torch.from_numpy(t.target[rows]).to(device),

@@ -34,6 +34,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from mcgnn.crafting.layout import GRID, HELD_NODE, OUTPUT, ROLES
+
+OUTPUT_NODE = int(np.flatnonzero(ROLES == OUTPUT)[0])
 from mcgnn.crafting.recipes import all_recipes, cells
 
 if TYPE_CHECKING:
@@ -104,6 +106,21 @@ class Items:
         """``(N,)`` int64 codes of crops ``(N, 16, 16, 3)`` and their DINO vectors ``(N, D)``."""
         s = feature(vectors, crops) @ self.prototypes.T
         return np.where(s.max(1) >= REJECT, s.argmax(1), self.other)
+
+    def output_rule(self, codes: np.ndarray) -> np.ndarray:
+        """``codes`` ``(..., N_NODES)`` with the output slot's code only empty or ``OTHER``.
+
+        A crafted item in the output slot looked like its material to the codes
+        (the dataset's iron swords read as iron ingots, golden hoes as sticks), and
+        a held-out recipe's output (a diamond pickaxe) was never seen: the output
+        then carried no consistent "the craft is ready" signal, and 26-65% of the
+        failed trials of the first evaluation (2026-11-07) had filled every cell of
+        the recipe. The output slot is now either empty or OTHER.
+        """
+        out = np.array(codes, copy=True)
+        node = out[..., OUTPUT_NODE]
+        out[..., OUTPUT_NODE] = np.where(node == self.empty, self.empty, self.other)
+        return out
 
     def save(self, path: Path) -> None:
         """Write names, prototypes and centres to ``path`` (``.npz``)."""

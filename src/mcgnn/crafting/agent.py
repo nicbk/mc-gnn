@@ -106,7 +106,7 @@ class LearnedPolicy:
         slot_crops = crops(frame)
         held = self.held if self.held is not None else self.empty
         all_crops = np.concatenate([slot_crops, held[None]])
-        codes = self.items.assign(self._vectors(all_crops), all_crops)
+        codes = self.items.output_rule(self.items.assign(self._vectors(all_crops), all_crops))
         vectors = torch.from_numpy(self.items.centres[codes]).float()[None].to(self.device)
         src, tgt = (int(x) for x in self.policy.decide(vectors, self.goal))
         if src >= 0 and src != HELD_NODE and ROLES[src] != OUTPUT and ROLES[tgt] == GRID:

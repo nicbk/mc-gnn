@@ -61,7 +61,9 @@ class CropEncoder:
     """Frozen DINOv3 ViT-L/16 over upscaled slot crops (module docstring)."""
 
     def __init__(self, device: str = "cpu", dtype: torch.dtype = torch.float32):
-        """On a GPU use bfloat16: float16 overflows in DINOv3 ViT-L (every vector came out NaN,
+        """On a GPU use bfloat16.
+
+        float16 overflows in DINOv3 ViT-L (every vector came out NaN,
         2026-11-06), as ``features.encoders.FrozenEncoder``'s default avoids.
         """
         from huggingface_hub import hf_hub_download
@@ -115,7 +117,8 @@ def build(dataset: Path, out: Path, log=print) -> dict:
     unique: dict[bytes, int] = {}
     crops_list: list[np.ndarray] = []
     rows: dict[str, list] = {k: [] for k in
-                             ("episode", "recipe", "split", "source", "target", "tick", "step")}  # fmt: skip
+                             ("episode", "recipe", "split", "source", "target",
+                              "tick", "step")}  # fmt: skip
     crop_ids, tasks, dropped, first_grid = [], {}, 0, []
 
     def crop_id(crop: np.ndarray) -> int:
@@ -181,4 +184,3 @@ def encode(out: Path, encoder: CropEncoder, log=print) -> None:
         vec.flush()
         done_path.write_text(str(min(i + step, len(crops))))
         log(f"encoded {min(i + step, len(crops))}/{len(crops)}")
-

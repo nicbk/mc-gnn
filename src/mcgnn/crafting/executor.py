@@ -46,7 +46,7 @@ PARK_WAIT = 2  # ticks at the park before the frame is used
 
 
 def move_ticks(distance: float) -> int:
-    """Ticks for a move of ``distance`` px: 6 up to 78 px, then 13 px per tick (the data's range)."""
+    """Ticks for a move of ``distance`` px: 6 up to 78 px, then 13 px per tick (data range)."""
     return max(6, int(np.ceil(distance / 13.0)))
 
 

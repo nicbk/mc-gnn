@@ -9,11 +9,15 @@ arm 1 at MLP width ``2 * D`` (as the earlier experiments matched theirs,
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import torch
 from torch import nn
 
 from mcgnn.crafting.arms.common import MoveHead
-from mcgnn.crafting.graph import Thresholds
+
+if TYPE_CHECKING:
+    from mcgnn.crafting.graph import Thresholds
 
 ARMS = ("gps_plain", "gps_slot_ids", "gps_gine", "tconv", "json")
 D, HEADS, LAYERS = 128, 4, 4

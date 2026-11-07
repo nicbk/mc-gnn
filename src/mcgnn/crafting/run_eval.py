@@ -1,4 +1,6 @@
-"""Evaluate one trained run (or the oracle) on a list of recipes: ``python -m mcgnn.crafting.run_eval ARGS.json``.
+"""Evaluate one trained run (or the oracle) on a list of recipes.
+
+Run as ``python -m mcgnn.crafting.run_eval ARGS.json``.
 
 ``ARGS.json``: ``{"checkpoint": path or "oracle", "table": path, "recipes":
 [...], "trials": n, "out": dir, "videos_per_recipe": k}``. Trial ``k`` of a
@@ -56,7 +58,8 @@ def main(args_path: Path) -> None:
                 f.write(json.dumps(as_dict(r)) + "\n")
                 f.flush()
                 print(json.dumps({"recipe": recipe, "k": k, "success": r.success,
-                                  "decisions": len(r.decisions), "seconds": r.seconds}), flush=True)  # fmt: skip
+                                  "decisions": len(r.decisions),
+                                  "seconds": r.seconds}), flush=True)  # fmt: skip
     session.close()
 
 

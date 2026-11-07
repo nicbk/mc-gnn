@@ -1,8 +1,8 @@
 """Behaviour cloning of the move-edge decisions (C5) for one arm and seed.
 
 **Data** (``Table``): the decisions of the training split (``features``); a
-sample's node vectors are its 47 crops' item codes (their codes' centres, ``items``), its goal the Qwen3-Embedding
-vector of a task text: the episode's own paraphrase or the template
+sample's node vectors are its 47 crops' item codes (their codes' centres, ``items``), its goal
+the Qwen3-Embedding vector of a task text: the episode's own paraphrase or the template
 (``recipes.task_text``), each with probability ½ (evaluation uses the template).
 
 **Optimisation** (agent's choice): AdamW, learning rate ``LR`` with linear
@@ -76,7 +76,9 @@ def load(table: Path, embed=None) -> Table:
         crop=d["crop"], source=d["source"], target=d["target"], split=d["split"],
         recipe=d["recipe"], episode=d["episode"],
         # Each crop's item code's centre (``items``), not its raw vector.
-        vectors=torch.from_numpy(Items.load(table / "items.npz").centres[np.load(table / "codes.npy")]),
+        vectors=torch.from_numpy(
+            Items.load(table / "items.npz").centres[np.load(table / "codes.npy")]
+        ),
         own_goal=np.array([index[tasks[int(e)]] for e in d["episode"]]),
         template_goal=np.array([index[task_text(recipes[r])] for r in d["recipe"]]),
         goals=torch.from_numpy(vectors.astype(np.float32)), texts=texts,
@@ -157,7 +159,8 @@ def run(t: Table, arm: str, seed: int, th: Thresholds, device: str = "cpu", step
         if (step + 1) % EVAL_EVERY == 0 or step + 1 == steps:
             point = {"step": step + 1, "loss": round(float(loss), 4),
                      **{k: round(float(v), 4) for k, v in stats.items()},
-                     **evaluate(policy, t, val_rows, device, th), "seconds": round(time.time() - t0)}  # fmt: skip
+                     **evaluate(policy, t, val_rows, device, th),
+                     "seconds": round(time.time() - t0)}  # fmt: skip
             curve.append(point)
             log(json.dumps({"arm": arm, "seed": seed, **point}))
     record = {"arm": arm, "seed": seed, "parameters": count(policy), "steps": steps, "batch": BATCH,

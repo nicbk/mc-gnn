@@ -143,7 +143,8 @@ class Session:
         (inventory,) = [c for c in sim.callbacks if isinstance(c, InitInventoryCallback)]
         (rewards,) = [c for c in sim.callbacks if isinstance(c, RewardsCallback)]
         rewards.reward_cfg = [{"event": "craft_item", "max_reward_times": 1, "reward": 1.0,
-                               "objects": [layout.recipe], "identity": f"craft_item:{layout.recipe}"}]  # fmt: skip
+                               "objects": [layout.recipe],
+                               "identity": f"craft_item:{layout.recipe}"}]  # fmt: skip
         self.recipe = layout.recipe
         inventory.init_inventory = [
             {"slot": i.slot, "type": i.type, "quantity": i.quantity}

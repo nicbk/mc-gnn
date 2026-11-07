@@ -45,7 +45,7 @@ class GPSArm(nn.Module):
         self.rounds = nn.ModuleList(
             BiasedGPSConv(
                 d, heads, width, dropout, GINEConv(mlp(d, d, d), edge_dim=d) if conv else None
-            )  # fmt: skip
+            )
             for _ in range(layers)
         )
 

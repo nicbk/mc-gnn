@@ -126,8 +126,9 @@ def main(table: Path) -> None:
         "gate": {"identification>=0.98": acc >= 0.98, "precision>=0.99": precision >= 0.99,
                  "recall>=0.99": recall >= 0.99},
     }  # fmt: skip
-    (table / "thresholds.json").write_text(json.dumps({"equal_cos": equal_cos, "empty_cos": empty_cos,
-                                                       "report": report}, indent=1))  # fmt: skip
+    (table / "thresholds.json").write_text(
+        json.dumps({"equal_cos": equal_cos, "empty_cos": empty_cos,
+                    "report": report}, indent=1))  # fmt: skip
     np.save(table / "empty_vector.npy", means[e])
     print(json.dumps(report, indent=1))
 

@@ -85,7 +85,10 @@ def empty(vectors: torch.Tensor, th: Thresholds) -> torch.Tensor:
 
 
 def equality(vectors: torch.Tensor, th: Thresholds) -> torch.Tensor:
-    """``(B, N_NODES, N_NODES)`` bool: same item code, neither empty nor ``OTHER``, not the same node."""
+    """Equality edges, ``(B, N_NODES, N_NODES)`` bool.
+
+    Same item code, neither empty nor ``OTHER``, not the same node.
+    """
     u = unit(vectors)
     same = u @ u.transpose(1, 2) >= th.equal_cos
     other = u @ th.other_vector.to(vectors.device) >= th.EXACT

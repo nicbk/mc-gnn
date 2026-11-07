@@ -26,8 +26,8 @@ import numpy as np
 import torch
 
 from mcgnn.crafting.arms import build
-from mcgnn.crafting.items import Items
 from mcgnn.crafting.graph import Thresholds
+from mcgnn.crafting.items import Items
 from mcgnn.crafting.layout import GRID, HELD_NODE, HOTBAR, INVENTORY, OUTPUT, ROLES, crops
 
 if TYPE_CHECKING:

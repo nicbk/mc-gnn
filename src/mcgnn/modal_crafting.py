@@ -34,7 +34,9 @@ from mcgnn import costs, modal_app
 app = modal.App("mcgnn-crafting", image=modal_app.image)
 volume = modal_app.volume
 ROOT = Path(modal_app.VOLUME_MOUNT) / "crafting"
-RUN_TAG = "v4"  # v1 exact-slot metric; v2 raw DINO (slot leak); v3 codebook merged iron+gold; 2026-11-06
+RUN_TAG = (
+    "v4"  # v1 exact-slot metric; v2 raw DINO (slot leak); v3 codebook merged iron+gold; 2026-11-06
+)
 TRAIN_GPUS = ["L4", "A10G"]
 GPU = "A10G"
 CHUNK = 40_000  # crops per call (40k × 768 B = 31 MB in, 82 MB out as float16)
@@ -43,7 +45,7 @@ CHUNK = 40_000  # crops per call (40k × 768 B = 31 MB in, 82 MB out as float16)
 @app.function(gpu=GPU, cpu=4, memory=16_384, timeout=20 * 60, retries=0, scaledown_window=2,
               secrets=[modal_app.hf_secret])  # fmt: skip
 def encode_crops(chunk: bytes) -> tuple[bytes, float]:
-    """``np.save`` bytes of ``(N, 16, 16, 3)`` uint8 → ``np.save`` bytes of ``(N, 1024)`` float16."""
+    """``np.save`` bytes of ``(N, 16, 16, 3)`` uint8 -> ``np.save`` bytes of ``(N, 1024)`` f16."""
     import numpy as np
     import torch
 
@@ -131,7 +133,7 @@ EVAL_TIMEOUT_S = 3 * 3600
               scaledown_window=2, volumes={modal_app.VOLUME_MOUNT: volume},
               secrets=[modal_app.hf_secret])  # DINOv3 is gated  # fmt: skip
 def eval_run(run: str, group: str, recipes: list[str], trials: int) -> dict:
-    """Evaluate a trained run (``"oracle"`` for the oracle) on ``recipes``; resumes from the Volume."""
+    """Evaluate a trained run (``"oracle"`` for the oracle) on ``recipes``; resumes from Volume."""
     import os
     import subprocess
     import sys
@@ -145,8 +147,9 @@ def eval_run(run: str, group: str, recipes: list[str], trials: int) -> dict:
             "trials": trials, "out": str(out), "threads": 4, "label": run,
             "videos_per_recipe": 3 if group == "held" else 1}  # fmt: skip
     (out / "args.json").write_text(json.dumps(args))
-    command = ["timeout", str(EVAL_TIMEOUT_S - 300), "xvfb-run", "-a", "-s", "-screen 0 1024x768x24",
-               sys.executable, "-u", "-m", "mcgnn.crafting.run_eval", str(out / "args.json")]  # fmt: skip
+    command = ["timeout", str(EVAL_TIMEOUT_S - 300), "xvfb-run", "-a", "-s",
+               "-screen 0 1024x768x24", sys.executable, "-u", "-m",
+               "mcgnn.crafting.run_eval", str(out / "args.json")]  # fmt: skip
     env = {**os.environ, "PYTHONPATH": str(Path(mcgnn.__file__).resolve().parent.parent)}
     t0 = time.time()
     proc = subprocess.Popen(command, env=env)

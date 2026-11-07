@@ -95,7 +95,7 @@ class MoveHead(nn.Module):
 
     @torch.no_grad()
     def decide(self, h: torch.Tensor, g: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Greedy ``(source, target)`` ``(B,)`` each, -1 for stop; the target is never the source."""
+        """Greedy ``(source, target)`` ``(B,)`` each, -1 for stop; target is never the source."""
         sl = self.source_logits(h, g)
         src = sl.argmax(1)
         stop = src == STOP_COLUMN

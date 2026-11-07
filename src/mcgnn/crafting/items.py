@@ -111,7 +111,10 @@ class Items:
 
 
 def fit(table: Path) -> dict:
-    """Fit the prototypes on the training split; write ``items.npz`` and ``codes.npy`` (per unique crop)."""
+    """Fit the prototypes on the training split.
+
+    Writes ``items.npz`` and ``codes.npy`` (per unique crop).
+    """
     d = dict(np.load(table / "decisions.npz"))
     vec = np.load(table / "vectors.npy").astype(np.float32)
     crops = np.load(table / "crops.npy")
@@ -138,8 +141,9 @@ def fit(table: Path) -> dict:
     report = {
         "classes": names,
         "val_accuracy": round(float((got[val] == y[val]).mean()), 4),
-        "val_per_class": {n: round(float((got[val & (y == k)] == k).mean()), 4)
-                          for k, n in enumerate(names)},  # fmt: skip
+        "val_per_class": {
+            n: round(float((got[val & (y == k)] == k).mean()), 4) for k, n in enumerate(names)
+        },
         "share_other_of_unique": round(float((codes == items.other).mean()), 4),
     }
     (table / "items.json").write_text(json.dumps(report, indent=1))

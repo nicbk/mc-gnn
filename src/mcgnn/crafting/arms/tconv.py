@@ -1,5 +1,6 @@
-"""Arm 4 (C8): TransformerConv, "where instead of edge nodes the edges are indeed just biasing
-attention given the edge type".
+"""Arm 4 (C8): TransformerConv, edges as attention biases.
+
+"Where instead of edge nodes the edges are indeed just biasing attention given the edge type".
 
 PyG's ``TransformerConv`` (Shi et al., IJCAI 2021): each node attends over its
 graph neighbours only, and the edge type's learned vector enters the keys and

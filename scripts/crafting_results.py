@@ -76,11 +76,13 @@ def main(root: Path) -> None:
             row[name] = {"success": k, "trials": n, "rate": round(k / n, 3) if n else None,
                          "wilson95": wilson(k, n), "per_seed": per_seed}  # fmt: skip
         report["arms"][arm] = row
+        # fmt: off
         report["held_out_by_recipe"][arm] = {
-            recipe: f"{sum(v for s in seeds for (r, _), v in runs[(arm, s)].items() if r == recipe)}"
+            recipe: f"{sum(v for s in seeds for (r, _), v in runs[(arm, s)].items() if r == recipe)}"  # noqa: E501
             f"/{sum(1 for s in seeds for (r, _) in runs[(arm, s)] if r == recipe)}"
             for recipe in HELD_OUT
         }
+        # fmt: on
     for a, b in combinations([x for x in arms if x != "oracle"], 2):
         wins_a = wins_b = 0
         for s in {s for x, s in runs if x == a} & {s for x, s in runs if x == b}:
@@ -90,7 +92,9 @@ def main(root: Path) -> None:
                     wins_a += ta[key]
                     wins_b += tb[key]
         report["mcnemar_held_out"][f"{a} vs {b}"] = {
-            f"only_{a}": wins_a, f"only_{b}": wins_b, "p": round(mcnemar(wins_a, wins_b), 4)
+            f"only_{a}": wins_a,
+            f"only_{b}": wins_b,
+            "p": round(mcnemar(wins_a, wins_b), 4),
         }
     (root / "results.json").write_text(json.dumps(report, indent=1))
     print(f"{'arm':14} {'held-out':>22} {'seen':>22}")

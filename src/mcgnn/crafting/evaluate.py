@@ -26,10 +26,11 @@ from mcgnn.crafting.executor import PARK, Executor
 from mcgnn.crafting.layout import CENTRES, GRID, HELD_NODE, INVENTORY, OUTPUT, ROLES, crops
 from mcgnn.crafting.parse import STOP
 from mcgnn.crafting.recipes import task_text
-from mcgnn.crafting.task import Layout, Session
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from mcgnn.crafting.task import Layout, Session
 
 MAX_DECISIONS = 14
 
@@ -105,7 +106,10 @@ def as_dict(r: TrialResult) -> dict[str, Any]:
 
 
 def slot_name(node: int) -> str:
-    """A node's name for captions: ``grid r1c2``, ``output``, ``inv r0c4``, ``hotbar 3``, ``held``."""
+    """A node's name for captions.
+
+    One of ``grid r1c2``, ``output``, ``inv r0c4``, ``hotbar 3``, ``held``.
+    """
     if node == HELD_NODE:
         return "held stack"
     role = ROLES[node]
@@ -139,7 +143,9 @@ class _Writer:
         draw.text((6, 3), self.title, fill=(255, 255, 255))
         if self.decision:
             k, s, t = self.decision
-            draw.text((6, 16), f"decision {k}: {slot_name(s)} -> {slot_name(t)}", fill=(255, 220, 0))
+            draw.text(
+                (6, 16), f"decision {k}: {slot_name(s)} -> {slot_name(t)}", fill=(255, 220, 0)
+            )
             a = PARK if s == HELD_NODE else tuple(CENTRES[s])
             b = tuple(CENTRES[t])
             draw.line([a, b], fill=(255, 220, 0), width=2)

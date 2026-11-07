@@ -19,13 +19,13 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from crafting_dino_gate import labels  # noqa: E402
+from crafting_dino_gate import labels
 
-from mcgnn.crafting.agent import compress  # noqa: E402
-from mcgnn.crafting.executor import Executor  # noqa: E402
-from mcgnn.crafting.features import EMPTY_CODE, CropEncoder  # noqa: E402
-from mcgnn.crafting.layout import N_SLOTS, crops  # noqa: E402
-from mcgnn.crafting.task import Session, layout_for  # noqa: E402
+from mcgnn.crafting.agent import compress
+from mcgnn.crafting.executor import Executor
+from mcgnn.crafting.features import EMPTY_CODE, CropEncoder
+from mcgnn.crafting.layout import N_SLOTS, crops
+from mcgnn.crafting.task import Session, layout_for
 
 RAW = True  # no H.264 round trip (it greyed sticks, 2026-11-06)
 RECIPES = ("diamond_pickaxe", "wooden_pickaxe", "golden_shovel", "iron_helmet", "stone_hoe",
@@ -54,7 +54,9 @@ def main(table: Path) -> None:
             v = encoder(c)
             unit = v / np.linalg.norm(v, axis=1, keepdims=True)
             sims = unit @ centres.T
-            code = np.where(sims[:, EMPTY_CODE] >= th["empty_cos"], EMPTY_CODE, 1 + sims[:, 1:].argmax(1))
+            code = np.where(
+                sims[:, EMPTY_CODE] >= th["empty_cos"], EMPTY_CODE, 1 + sims[:, 1:].argmax(1)
+            )
             for slot in range(N_SLOTS):
                 want = layout.stacks.get(slot, ("empty", 0))[0]
                 got = "empty" if code[slot] == EMPTY_CODE else item_of.get(int(code[slot]), "?")

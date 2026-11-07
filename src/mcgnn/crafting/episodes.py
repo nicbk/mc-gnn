@@ -16,11 +16,14 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from mcgnn.crafting.recipes import HELD_OUT, all_recipes
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 REPO_ID = "Yunncheng/gamewam-minecraft"
 ROOT = "mc_scripted_gui"
@@ -44,7 +47,7 @@ class Episode:
 
 
 def listed(meta_episodes: Path) -> list[Episode]:
-    """The experiment's recipes' episodes, from ``meta/episodes.jsonl`` (book ones not yet dropped)."""
+    """The experiment's recipes' episodes, from ``meta/episodes.jsonl`` (book ones kept)."""
     wanted = set(all_recipes())
     out = []
     for line in meta_episodes.open():

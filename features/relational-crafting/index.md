@@ -109,7 +109,74 @@ recipe, 5 per seen recipe; videos of a few trials per recipe. On Modal CPU
 - **Too hard**: every arm fails the held-out recipes; then C10's fallback
   (add the other 542 recipes) is the next step.
 
+## As built: the agent's changes to the plan, and why (2026-11-06/07; awaiting the user's review)
+
+Code: `src/mcgnn/crafting/` (package docstring lists the modules),
+`src/mcgnn/modal_crafting.py`, `scripts/crafting_*.py`, `tests/test_crafting.py`.
+
+1. **Parser** (`parse`): the script also places single items with a left click
+   (same effect as the right click the executor uses), and a held stack may run
+   out on its last placement. "Held" follows one rule in training and
+   evaluation: a pick-up until a put-down or an output take.
+2. **Clean crops** (`frames`): at the script's decision frames the pointer,
+   the hover highlight and tooltips cover slots, and gate 3 failed on exactly
+   those. Training takes each slot's first uncovered crop between the decision
+   frame and its first click (nothing is clicked in between). Evaluation parks
+   the cursor on blank panel (`executor.PARK`) before each observation.
+3. **The held node** shows the crop of the slot its stack came from (at the
+   pick-up decision), not the cursor's surroundings; the empty crop when
+   nothing is held.
+4. **Item codes** (`items`), which replace raw DINO vectors as node features:
+   - the dataset's compression gave each slot its own artifact pattern, and an
+     empty cell's crop alone identified the cell in 84% of validation decisions
+     (chance 11%), leaking positions to every arm, the "no-position" arm 1
+     included;
+   - a first codebook (leader clustering) merged iron and gold ingots;
+   - codes are now the labelled classes (6 materials, sticks, empty) plus
+     OTHER, assigned by the nearest prototype over [DINO of the crop with the
+     count digits masked, mean foreground colour], rejecting below 0.78;
+   - a node's vector is its code's mean DINO vector. This is also C6's wording:
+     "each item type has a separate node feature value".
+   - Equality edges join equal codes, never empty or OTHER.
+5. **The H.264 round trip** planned for evaluation frames was dropped: it greyed
+   sticks out, and raw simulator crops matched the dataset's codes (all 215
+   empty slots and every ingredient in a check; apples read as OTHER). Oak logs
+   read as planks, so they are not used as distractors.
+6. **Gate 4's metric**: a put-down's or output's target counts when it is any
+   empty inventory or hotbar slot. The script puts stacks down in arbitrary
+   empty slots: 0 of 2,071 go back where they came from. The exact-slot
+   accuracy is kept in each record too.
+7. **Evaluation**:
+   - at most 14 decisions per trial (the oracle needs at most 11);
+   - a trial ends as **stuck** when the policy repeats its last decision with no
+     slot changed;
+   - one simulator is reused across trials and recipes (inventory cleared and
+     reward target changed at each reset);
+   - layouts are seeded by trial and recipe;
+   - videos are captioned with each decision's move edge and the outcome.
+
+## Gates as run
+
+| Gate | Result |
+|---|---|
+| 1 parser | **pass**: 3,066 of 3,066 episodes, 22,703 decisions (median 7 per episode) |
+| 2 oracle | **pass**: 205 of 205 trials over all 41 recipes (Modal; executor with parking; layouts before recipe seeding), plus local runs |
+| 3 items | identification: **98.4%** on raw clean crops (equality edges P 99.9%, R 99.6%). With item codes, **97.1%**: every material ≥ 98.6%, empty 96%. Empty falls short because a stack carried on the cursor covers cells, which happens only in training frames; recorded as a deviation from 98% |
+| 4 training | validation move accuracy, 3 seeds: arm 1 64% (exempt), arm 2 94–95%, arm 3 90.5–92%, arm 4 89.5–91% (seed 2 under 90 by 0.5 points: a deviation), arm 5 94–95% |
+
 ## State
 
-2026-11-06 ~09:30 UTC: plan decided; nothing built; nothing running on
-Modal. Spend this session ≈ $30–31 before this experiment.
+2026-11-07 ~00:15 UTC: all 15 runs (tag v4) are trained. Evaluation is
+running on Modal: the oracle and 15 runs, 20 trials for each held-out recipe
+and 2 for each seen recipe.
+
+Spend this experiment, from the jobs' own records:
+
+| Item | Cost |
+|---|---|
+| crop encodings (one wasted on float16 NaNs) | $1.28 |
+| oracle gate | $0.30 |
+| training (v1–v4, incl. stopped runs) | about $1.7 |
+| **total before the evaluation** | **about $3.3** |
+
+Cap $10. Spend this session before this experiment ≈ $30–31.

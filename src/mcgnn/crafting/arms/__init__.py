@@ -19,7 +19,9 @@ from mcgnn.crafting.arms.common import MoveHead
 if TYPE_CHECKING:
     from mcgnn.crafting.graph import Thresholds
 
-ARMS = ("gps_plain", "gps_slot_ids", "gps_gine", "tconv", "json")
+# Arm 4 is "tconv_cand" from v6 (C12: candidate edges); v5's "tconv" stays buildable.
+ARMS = ("gps_plain", "gps_slot_ids", "gps_gine", "tconv_cand", "json", "gps_gine_offset",
+        "gps_gine_rwse")  # fmt: skip
 D, HEADS, LAYERS = 128, 4, 4
 
 
@@ -64,8 +66,12 @@ def _encoder(arm: str, width: int, th: Thresholds) -> nn.Module:
         return GPSArm(D, HEADS, LAYERS, width, th, slot_ids=True)
     if arm == "gps_gine":
         return GPSArm(D, HEADS, LAYERS, width, th, conv=True)
-    if arm == "tconv":
-        return TConvArm(D, HEADS, LAYERS, width, th)
+    if arm in ("tconv", "tconv_cand"):
+        return TConvArm(D, HEADS, LAYERS, width, th, candidates=arm == "tconv_cand")
+    if arm == "gps_gine_offset":
+        return GPSArm(D, HEADS, LAYERS, width, th, conv=True, offset_bias=True)
+    if arm == "gps_gine_rwse":
+        return GPSArm(D, HEADS, LAYERS, width, th, conv=True, rwse=True)
     if arm == "json":
         return JSONArm(D, HEADS, LAYERS, width, th)
     raise ValueError(f"no arm {arm!r}")

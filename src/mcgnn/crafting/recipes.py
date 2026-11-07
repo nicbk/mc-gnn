@@ -87,3 +87,58 @@ def task_text(recipe: str) -> str:
     """The evaluation's task text (and one of training's): ``"Craft a diamond pickaxe."``."""
     words = recipe.replace("_", " ")
     return f"Craft {'an' if words[0] in 'aeiou' else 'a'} {words}."
+
+
+# C15 (user, 2026-11-07): three disjoint held-out folds of the dataset's recipes. Fold 0 is
+# C9's split; folds 1 and 2 were chosen by a seeded search (agent, 2026-11-07) with C9's rule:
+# each held-out recipe's material is in >= 3 training recipes and its shape has >= 2 other
+# materials in training. The two pickaxes absent from the data are held out in every fold.
+FOLDS = (
+    ("golden_shovel", "iron_helmet", "stone_hoe"),
+    ("diamond_shovel", "golden_helmet", "iron_chestplate", "leather_boots", "stone_axe"),
+    ("diamond_hoe", "golden_boots", "iron_sword", "leather_chestplate", "stone_pickaxe"),
+)
+
+
+def held_out(fold: int) -> tuple[str, ...]:
+    """The recipes a fold never trains on: its own and the two missing from the data."""
+    return FOLDS[fold] + NOT_IN_DATA
+
+
+Transform = tuple[bool, int, int]  # (mirror left-right, row shift, column shift)
+IDENTITY: Transform = (False, 0, 0)
+
+
+def map_cell(cell: int, t: Transform) -> int:
+    """The grid cell (0-8) ``cell`` goes to under ``t`` (mirror first, then shift); -1 if off."""
+    mirror, dr, dc = t
+    r, c = divmod(cell, 3)
+    c = 2 - c if mirror else c
+    r, c = r + dr, c + dc
+    return 3 * r + c if 0 <= r < 3 and 0 <= c < 3 else -1
+
+
+def transforms(recipe: str) -> list[Transform]:
+    """Every placement Minecraft accepts for ``recipe``, identity first.
+
+    The shifts and left-right mirrors that keep its cells in the grid, each distinct cell
+    layout once.
+
+    Minecraft matches a shaped recipe anywhere in the grid and also mirrored left-right. The
+    dataset only ever uses the canonical (identity) placement (C14).
+    """
+    want = cells(recipe)
+    out, seen = [], set()
+    for mirror in (False, True):
+        for dr in range(-2, 3):
+            for dc in range(-2, 3):
+                t = (mirror, dr, dc)
+                moved = {map_cell(c, t): item for c, item in want.items()}
+                if -1 in moved:
+                    continue
+                key = tuple(sorted(moved.items()))
+                if key not in seen:
+                    seen.add(key)
+                    out.append(t)
+    out.sort(key=lambda t: t != IDENTITY)
+    return out

@@ -28,6 +28,7 @@ from mcgnn.crafting.parse import STOP
 from mcgnn.crafting.recipes import task_text
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
     from mcgnn.crafting.task import Layout, Session
@@ -63,9 +64,19 @@ class TrialResult:
 
 
 def run_trial(
-    policy: Policy, layout: Layout, session: Session, video: Path | None = None, label: str = ""
+    policy: Policy,
+    layout: Layout,
+    session: Session,
+    video: Path | None = None,
+    label: str = "",
+    prefix: Sequence[tuple[int, int]] = (),
 ) -> TrialResult:
-    """Run ``policy`` on ``layout`` in ``session``'s simulator; optionally write a captioned MP4."""
+    """Run ``policy`` on ``layout`` in ``session``'s simulator; optionally write a captioned MP4.
+
+    ``prefix``: decisions the executor makes first, before the policy's first decision (C14's
+    shifted start, ``oracle.shifted_prefix``); they are captioned "set-up" and are not the
+    policy's.
+    """
     t0 = time.time()
     sim, obs, _ = session.start(layout)
     writer = _Writer(video, f"{label}  {layout.recipe.replace('_', ' ')}") if video else None
@@ -82,6 +93,14 @@ def run_trial(
             ticks += 1
             if writer:
                 writer.add(obs["image"])
+        for source, target in prefix:
+            if writer:
+                writer.decision = (0, source, target)
+            for action in executor.ticks(source, target, sim.noop_action()):
+                obs, _, _, _, _ = sim.step(action)
+                ticks += 1
+                if writer:
+                    writer.add(obs["image"])
         while len(decisions) < MAX_DECISIONS and not success:
             state = crops(obs["image"]).tobytes()
             source, target = policy.decide(obs["image"], executor.cursor)
@@ -154,9 +173,8 @@ class _Writer:
         draw.text((6, 3), self.title, fill=(255, 255, 255))
         if self.decision:
             k, s, t = self.decision
-            draw.text(
-                (6, 16), f"decision {k}: {slot_name(s)} -> {slot_name(t)}", fill=(255, 220, 0)
-            )
+            what = "set-up" if k == 0 else f"decision {k}"
+            draw.text((6, 16), f"{what}: {slot_name(s)} -> {slot_name(t)}", fill=(255, 220, 0))
             a = PARK if s == HELD_NODE else tuple(CENTRES[s])
             b = tuple(CENTRES[t])
             draw.line([a, b], fill=(255, 220, 0), width=2)

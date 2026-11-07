@@ -5,9 +5,12 @@
 PyG's ``TransformerConv`` (Shi et al., IJCAI 2021): each node attends over its
 graph neighbours only, and the edge type's learned vector enters the keys and
 values (``edge_dim``). One round: ``x + TransformerConv(x)``, LayerNorm, then
-``x + MLP(x)``, LayerNorm (the post-norm order of the GPS rounds). A node
-with no edges (an inventory slot whose item appears nowhere else) attends to
-nothing and keeps its own state through the residual.
+``x + MLP(x)``, LayerNorm (the post-norm order of the GPS rounds).
+
+**Candidate edges** (C12, from v6): every inventory, hotbar and held node is joined
+to every grid cell, both ways (``graph.candidate_edges``). Without them (v5), 93% of
+node pairs were in different components and a move's source and target were
+disconnected in 51% of decisions, so only the move head compared them.
 """
 
 from __future__ import annotations
@@ -23,7 +26,9 @@ from mcgnn.crafting.layout import N_NODES
 class TConvArm(nn.Module):
     """Arm 4: TransformerConv rounds with the edge type as edge attribute (module docstring)."""
 
-    def __init__(self, d: int, heads: int, layers: int, width: int, th: Thresholds):
+    def __init__(
+        self, d: int, heads: int, layers: int, width: int, th: Thresholds, candidates: bool = False
+    ):
         """``d``: token width.
 
         ``heads``, ``layers``, ``width``: attention heads, rounds and MLP width; ``th``: graph
@@ -32,7 +37,7 @@ class TConvArm(nn.Module):
         super().__init__()
         from torch_geometric.nn import TransformerConv
 
-        self.th = th
+        self.th, self.candidates = th, candidates
         self.inp = NodeInput(d)
         self.edge_type = nn.Embedding(N_EDGE_TYPES, d)
         self.convs = nn.ModuleList(
@@ -55,7 +60,7 @@ class TConvArm(nn.Module):
         b = len(vectors)
         x, g = self.inp(vectors, goal)
         x = x.reshape(b * N_NODES, -1)
-        graph, ends, typ = batch_edges(vectors, self.th)
+        graph, ends, typ = batch_edges(vectors, self.th, candidates=self.candidates)
         index = ends + graph[None] * N_NODES
         attr = self.edge_type(typ)
         for conv, m, n1, n2 in zip(self.convs, self.mlps, self.norm1, self.norm2, strict=True):

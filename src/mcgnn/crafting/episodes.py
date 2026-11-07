@@ -77,5 +77,24 @@ def split_of(e: Episode) -> str:
     """
     if e.recipe in HELD_OUT:
         return HELD
-    h = int(hashlib.sha256(str(e.index).encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
-    return VAL if h < VAL_SHARE else TRAIN
+    return VAL if is_validation(e.index) else TRAIN
+
+
+def is_validation(index: int) -> bool:
+    """Whether episode ``index`` is a validation episode (a hash, so independent of order)."""
+    return int(hashlib.sha256(str(index).encode()).hexdigest()[:8], 16) / 0xFFFFFFFF < VAL_SHARE
+
+
+def fold_split(
+    recipes: list[str], recipe: np.ndarray, episode: np.ndarray, fold: int
+) -> np.ndarray:
+    """``(D,)`` 0 train, 1 val, 2 held out, for decisions of ``recipe`` indices and ``episode`` ids.
+
+    C15: fold ``fold``'s held-out recipes (``recipes.held_out``) are never trained on; of the
+    others, the validation episodes are the same in every fold (``is_validation``).
+    """
+    from mcgnn.crafting.recipes import held_out
+
+    held = np.isin(np.array(recipes)[recipe], held_out(fold))
+    val = np.array([is_validation(int(e)) for e in episode])
+    return np.where(held, 2, np.where(val, 1, 0))

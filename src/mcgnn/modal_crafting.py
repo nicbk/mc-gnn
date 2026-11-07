@@ -36,7 +36,7 @@ volume = modal_app.volume
 ROOT = Path(modal_app.VOLUME_MOUNT) / "crafting"
 # v1 exact-slot metric; v2 raw DINO (slot leak); v3 codebook merged iron+gold;
 # v4 output slot coded like its material (results in features/relational-crafting); 2026-11-07
-RUN_TAG = "v5"
+RUN_TAG = "v6"  # v5: one fold, 3 seeds, no augmentation (results-v5.md)
 TRAIN_GPUS = ["L4", "A10G"]
 GPU = "A10G"
 CHUNK = 40_000  # crops per call (40k × 768 B = 31 MB in, 82 MB out as float16)
@@ -94,24 +94,41 @@ def encode(table: str) -> None:
     print(json.dumps(record))
 
 
+FLOOR_ARM = "gps_plain"  # arm 1, the no-position floor: one seed per fold (C15)
+SEEDS, FOLDS = (0, 1, 2, 3, 4), (0, 1, 2)
+
+
+def v6_runs() -> list[tuple[str, int, int]]:
+    """Every ``(arm, fold, seed)`` of C15's plan: 5 seeds per arm and fold, arm 1 one."""
+    from mcgnn.crafting.arms import ARMS
+
+    return [(arm, f, s) for arm in ARMS for f in FOLDS
+            for s in (SEEDS[:1] if arm == FLOOR_ARM else SEEDS)]  # fmt: skip
+
+
+def run_name(arm: str, fold: int, seed: int) -> str:
+    """A run's name on the Volume, e.g. ``gps_gine_f1_s3``."""
+    return f"{arm}_f{fold}_s{seed}"
+
+
 @app.function(gpu=TRAIN_GPUS, cpu=4, memory=24_576, timeout=90 * 60, retries=0, scaledown_window=2,
               volumes={modal_app.VOLUME_MOUNT: volume})  # fmt: skip
-def train_run(arm: str, seed: int, code_version: str) -> dict:
-    """Train one (arm, seed) on the Volume's table; cached by ``RUN_TAG``, arm and seed."""
+def train_run(arm: str, fold: int, seed: int, code_version: str) -> dict:
+    """Train one (arm, fold, seed) on the Volume's table; cached by ``RUN_TAG`` and the run name."""
     import torch
 
     from mcgnn.crafting import agent, train
     from mcgnn.crafting.graph import Thresholds
 
-    out = ROOT / "runs" / RUN_TAG / f"{arm}_s{seed}"
+    out = ROOT / "runs" / RUN_TAG / run_name(arm, fold, seed)
     if (out / "policy.json").exists():
         return json.loads((out / "policy.json").read_text())
     out.mkdir(parents=True, exist_ok=True)
     table = ROOT / "table"
-    t = train.load(table)
+    t = train.load(table, fold=fold)
     t0 = time.time()
     policy, record = train.run(t, arm, seed, Thresholds.load(table), "cuda")
-    record |= {"code_version": code_version, "gpu": torch.cuda.get_device_name(0),
+    record |= {"fold": fold, "code_version": code_version, "gpu": torch.cuda.get_device_name(0),
                "wall_seconds": round(time.time() - t0)}  # fmt: skip
     agent.save(policy.cpu(), arm, record, out / "policy.pt")
     volume.commit()
@@ -119,21 +136,35 @@ def train_run(arm: str, seed: int, code_version: str) -> dict:
 
 
 @app.local_entrypoint()
-def train(arms: str = "all", seeds: str = "0,1,2") -> None:
-    """Local entrypoint.
-
-    train every (arm, seed) of ``arms`` x ``seeds`` (comma-separated) on its own GPU container and
-    print each run's record.
-    """
+def train() -> None:
+    """Train every run of C15's plan (``v6_runs``), each on its own GPU container."""
     import subprocess
 
-    from mcgnn.crafting.arms import ARMS
-
     code = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    chosen = ARMS if arms == "all" else tuple(arms.split(","))
-    jobs = [(a, int(s), code) for a in chosen for s in seeds.split(",")]
-    for record in train_run.starmap(jobs):
-        print(json.dumps({k: record[k] for k in ("arm", "seed", "val_move_acc", "seconds", "gpu")}))
+    for record in train_run.starmap([(a, f, s, code) for a, f, s in v6_runs()]):
+        keys = ("arm", "fold", "seed", "val_move_acc", "seconds", "gpu")
+        print(json.dumps({k: record[k] for k in keys}))
+
+
+def segments(fold: int, seed: int) -> list[dict]:
+    """One run's evaluation segments (C14, C15).
+
+    The fold's held-out recipes and half the seen ones (alternating by seed), each normal
+    (empty grid) and shifted (a shifted first item).
+    """
+    from mcgnn.crafting.recipes import all_recipes, held_out, transforms
+
+    held = list(held_out(fold))
+    seen = [r for r in all_recipes() if r not in held][seed % 2 :: 2]
+    movable = lambda rs: [r for r in rs if len(transforms(r)) > 1]  # noqa: E731
+    return [
+        {"group": "held", "recipes": held, "trials": 5, "condition": "normal", "videos": 2},
+        {"group": "seen", "recipes": seen, "trials": 1, "condition": "normal", "videos": 0},
+        {"group": "held_shift", "recipes": movable(held), "trials": 4, "condition": "shifted",
+         "videos": 1},
+        {"group": "seen_shift", "recipes": movable(seen), "trials": 1, "condition": "shifted",
+         "videos": 0},
+    ]  # fmt: skip
 
 
 EVAL_TIMEOUT_S = 3 * 3600
@@ -142,20 +173,23 @@ EVAL_TIMEOUT_S = 3 * 3600
 @app.function(image=modal_app.sim_image, cpu=4, memory=12_288, timeout=EVAL_TIMEOUT_S, retries=0,
               scaledown_window=2, volumes={modal_app.VOLUME_MOUNT: volume},
               secrets=[modal_app.hf_secret])  # DINOv3 is gated  # fmt: skip
-def eval_run(run: str, group: str, recipes: list[str], trials: int) -> dict:
-    """Evaluate a trained run (``"oracle"`` for the oracle) on ``recipes``; resumes from Volume."""
+def eval_run(run: str, segs: list[dict]) -> dict:
+    """Evaluate a trained run (``oracle_f<fold>`` for the oracle) on ``segs``; resumes from Volume.
+
+    One container and one simulator for all of a run's segments (``run_eval``).
+    """
     import os
     import subprocess
     import sys
 
     import mcgnn
 
-    out = ROOT / "eval" / RUN_TAG / run / group
+    out = ROOT / "eval" / RUN_TAG / run
     out.mkdir(parents=True, exist_ok=True)
-    checkpoint = "oracle" if run == "oracle" else str(ROOT / "runs" / RUN_TAG / run / "policy.pt")
-    args = {"checkpoint": checkpoint, "table": str(ROOT / "table"), "recipes": recipes,
-            "trials": trials, "out": str(out), "threads": 4, "label": run,
-            "videos_per_recipe": 3 if group == "held" else 1}  # fmt: skip
+    oracle = run.startswith("oracle")
+    checkpoint = "oracle" if oracle else str(ROOT / "runs" / RUN_TAG / run / "policy.pt")
+    args = {"checkpoint": checkpoint, "table": str(ROOT / "table"), "out": str(out),
+            "threads": 4, "label": run, "segments": segs}  # fmt: skip
     (out / "args.json").write_text(json.dumps(args))
     command = ["timeout", str(EVAL_TIMEOUT_S - 300), "xvfb-run", "-a", "-s",
                "-screen 0 1024x768x24", sys.executable, "-u", "-m",
@@ -172,29 +206,29 @@ def eval_run(run: str, group: str, recipes: list[str], trials: int) -> dict:
     volume.commit()
     from mcgnn.crafting.run_eval import read_trials
 
-    rows = read_trials(out / "trials.jsonl") if (
-        out / "trials.jsonl").exists() else []  # fmt: skip
+    summary = {"run": run, "returncode": code}
+    for seg in segs:
+        path = out / seg["group"] / "trials.jsonl"
+        rows = read_trials(path) if path.exists() else []
+        summary[seg["group"]] = f"{sum(bool(r.get('success')) for r in rows)}/{len(rows)}"
+        summary["setup_errors"] = summary.get("setup_errors", 0) + sum("error" in r for r in rows)
     seconds = time.time() - t0
-    cost = seconds * (4 * costs.CPU_CORE_RATE_PER_S + 12 * costs.MEMORY_GIB_RATE_PER_S)
-    return {"run": run, "group": group, "returncode": code, "trials": len(rows),
-            "successes": sum(bool(r.get("success")) for r in rows),
-            "setup_errors": sum("error" in r for r in rows), "seconds": round(seconds),
-            "cost_usd": round(cost, 3)}  # fmt: skip
+    summary["seconds"] = round(seconds)
+    summary["cost_usd"] = round(
+        seconds * (4 * costs.CPU_CORE_RATE_PER_S + 12 * costs.MEMORY_GIB_RATE_PER_S), 3
+    )
+    return summary
 
 
 @app.local_entrypoint()
-def evaluate(runs: str, seen_trials: int = 2, held_trials: int = 20, chunks: int = 1) -> None:
-    """Each run on the held-out recipes, and on the seen ones split over ``chunks`` containers.
-
-    Chunks shorten the wall time; the cost is about the same (each container
-    also pays one Minecraft launch per recipe it holds).
-    """
-    from mcgnn.crafting.recipes import HELD_OUT, all_recipes
-
-    seen = [r for r in all_recipes() if r not in HELD_OUT]
-    groups = [("held", list(HELD_OUT), held_trials)]
-    groups += [(f"seen{c}", seen[c::chunks], seen_trials) for c in range(chunks)]
-    jobs = [(run, g, recipes, n) for run in runs.split(",") for g, recipes, n in groups]
+def evaluate() -> None:
+    """Evaluate every run of C15's plan and the oracle on each fold (both halves of the seen)."""
+    jobs = [(run_name(a, f, s), segments(f, s)) for a, f, s in v6_runs()]
+    for f in FOLDS:
+        both = segments(f, 0)
+        for seg, other in zip(both, segments(f, 1), strict=True):
+            seg["recipes"] = sorted(set(seg["recipes"]) | set(other["recipes"]))
+        jobs.append((f"oracle_f{f}", both))
     total = 0.0
     for r in eval_run.starmap(jobs):
         total += r["cost_usd"]

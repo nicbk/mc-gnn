@@ -34,13 +34,12 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from mcgnn.crafting.layout import GRID, HELD_NODE, OUTPUT, ROLES
-
-OUTPUT_NODE = int(np.flatnonzero(ROLES == OUTPUT)[0])
 from mcgnn.crafting.recipes import all_recipes, cells
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+OUTPUT_NODE = int(np.flatnonzero(ROLES == OUTPUT)[0])
 EMPTY = "empty"
 REJECT = 0.78  # simulator check, 2026-11-06: true items ≥ 0.82, an apple 0.73
 BACKGROUND = 139  # the slot's grey (RGB)

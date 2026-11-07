@@ -8,6 +8,7 @@ Edges, directed, each with a type:
 | 0-7 | grid cell → its 8-neighbour at offset ``OFFSETS[type]`` | fixed (C6: "a 2D grid") |
 | 8 | grid cell → output | fixed (agent's choice) |
 | 9 | slot ↔ slot showing the same item, both ways | from the crops (C6: "equality edge") |
+| 10, 11 | inventory, hotbar or held → every grid cell, and back | ``candidates`` only (C12) |
 
 Inventory and hotbar slots have no adjacency edges (user, 2026-11-06: "we can
 leave out edges for inventory and hotbar").
@@ -23,14 +24,14 @@ from typing import TYPE_CHECKING
 import numpy as np
 import torch
 
-from mcgnn.crafting.layout import N_NODES, OUTPUT, ROLES
+from mcgnn.crafting.layout import HELD, HOTBAR, INVENTORY, N_NODES, OUTPUT, ROLES
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 OFFSETS = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
-TO_OUTPUT, EQUAL = 8, 9
-N_EDGE_TYPES = 10
+TO_OUTPUT, EQUAL, CANDIDATE, CANDIDATE_BACK = 8, 9, 10, 11
+N_EDGE_TYPES = 12
 OUTPUT_NODE = int(np.flatnonzero(ROLES == OUTPUT)[0])
 
 
@@ -103,18 +104,40 @@ def equality(vectors: torch.Tensor, th: Thresholds) -> torch.Tensor:
     return same & full[:, :, None] & full[:, None, :] & ~eye
 
 
+def candidate_edges() -> tuple[torch.Tensor, torch.Tensor]:
+    """``(2, C)`` and ``(C,)``: C12's candidate edges, every possible source ↔ every grid cell.
+
+    The sources are the inventory and hotbar slots and the held stack. The user asked for
+    edges "from every inventory and hotbar slot to every grid cell"; they also go back (type
+    ``CANDIDATE_BACK``) so a source learns what the grid needs, and the held stack has them
+    too (agent's choices, 2026-11-07).
+    """
+    sources = np.flatnonzero(np.isin(ROLES, (INVENTORY, HOTBAR, HELD)))
+    src, dst, typ = [], [], []
+    for s in sources:
+        for cell in range(9):
+            src += [int(s), cell]
+            dst += [cell, int(s)]
+            typ += [CANDIDATE, CANDIDATE_BACK]
+    return torch.tensor([src, dst]), torch.tensor(typ)
+
+
 def batch_edges(
-    vectors: torch.Tensor, th: Thresholds
+    vectors: torch.Tensor, th: Thresholds, candidates: bool = False
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Every graph's edges, flattened over the batch.
 
     Returns ``(graph (E,), ends (2, E) node ids within the graph, type (E,))``,
-    sorted by graph, then the fixed edges in ``fixed_edges`` order, then
-    equality edges by (source, target).
+    sorted by graph, then the fixed edges in ``fixed_edges`` order (with ``candidates``,
+    followed by ``candidate_edges``), then equality edges by (source, target).
     """
     b = len(vectors)
     dev = vectors.device
-    f_ends, f_type = (t.to(dev) for t in fixed_edges())
+    f_ends, f_type = fixed_edges()
+    if candidates:
+        c_ends, c_type = candidate_edges()
+        f_ends, f_type = torch.cat([f_ends, c_ends], 1), torch.cat([f_type, c_type])
+    f_ends, f_type = f_ends.to(dev), f_type.to(dev)
     g_fixed = torch.arange(b, device=dev).repeat_interleave(f_type.numel())
     eq = equality(vectors, th).nonzero()  # (Q, 3): graph, source, target, sorted
     graph = torch.cat([g_fixed, eq[:, 0]])

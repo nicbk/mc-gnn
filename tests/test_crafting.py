@@ -126,7 +126,18 @@ def test_graph_edges():
     assert sorted(e[:, t == EQUAL].T.tolist()) == [[3, 20], [20, 3]]
 
 
-@pytest.mark.parametrize("arm", ["gps_plain", "gps_slot_ids", "gps_gine", "tconv", "json"])
+@pytest.mark.parametrize(
+    "arm",
+    [
+        "gps_plain",
+        "gps_slot_ids",
+        "gps_gine",
+        "tconv_cand",
+        "json",
+        "gps_gine_offset",
+        "gps_gine_rwse",
+    ],
+)
 def test_arms_learn_a_batch(arm):
     from mcgnn.crafting.arms import build
 
@@ -148,3 +159,59 @@ def test_arms_learn_a_batch(arm):
     assert float(loss) < 0.2 * first  # it can fit a batch
     s, t = p.decide(v, g)
     assert (t[s >= 0] != s[s >= 0]).all()  # never the source as its own target
+
+
+def test_transforms_are_the_placements_minecraft_accepts():
+    from mcgnn.crafting.recipes import IDENTITY, map_cell, transforms
+
+    assert transforms("iron_pickaxe") == [IDENTITY]  # fills the grid's width and height
+    shovel = transforms("golden_shovel")
+    assert len(shovel) == 3  # one column, three places
+    assert shovel[0] == IDENTITY
+    axe = {
+        tuple(sorted(map_cell(c, t) for c in recipes.cells("iron_axe")))
+        for t in transforms("iron_axe")
+    }
+    assert len(axe) == 4  # two columns × mirrored or not, all distinct
+    assert map_cell(2, (False, 0, 1)) == -1  # pushed off the grid
+
+
+def test_placement_augmentation_moves_grid_and_target_together():
+    from mcgnn.crafting import train
+
+    e = 0
+    codes = np.full((1, N_NODES), e)
+    codes[0, 0] = 5  # an item in cell 0 (a shovel's material, row 0)
+    target = np.array([3])  # the next stick goes below it
+    recipe = np.array([recipes.all_recipes().index("iron_shovel")])
+    rng = np.random.default_rng(1)
+    seen = set()
+    for _ in range(30):
+        c, t = codes.copy(), target.copy()
+        train.place(c, t, recipe, e, rng)
+        col = int(np.flatnonzero(c[0, :9] == 5)[0])
+        assert t[0] == col + 3  # the target moved with the item
+        assert (c[0, 9:] == codes[0, 9:]).all()  # nothing outside the grid moves
+        seen.add(col)
+    assert seen == {0, 1, 2}
+
+
+def test_candidate_edges_join_every_source_to_every_grid_cell():
+    from mcgnn.crafting.graph import CANDIDATE, CANDIDATE_BACK
+
+    th = Thresholds(np.eye(8)[0], np.eye(8)[1])
+    v = torch.eye(8)[0].repeat(1, N_NODES, 1)
+    _, e, t = batch_edges(v, th, candidates=True)
+    forward = e[:, t == CANDIDATE]
+    assert forward.shape[1] == (36 + 1) * 9  # 27 inventory + 9 hotbar + held, × 9 cells
+    assert (forward[1] < 9).all()
+    assert (forward[0] >= 10).all()
+    assert (t == CANDIDATE_BACK).sum() == forward.shape[1]
+
+
+def test_offset_bias_and_rwse_shapes():
+    from mcgnn.crafting.arms.gps import GRID_OFFSETS
+
+    assert GRID_OFFSETS[0, 0] == 12  # (0, 0) offset, the middle of the 5 × 5 table
+    assert GRID_OFFSETS[0, 8] == 24  # cell 0 → cell 8: (+2, +2)
+    assert GRID_OFFSETS[8, 0] == 0

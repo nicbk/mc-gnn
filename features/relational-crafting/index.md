@@ -1,7 +1,6 @@
 # Relational Crafting Policy (Design, 2026-11-06)
 
-**Kind:** experiment. **Status:** plan decided by the user (2026-11-06);
-being built by the agent, autonomously, within a **$10 cap** (user's answer,
+**Kind:** experiment. **Status:** built and evaluated (v5, 2026-11-07); within a **$10 cap**, exceeded by $0.83 (user's answer,
 2026-11-06). **Deadline:** the milestone report is due 2026-11-10 (user:
 "we need to get an experimental plan and some results for this up and
 running so that we can know if this direction finally has promise").
@@ -166,17 +165,7 @@ Code: `src/mcgnn/crafting/` (package docstring lists the modules),
 
 ## State
 
-2026-11-07 ~00:15 UTC: all 15 runs (tag v4) are trained. Evaluation is
-running on Modal: the oracle and 15 runs, 20 trials for each held-out recipe
-and 2 for each seen recipe.
-
-Spend this experiment, from the jobs' own records:
-
-| Item | Cost |
-|---|---|
-| crop encodings (one wasted on float16 NaNs) | $1.28 |
-| oracle gate | $0.30 |
-| training (v1–v4, incl. stopped runs) | about $1.7 |
-| **total before the evaluation** | **about $3.3** |
-
-Cap $10. Spend this session before this experiment ≈ $30–31.
+2026-11-07 ~01:45 UTC: v5 trained and evaluated (results-v5.md). Nothing is
+running on Modal. The experiment's Modal spend is **$10.83** (billing report),
+**$0.83 over the $10 cap**. No further paid work without the user's go-ahead.
+Spend this session before this experiment ≈ $30–31.

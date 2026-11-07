@@ -52,7 +52,7 @@ def main(args_path: Path) -> None:
                     policy.log = []
                     actor = policy
                 video = out / f"{recipe}_{k}.mp4" if k < args.get("videos_per_recipe", 1) else None
-                r = run_trial(actor, layout, session, video)
+                r = run_trial(actor, layout, session, video, args.get("label", ""))
                 f.write(json.dumps(as_dict(r)) + "\n")
                 f.flush()
                 print(json.dumps({"recipe": recipe, "k": k, "success": r.success,

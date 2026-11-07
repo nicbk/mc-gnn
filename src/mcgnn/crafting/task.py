@@ -17,13 +17,14 @@ A **trial** (``layout_for``), drawn from its own seed:
 
 Success is the game's ``craft_item`` event for the recipe's item.
 
-**One simulator per recipe** (``Session``): launching Minecraft takes about a
-minute, a reset a few seconds. A session keeps the simulator of the first trial
+**One simulator for many trials** (``Session``): launching Minecraft takes about
+a minute, a reset a few seconds. A session keeps the simulator of its first trial
 and, before each later trial, closes the GUI (the ``inventory`` key), clears the
 inventory (``/clear``: ``/replaceitem`` only sets the slots it names), gives the
-inventory callback the new layout and resets. The reward callback counts the
-recipe's item from the reset on (``RewardsCallback.after_reset``), so a reused
-simulator scores a trial as a fresh one would. Every arm is evaluated the same
+inventory callback the new layout and the reward callback the new recipe, and
+resets. The reward callback counts the recipe's item from the reset on
+(``RewardsCallback.after_reset``: a delta of the game's ``craft_item`` statistic),
+so a reused simulator scores a trial as a fresh one would. Every arm is evaluated the same
 way. Each trial's world position is the fast reset's random teleport, drawn from
 the trial's seed.
 """
@@ -115,7 +116,7 @@ def open_table(sim: Any) -> tuple[dict, dict]:
 
 
 class Session:
-    """A simulator reused across the trials of one recipe (module docstring)."""
+    """One simulator reused across trials and recipes (module docstring)."""
 
     def __init__(self) -> None:
         self.sim: Any = None
@@ -125,9 +126,9 @@ class Session:
         """The simulator reset for ``layout`` with the table's GUI open: ``(sim, obs, info)``."""
         import random
 
-        from minestudio.simulator.callbacks import InitInventoryCallback
+        from minestudio.simulator.callbacks import InitInventoryCallback, RewardsCallback
 
-        if self.sim is None or self.recipe != layout.recipe:
+        if self.sim is None:
             self.close()
             self.sim, obs, info = start(layout)
             self.recipe = layout.recipe
@@ -140,6 +141,10 @@ class Session:
             sim.step(sim.noop_action())
         sim.env.execute_cmd("/clear @p")
         (inventory,) = [c for c in sim.callbacks if isinstance(c, InitInventoryCallback)]
+        (rewards,) = [c for c in sim.callbacks if isinstance(c, RewardsCallback)]
+        rewards.reward_cfg = [{"event": "craft_item", "max_reward_times": 1, "reward": 1.0,
+                               "objects": [layout.recipe], "identity": f"craft_item:{layout.recipe}"}]  # fmt: skip
+        self.recipe = layout.recipe
         inventory.init_inventory = [
             {"slot": i.slot, "type": i.type, "quantity": i.quantity}
             for i in spec_for(layout).init_inventory

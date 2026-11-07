@@ -141,7 +141,8 @@ def eval_run(run: str, group: str, recipes: list[str], trials: int) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     checkpoint = "oracle" if run == "oracle" else str(ROOT / "runs" / RUN_TAG / run / "policy.pt")
     args = {"checkpoint": checkpoint, "table": str(ROOT / "table"), "recipes": recipes,
-            "trials": trials, "out": str(out), "videos_per_recipe": 1, "threads": 4}  # fmt: skip
+            "trials": trials, "out": str(out), "threads": 4, "label": run,
+            "videos_per_recipe": 3 if group == "held" else 1}  # fmt: skip
     (out / "args.json").write_text(json.dumps(args))
     command = ["timeout", str(EVAL_TIMEOUT_S - 300), "xvfb-run", "-a", "-s", "-screen 0 1024x768x24",
                sys.executable, "-u", "-m", "mcgnn.crafting.run_eval", str(out / "args.json")]  # fmt: skip

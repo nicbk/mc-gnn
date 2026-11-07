@@ -64,7 +64,22 @@ class LearnedPolicy:
         self.empty = np.load(table / "empty_crop.npy")
         self.items = Items.load(table / "items.npz")
         self.encoder, self.device = encoder, device
+        self.cache: dict[bytes, np.ndarray] = {}
         self.log: list[dict] = []
+
+    def _vectors(self, all_crops: np.ndarray) -> np.ndarray:
+        """DINO vectors of ``all_crops``, cached by their bytes.
+
+        The simulator renders an unchanged slot with the same pixels every time,
+        so after the first decision of a trial nearly every crop is a hit (the
+        encoder on the evaluation's CPU was the slowest step, 2026-11-07).
+        """
+        keys = [c.tobytes() for c in all_crops]
+        new = [i for i, k in enumerate(keys) if k not in self.cache]
+        if new:
+            for i, v in zip(new, self.encoder(all_crops[new]), strict=True):
+                self.cache[keys[i]] = v
+        return np.stack([self.cache[k] for k in keys])
 
     def start(self, task_text: str) -> None:
         if task_text not in self.goal_of:
@@ -77,7 +92,7 @@ class LearnedPolicy:
         slot_crops = crops(frame)
         held = self.held if self.held is not None else self.empty
         all_crops = np.concatenate([slot_crops, held[None]])
-        codes = self.items.assign(self.encoder(all_crops), all_crops)
+        codes = self.items.assign(self._vectors(all_crops), all_crops)
         vectors = torch.from_numpy(self.items.centres[codes]).float()[None].to(self.device)
         src, tgt = (int(x) for x in self.policy.decide(vectors, self.goal))
         if src >= 0 and src != HELD_NODE and ROLES[src] != OUTPUT and ROLES[tgt] == GRID:

@@ -33,6 +33,7 @@ STOP_COLUMN = N_NODES  # the source logits' last column
 
 
 def mlp(i: int, width: int, o: int) -> nn.Sequential:
+    """Linear(``i`` to ``width``), ReLU, Linear(``width`` to ``o``)."""
     return nn.Sequential(nn.Linear(i, width), nn.ReLU(), nn.Linear(width, o))
 
 
@@ -40,6 +41,10 @@ class NodeInput(nn.Module):
     """``(B, N_NODES, VISION_DIM)`` vectors and ``(B, TEXT_DIM)`` goals → node tokens and goal."""
 
     def __init__(self, d: int, slot_ids: bool = False):
+        """``d``: token width.
+
+        ``slot_ids``: concatenate a one-hot slot identifier to each vector.
+        """
         super().__init__()
         self.slot_ids = slot_ids
         self.vision = nn.Linear(VISION_DIM + (N_NODES if slot_ids else 0), d)
@@ -59,7 +64,10 @@ class NodeInput(nn.Module):
 
 
 class MoveHead(nn.Module):
+    """Source and target scores over the encoder's node states (module docstring)."""
+
     def __init__(self, d: int):
+        """``d``: node-state width."""
         super().__init__()
         self.source = mlp(2 * d, d, 1)
         self.stop = mlp(2 * d, d, 1)

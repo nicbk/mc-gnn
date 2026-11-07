@@ -36,12 +36,22 @@ MAX_DECISIONS = 14
 
 
 class Policy(Protocol):
-    def start(self, task_text: str) -> None: ...
-    def decide(self, frame: np.ndarray, cursor: tuple[float, float]) -> tuple[int, int]: ...
+    """What a trial drives: it is told the task, then decides moves from frames."""
+
+    def start(self, task_text: str) -> None:
+        """Begin a trial with the task text."""
+
+    def decide(self, frame: np.ndarray, cursor: tuple[float, float]) -> tuple[int, int]:
+        """``(source, target)`` for ``frame`` ``(360, 640, 3)`` uint8 and the cursor ``(x, y)`` px.
+
+        ``-1, -1`` is stop.
+        """
 
 
 @dataclass
 class TrialResult:
+    """One trial's outcome: decisions, ticks used, wall seconds and why it ended."""
+
     recipe: str
     seed: int
     success: bool
@@ -102,6 +112,7 @@ def run_trial(
 
 
 def as_dict(r: TrialResult) -> dict[str, Any]:
+    """``r`` as a plain dict (for the JSON line)."""
     return asdict(r)
 
 

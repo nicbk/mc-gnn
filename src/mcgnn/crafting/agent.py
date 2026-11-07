@@ -54,7 +54,13 @@ def compress(frame: np.ndarray, crf: int = 23) -> np.ndarray:
 
 
 class LearnedPolicy:
+    """A trained arm as an ``evaluate.Policy`` (module docstring)."""
+
     def __init__(self, checkpoint: Path, table: Path, encoder: CropEncoder, device: str = "cpu"):
+        """Load the arm's checkpoint and the table's thresholds, goals, empty crop and items.
+
+        ``encoder`` embeds crops on ``device``.
+        """
         state = torch.load(checkpoint, map_location=device, weights_only=False)
         self.th = Thresholds.load(table)
         self.policy = build(state["arm"], self.th).to(device).eval()
@@ -82,6 +88,10 @@ class LearnedPolicy:
         return np.stack([self.cache[k] for k in keys])
 
     def start(self, task_text: str) -> None:
+        """Begin a trial.
+
+        look up the stored goal vector of ``task_text`` and clear the held crop.
+        """
         if task_text not in self.goal_of:
             raise KeyError(f"no stored vector for {task_text!r}")
         self.goal = torch.from_numpy(self.goal_of[task_text]).float()[None].to(self.device)
@@ -89,6 +99,10 @@ class LearnedPolicy:
 
     @torch.no_grad()
     def decide(self, frame: np.ndarray, cursor) -> tuple[int, int]:
+        """The arm's greedy ``(source, target)`` for ``frame`` ``(360, 640, 3)`` uint8.
+
+        ``-1, -1`` is stop. Updates the held crop by the parser's rule.
+        """
         slot_crops = crops(frame)
         held = self.held if self.held is not None else self.empty
         all_crops = np.concatenate([slot_crops, held[None]])
@@ -106,5 +120,6 @@ class LearnedPolicy:
 
 
 def save(policy: torch.nn.Module, arm: str, record: dict, path: Path) -> None:
+    """Write ``path`` (arm name, weights and run record) and the record as JSON beside it."""
     torch.save({"arm": arm, "policy": policy.state_dict(), "record": record}, path)
     path.with_suffix(".json").write_text(json.dumps(record, indent=1))

@@ -41,12 +41,18 @@ class Oracle:
     """The policy interface (``evaluate.Policy``) over ``plan``."""
 
     def __init__(self, layout: Layout):
+        """Plan the decisions for ``layout`` (``plan``)."""
         self.steps = plan(layout)
 
     def start(self, task_text: str) -> None:
+        """Begin a trial: restart at the first step (``task_text`` is not used)."""
         self.i = 0
 
     def decide(self, frame, cursor) -> tuple[int, int]:
+        """The next planned ``(source, target)``; the last step (stop) repeats.
+
+        ``frame`` and ``cursor`` are not used.
+        """
         step = self.steps[min(self.i, len(self.steps) - 1)]
         self.i += 1
         return step

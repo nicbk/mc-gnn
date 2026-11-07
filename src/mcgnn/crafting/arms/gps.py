@@ -32,8 +32,15 @@ from mcgnn.fabrics.tokens import place
 
 
 class GPSArm(nn.Module):
+    """Arms 1-3: GraphGPS rounds over node tokens and one token per edge (module docstring)."""
+
     def __init__(self, d: int, heads: int, layers: int, width: int, th: Thresholds,
                  conv: bool = False, slot_ids: bool = False, dropout: float = 0.0):  # fmt: skip
+        """``d``: token width.
+
+        ``heads``, ``layers``, ``width``: attention heads, rounds and MLP width; ``th``: graph
+        thresholds; ``conv``: add the GINE local conv (arm 3); ``slot_ids``: arm 2.
+        """
         super().__init__()
         self.th, self.conv = th, conv
         self.inp = NodeInput(d, slot_ids)

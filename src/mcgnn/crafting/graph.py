@@ -63,12 +63,17 @@ class Thresholds:
     EXACT = 0.9999
 
     def __init__(self, empty_vector: np.ndarray, other_vector: np.ndarray):
+        """``empty_vector``/``other_vector`` ``(D,)``.
+
+        the node vectors of the empty and ``OTHER`` codes; cosine thresholds start at ``EXACT``.
+        """
         self.equal_cos = self.empty_cos = self.EXACT
         e, o = (torch.as_tensor(v, dtype=torch.float32) for v in (empty_vector, other_vector))
         self.empty_vector, self.other_vector = e / e.norm(), o / o.norm()
 
     @classmethod
     def load(cls, table: Path) -> Thresholds:
+        """The thresholds of the item codes saved in ``table/items.npz``."""
         from mcgnn.crafting.items import Items
 
         items = Items.load(table / "items.npz")
@@ -76,6 +81,7 @@ class Thresholds:
 
 
 def unit(vectors: torch.Tensor) -> torch.Tensor:
+    """``vectors`` scaled to unit length along the last axis."""
     return vectors / vectors.norm(dim=-1, keepdim=True).clamp(min=1e-6)
 
 

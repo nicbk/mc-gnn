@@ -22,9 +22,13 @@ from pathlib import Path
 
 from mcgnn.crafting.arms import ARMS
 from mcgnn.crafting.recipes import HELD_OUT
+from mcgnn.crafting.run_eval import read_trials
+
+SETUP_ERRORS: dict[str, int] = {}  # per run: trials whose task could not be set up
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """95% Wilson score interval ``(low, high)`` for ``k`` successes in ``n`` trials."""
     if n == 0:
         return (0.0, 0.0)
     p = k / n
@@ -53,13 +57,19 @@ def load(root: Path) -> dict[tuple[str, int], dict[tuple[str, int], bool]]:
             arm, s = run.rsplit("_s", 1)
             seed = int(s)
         trials = out.setdefault((arm, seed), {})
-        for line in path.read_text().splitlines():
-            r = json.loads(line)
+        for r in read_trials(path):
+            if "error" in r:  # the task could not be set up (run_eval._attempt): not a trial
+                SETUP_ERRORS[run] = SETUP_ERRORS.get(run, 0) + 1
+                continue
             trials[(r["recipe"], r["seed"])] = bool(r["success"])
     return out
 
 
 def main(root: Path) -> None:
+    """Write ``root/results.json`` and print the table.
+
+    The report has per-arm success, per-recipe held-out counts and McNemar tests between arms.
+    """
     runs = load(root)
     arms = [a for a in (*ARMS, "oracle") if any(k[0] == a for k in runs)]
     report: dict = {"arms": {}, "held_out_by_recipe": {}, "mcnemar_held_out": {}}
@@ -96,6 +106,7 @@ def main(root: Path) -> None:
             f"only_{b}": wins_b,
             "p": round(mcnemar(wins_a, wins_b), 4),
         }
+    report["setup_errors"] = SETUP_ERRORS
     (root / "results.json").write_text(json.dumps(report, indent=1))
     print(f"{'arm':14} {'held-out':>22} {'seen':>22}")
     for arm, row in report["arms"].items():

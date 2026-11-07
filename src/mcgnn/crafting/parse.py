@@ -54,6 +54,8 @@ class ParseError(ValueError):
 
 @dataclass(frozen=True)
 class Click:
+    """One left or right click of an episode, on a layout slot."""
+
     tick: int  # the tick the button goes down
     button: str  # "L" or "R"
     slot: int  # layout slot id

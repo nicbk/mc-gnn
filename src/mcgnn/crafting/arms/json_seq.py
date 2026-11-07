@@ -40,7 +40,14 @@ MAX_TOKENS = 1024  # 94 node tokens + 3 per edge: 49 fixed edges and up to 261 e
 
 
 class JSONArm(nn.Module):
+    """Arm 5: a sequence transformer over the graph written as a document (module docstring)."""
+
     def __init__(self, d: int, heads: int, layers: int, width: int, th: Thresholds):
+        """``d``: token width.
+
+        ``heads``, ``layers``, ``width``: attention heads, layers and MLP width; ``th``: graph
+        thresholds.
+        """
         super().__init__()
         self.th = th
         self.inp = NodeInput(d)
@@ -53,6 +60,10 @@ class JSONArm(nn.Module):
     def forward(
         self, vectors: torch.Tensor, goal: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        """``(B, N_NODES, d)`` states (the item tokens' outputs) and ``(B, d)`` the goal.
+
+        ``vectors``: ``(B, N_NODES, D)``; ``goal``: ``(B, TEXT_DIM)``.
+        """
         b, dev = len(vectors), vectors.device
         items, g = self.inp(vectors, goal)  # (B, N, d)
         names = self.name.weight[None].expand(b, -1, -1) + g[:, None]

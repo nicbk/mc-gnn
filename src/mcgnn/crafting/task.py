@@ -70,6 +70,10 @@ def layout_for(recipe: str, seed: int) -> Layout:
 
 
 def spec_for(layout: Layout) -> TaskSpec:
+    """The ``TaskSpec`` of a trial.
+
+    reward on crafting the recipe's item, ``layout``'s stacks as the initial inventory.
+    """
     item = layout.recipe
     return TaskSpec(
         event_key=f"craft_item:{item}",
@@ -119,6 +123,7 @@ class Session:
     """One simulator reused across trials and recipes (module docstring)."""
 
     def __init__(self) -> None:
+        """No simulator yet; ``start`` launches it."""
         self.sim: Any = None
         self.recipe: str | None = None
 
@@ -157,6 +162,7 @@ class Session:
         return sim, obs, info
 
     def close(self) -> None:
+        """Close the simulator, if any."""
         if self.sim is not None:
             self.sim.close()
         self.sim, self.recipe = None, None

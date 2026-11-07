@@ -61,6 +61,11 @@ def encode_crops(chunk: bytes) -> tuple[bytes, float]:
 
 @app.local_entrypoint()
 def encode(table: str) -> None:
+    """Local entrypoint.
+
+    encode ``table/crops.npy`` on GPU containers and write ``vectors.npy`` and ``vectors.json``
+    (with a cost bound) next to it.
+    """
     import numpy as np
 
     out = Path(table)
@@ -115,6 +120,11 @@ def train_run(arm: str, seed: int, code_version: str) -> dict:
 
 @app.local_entrypoint()
 def train(arms: str = "all", seeds: str = "0,1,2") -> None:
+    """Local entrypoint.
+
+    train every (arm, seed) of ``arms`` x ``seeds`` (comma-separated) on its own GPU container and
+    print each run's record.
+    """
     import subprocess
 
     from mcgnn.crafting.arms import ARMS
@@ -160,12 +170,15 @@ def eval_run(run: str, group: str, recipes: list[str], trials: int) -> dict:
         except subprocess.TimeoutExpired:
             volume.commit()  # keep finished trials if the container dies
     volume.commit()
-    rows = [json.loads(x) for x in (out / "trials.jsonl").read_text().splitlines()] if (
+    from mcgnn.crafting.run_eval import read_trials
+
+    rows = read_trials(out / "trials.jsonl") if (
         out / "trials.jsonl").exists() else []  # fmt: skip
     seconds = time.time() - t0
     cost = seconds * (4 * costs.CPU_CORE_RATE_PER_S + 12 * costs.MEMORY_GIB_RATE_PER_S)
     return {"run": run, "group": group, "returncode": code, "trials": len(rows),
-            "successes": sum(r["success"] for r in rows), "seconds": round(seconds),
+            "successes": sum(bool(r.get("success")) for r in rows),
+            "setup_errors": sum("error" in r for r in rows), "seconds": round(seconds),
             "cost_usd": round(cost, 3)}  # fmt: skip
 
 

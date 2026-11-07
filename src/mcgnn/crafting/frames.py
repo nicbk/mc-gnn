@@ -37,6 +37,7 @@ TOOLTIP_SHARE = 0.03  # a crop whose share of tooltip-coloured pixels exceeds th
 
 
 def pointer_box(cursor: tuple[float, float]) -> tuple[float, float, float, float]:
+    """The pointer sprite's box ``(x0, y0, x1, y1)`` px for a cursor at ``(x, y)``."""
     x, y = cursor
     return (x + POINTER[0], y + POINTER[1], x + POINTER[2], y + POINTER[3])
 

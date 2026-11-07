@@ -21,7 +21,14 @@ from mcgnn.crafting.layout import N_NODES
 
 
 class TConvArm(nn.Module):
+    """Arm 4: TransformerConv rounds with the edge type as edge attribute (module docstring)."""
+
     def __init__(self, d: int, heads: int, layers: int, width: int, th: Thresholds):
+        """``d``: token width.
+
+        ``heads``, ``layers``, ``width``: attention heads, rounds and MLP width; ``th``: graph
+        thresholds.
+        """
         super().__init__()
         from torch_geometric.nn import TransformerConv
 
@@ -41,6 +48,10 @@ class TConvArm(nn.Module):
     def forward(
         self, vectors: torch.Tensor, goal: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        """``(B, N_NODES, d)`` final node states and ``(B, d)`` the goal.
+
+        ``vectors``: ``(B, N_NODES, D)``; ``goal``: ``(B, TEXT_DIM)``.
+        """
         b = len(vectors)
         x, g = self.inp(vectors, goal)
         x = x.reshape(b * N_NODES, -1)

@@ -34,14 +34,18 @@ TRAIN, VAL, HELD = "train", "val", "held_out"
 
 @dataclass(frozen=True)
 class Episode:
+    """One dataset episode: its index, recipe and own task text."""
+
     index: int
     recipe: str  # e.g. "iron_pickaxe"
     task: str  # the episode's own task text (a paraphrase)
 
     def parquet(self) -> str:
+        """The episode's parquet path in the dataset repository."""
         return f"{ROOT}/data/chunk-{self.index // 1000:03d}/episode_{self.index:06d}.parquet"
 
     def video(self) -> str:
+        """The episode's video path in the dataset repository."""
         c = self.index // 1000
         return f"{ROOT}/videos/chunk-{c:03d}/observation.images/episode_{self.index:06d}.mp4"
 
@@ -67,6 +71,10 @@ def uses_book(actions: np.ndarray, cursor: np.ndarray) -> bool:
 
 
 def split_of(e: Episode) -> str:
+    """``HELD`` for held-out recipes, else ``VAL`` or ``TRAIN``.
+
+    The split is by a hash of the episode index (``VAL_SHARE`` of them to val).
+    """
     if e.recipe in HELD_OUT:
         return HELD
     h = int(hashlib.sha256(str(e.index).encode()).hexdigest()[:8], 16) / 0xFFFFFFFF

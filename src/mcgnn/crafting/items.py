@@ -91,6 +91,10 @@ class Items:
     """Fitted prototypes and centres (``fit``), saved as ``items.npz``."""
 
     def __init__(self, names: list[str], prototypes: np.ndarray, centres: np.ndarray):
+        """``names``: the classes then ``other``.
+
+        ``prototypes`` ``(C, D + 3)``; ``centres`` ``(C + 1, D)``.
+        """
         self.names = names  # the labelled classes, then "other"
         self.prototypes = prototypes  # (C, D + 3) unit, one per labelled class
         self.centres = centres  # (C + 1, D): each code's node vector; the last is OTHER
@@ -102,10 +106,12 @@ class Items:
         return np.where(s.max(1) >= REJECT, s.argmax(1), self.other)
 
     def save(self, path: Path) -> None:
+        """Write names, prototypes and centres to ``path`` (``.npz``)."""
         np.savez(path, names=np.array(self.names), prototypes=self.prototypes, centres=self.centres)
 
     @classmethod
     def load(cls, path: Path) -> Items:
+        """Read the ``Items`` saved at ``path``."""
         z = np.load(path)
         return cls([str(x) for x in z["names"]], z["prototypes"], z["centres"])
 

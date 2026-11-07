@@ -24,23 +24,36 @@ D, HEADS, LAYERS = 128, 4, 4
 
 
 class Policy(nn.Module):
+    """An arm's encoder and the shared move head."""
+
     def __init__(self, encoder: nn.Module, d: int):
+        """Wrap ``encoder`` with a ``MoveHead`` of width ``d``.
+
+        The encoder returns node states ``(B, N_NODES, d)`` and a goal ``(B, d)``.
+        """
         super().__init__()
         self.encoder, self.head = encoder, MoveHead(d)
 
     def forward(self, vectors, goal):
+        """The encoder's ``(B, N_NODES, d)`` node states and ``(B, d)`` goal.
+
+        ``vectors``: ``(B, N_NODES, D)``.
+        """
         return self.encoder(vectors, goal)
 
     def loss(self, vectors, goal, source, target):
+        """Move-head loss and statistics for the true ``source``/``target`` ``(B,)``, -1 = stop."""
         h, g = self.encoder(vectors, goal)
         return self.head.loss(h, g, source, target)
 
     def decide(self, vectors, goal):
+        """Greedy ``(source, target)`` ``(B,)`` each, -1 for stop."""
         h, g = self.encoder(vectors, goal)
         return self.head.decide(h, g)
 
 
 def _encoder(arm: str, width: int, th: Thresholds) -> nn.Module:
+    """The encoder of ``arm`` with MLP width ``width``."""
     from mcgnn.crafting.arms.gps import GPSArm
     from mcgnn.crafting.arms.json_seq import JSONArm
     from mcgnn.crafting.arms.tconv import TConvArm
@@ -59,18 +72,25 @@ def _encoder(arm: str, width: int, th: Thresholds) -> nn.Module:
 
 
 def count(module: nn.Module) -> int:
+    """Number of parameters of ``module``."""
     return sum(p.numel() for p in module.parameters())
 
 
 def matched_width(arm: str, th: Thresholds) -> int:
+    """The MLP width at which ``arm`` has about the parameters of ``gps_plain`` at ``2 * D``.
+
+    Parameters are linear in width, so this extrapolates from widths 1 and 2.
+    """
     target = count(_encoder("gps_plain", 2 * D, th))
     at1, at2 = count(_encoder(arm, 1, th)), count(_encoder(arm, 2, th))
     return max(1, 1 + round((target - at1) / (at2 - at1)))
 
 
 def build(arm: str, th: Thresholds) -> Policy:
+    """The ``Policy`` of ``arm`` at its matched width."""
     return Policy(_encoder(arm, matched_width(arm, th), th), D)
 
 
 def set_seed(seed: int) -> None:
+    """Seed torch's global generator with ``seed``."""
     torch.manual_seed(seed)

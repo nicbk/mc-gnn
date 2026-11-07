@@ -88,6 +88,11 @@ def load(table: Path, embed=None) -> Table:
 def batch(
     t: Table, rows: np.ndarray, goal_rows: np.ndarray, device: str
 ) -> dict[str, torch.Tensor]:
+    """Gather ``rows`` of ``t`` onto ``device``.
+
+    ``vectors`` ``(B, N_NODES, D)`` float, ``goal`` ``(B, TEXT_DIM)``, ``source`` and ``target``
+    ``(B,)``.
+    """
     return {
         "vectors": t.vectors[torch.from_numpy(t.crop[rows]).long()].float().to(device),
         "goal": t.goals[torch.from_numpy(goal_rows)].to(device),

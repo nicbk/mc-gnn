@@ -33,6 +33,7 @@ RECIPES = ("diamond_pickaxe", "wooden_pickaxe", "golden_shovel", "iron_helmet", 
 
 
 def main(table: Path) -> None:
+    """Print, per expected item, how many simulator slot crops got that item's dataset code."""
     d = dict(np.load(table / "decisions.npz"))
     codes = np.load(table / "codes.npy")
     centres = np.load(table / "centres.npy")

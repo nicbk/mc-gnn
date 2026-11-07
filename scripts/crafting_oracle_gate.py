@@ -21,6 +21,10 @@ ORACLE_SEEDS = 900_000  # disjoint from the policies' evaluation seeds
 
 
 def main(out: Path) -> None:
+    """Run ``TRIALS`` oracle trials of every recipe, resuming from ``out/oracle.jsonl``.
+
+    Prints the recipes that craft in under 95% of their trials.
+    """
     out.mkdir(parents=True, exist_ok=True)
     done = set()
     results = out / "oracle.jsonl"

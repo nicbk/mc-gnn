@@ -58,6 +58,11 @@ def labels(d: dict) -> list[tuple[int, int, str]]:
 
 
 def main(table: Path) -> None:
+    """Score the DINO vectors' item identification and write the thresholds.
+
+    Fits class means on the training split, scores the validation split, writes
+    ``thresholds.json`` and ``empty_vector.npy`` into ``table`` and prints the gate report.
+    """
     d = dict(np.load(table / "decisions.npz"))
     vec = np.load(table / "vectors.npy").astype(np.float32)
     vec /= np.linalg.norm(vec, axis=1, keepdims=True)

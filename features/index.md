@@ -9,6 +9,7 @@ Units of work (features and experiments), one folder each, as defined in
 | [feature-cache](./feature-cache/description.md) | Feature | Planned (after the gate's online evaluation) |
 | [system2-graph](./system2-graph/description.md) | Experiment programme (E0–E5) | In progress; E5 results in [e5-results](./system2-graph/e5-results/index.md) |
 | [proposal-experiments](./proposal-experiments/index.md) | Experiment (the milestone's runs) | Experiments 1–5a evaluated; 6 stopped after 8 trials; 7 evaluated (2026-11-04) |
+| [original-setup-results/](./original-setup-results/index.md) | Data record (no prose) of the original setup for the negative-result report: feasibility gate, E0–E5, proposal experiments 1–7 — parameters, results, paired tests, costs | Compiled 2026-11-11 |
 | [vpt-graph-finetune](./vpt-graph-finetune/index.md) | Experiment programme | Design decided 2026-11-05 (VPT + LoRA, STEVE-1 recipe with graph encoders, risk mitigations); the route-planning offshoot scratched by the user 2026-11-05; nothing else built ([lessons from 1–7](./vpt-graph-finetune/lessons.md)) |
 | [graph-contrastive-training](./graph-contrastive-training/index.md) | Experiment design | Being designed with the user (2026-11-05): a graph over training frames mines look-alike, function-different pairs for contrastive training of a task-conditioned memory policy; nothing built |
 | [object-graph-controller/](./object-graph-controller/index.md) | Detected objects in each frame as a graph, a GNN outputs the actions (the user's direction, 2026-11-06) | Being designed |

@@ -23,6 +23,7 @@ compared against non-GNN baselines** (high-level-research/DESIGN.md:31-36). It s
 | E5: Qwen-written task graphs, graph transformer vs full attention | 2026-10-14 to 10-20 | [e5.md](./e5.md) |
 | Proposal experiments 1–7: GPS fabrics, views, structure, JSON, temporal, dual | 2026-11-03 to 11-04 | [proposal-experiments.md](./proposal-experiments.md) |
 | Spend, from Modal's bill | Oct–Nov | [costs.md](./costs.md) |
+| Architecture of System 2 and System 1 (E5's A, B, tests 1–2; proposal 1–7) | — | [architecture/](./architecture/index.md) |
 
 **Not in scope** (later directions, each with its own record):
 - [VPT graph fine-tuning, route probe](../vpt-graph-finetune/index.md);

@@ -119,7 +119,7 @@ evaluation read the same view.
 | `phrases` | test 1, 3a | one node per command head, its text the head plus its arguments ("turn camera left fast"), no argument nodes, **no beliefs**; a screen edge and an action edge per phrase |
 | `commands` | test 2, 2a, 5a | the command subgraph only: heads, argument nodes and argument edges, **no beliefs**; a screen edge to each head (Qwen's word if it drew one, else "shows") |
 | `full_phrases` | 3 | beliefs kept; each head merged with its arguments as in `phrases`; edges that touched an argument move to its head |
-| `full_json` / `commands_json` | 4 / 4a | the `full` / `commands` graph written as one JSON document of `[source, edge, target]` triples (system1-proposal.md) |
+| `full_json` / `commands_json` | 4 / 4a | the `full` / `commands` graph written as one JSON document of `[source, edge, target]` triples (system1/exp4-json.md) |
 | `beliefs` | 7 | the belief graph without any command; Qwen still answers the command call at evaluation, and the view drops it |
 | `none` | 1 | no Qwen node; evaluated without Qwen |
 

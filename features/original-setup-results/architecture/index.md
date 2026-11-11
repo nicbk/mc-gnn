@@ -50,6 +50,8 @@ The mapping of experiments to arms and views is in `src/mcgnn/proposal.py`, `EXP
   - the views;
   - text features.
   - These are shared by E5 and the proposal, except views that exist only in the proposal.
+- [qwen-prompts.md](./qwen-prompts.md) — Qwen's three prompts, verbatim, and the tick-by-tick
+  workflow in training and evaluation.
 - [system1-e5.md](./system1-e5.md) — System 1, shared trunk, and E5's four arms.
 - [system1-proposal.md](./system1-proposal.md) — the proposal's fabrics and how they differ
   from E5.

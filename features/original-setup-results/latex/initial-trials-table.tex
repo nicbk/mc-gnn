@@ -1,0 +1,51 @@
+% Generated 2026-11-12 from each evaluation's results.jsonl (one line per trial). Needs booktabs and amsmath.
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\caption{Initial routing fabrics: every trial of kill sheep and kill zombie. A cell gives the game tick (20\,Hz) at which the mob was killed; -- means no kill within the 600-tick (30\,s) episode; $^\dagger$ marks a kill after the published 300-tick cap. Trial $i$ of a task is the same world and seed for every arm. One training seed per arm.}
+\label{tab:initial-trials}
+\begin{tabular}{rcccccccc}
+\toprule
+& \multicolumn{4}{c}{Kill sheep} & \multicolumn{4}{c}{Kill zombie (held out)} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+Trial & $B_\text{init,1}$ & $E_\text{init,1}$ & $B_\text{init,2}$ & $E_\text{init,2}$ & $B_\text{init,1}$ & $E_\text{init,1}$ & $B_\text{init,2}$ & $E_\text{init,2}$ \\
+\midrule
+0 & -- & 86 & -- & -- & -- & 118 & -- & -- \\
+1 & 49 & 77 & -- & -- & -- & 424$^\dagger$ & 76 & -- \\
+2 & 60 & -- & -- & -- & 197 & -- & 123 & -- \\
+3 & -- & -- & -- & -- & -- & 412$^\dagger$ & -- & -- \\
+4 & -- & 27 & 70 & 65 & -- & -- & -- & 150 \\
+5 & 69 & 130 & 56 & -- & -- & 406$^\dagger$ & -- & -- \\
+6 & -- & -- & -- & -- & -- & 208 & 255 & -- \\
+7 & -- & -- & -- & -- & -- & -- & 407$^\dagger$ & -- \\
+8 & 405$^\dagger$ & 77 & -- & 164 & -- & -- & -- & 161 \\
+9 & -- & -- & -- & -- & -- & 198 & 156 & 163 \\
+10 & -- & 36 & 86 & 57 & 116 & 501$^\dagger$ & -- & -- \\
+11 & -- & -- & 94 & -- & 187 & 180 & 81 & 176 \\
+12 & 114 & 118 & 182 & 289 & -- & -- & 154 & 469$^\dagger$ \\
+13 & -- & 473$^\dagger$ & -- & 40 & -- & 96 & 166 & 436$^\dagger$ \\
+14 & 518$^\dagger$ & -- & -- & -- & -- & -- & -- & -- \\
+15 & 240 & 45 & -- & 69 & 138 & 84 & 177 & -- \\
+16 & 41 & -- & 44 & -- & -- & 146 & -- & -- \\
+17 & -- & 358$^\dagger$ & 165 & -- & -- & -- & -- & -- \\
+18 & -- & -- & -- & -- & -- & 494$^\dagger$ & -- & -- \\
+19 & 65 & 175 & -- & 186 & -- & -- & -- & -- \\
+20 & -- & 58 & -- & 59 & 69 & 89 & -- & -- \\
+21 & -- & -- & -- & 494$^\dagger$ & -- & -- & -- & 204 \\
+22 & -- & -- & -- & -- & -- & 540$^\dagger$ & 188 & -- \\
+23 & 306$^\dagger$ & 193 & -- & 63 & -- & -- & 178 & -- \\
+24 & -- & 30 & -- & -- & -- & -- & 111 & -- \\
+25 & -- & 103 & -- & -- & -- & -- & 84 & -- \\
+26 & -- & -- & -- & -- & 237 & -- & -- & 162 \\
+27 & 448$^\dagger$ & -- & -- & 117 & -- & 375$^\dagger$ & 364$^\dagger$ & 515$^\dagger$ \\
+28 & 53 & 33 & 165 & 327$^\dagger$ & 69 & -- & -- & 81 \\
+29 & -- & 71 & -- & -- & -- & -- & 169 & -- \\
+\midrule
+Kills within 600 ticks & 12/30 & 17/30 & 8/30 & 12/30 & 7/30 & 15/30 & 15/30 & 10/30 \\
+Kills within 300 ticks & 8/30 & 15/30 & 8/30 & 10/30 & 7/30 & 8/30 & 13/30 & 7/30 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% Craft crafting table (only B_init,1 and E_init,1 played it): {"A": [], "B": [[14, 556]]}

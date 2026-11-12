@@ -45,6 +45,7 @@ methodology, with facts and sources. It is not report prose.
 | [exp5-structure.md](./exp5-structure.md) | experiments 5, 5a |
 | [exp6-temporal.md](./exp6-temporal.md) | experiment 6 |
 | [exp7-dual.md](./exp7-dual.md) | experiment 7 |
+| [e5-vs-proposal.md](./e5-vs-proposal.md) | every difference between E5's arms and the proposal's, part by part |
 
 What Qwen writes, and how it becomes the graph these modules read (nodes, edges, views), is in
 [../system2.md](../system2.md).

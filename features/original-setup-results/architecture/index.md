@@ -57,15 +57,7 @@ The mapping of experiments to arms and views is in `src/mcgnn/proposal.py`, `EXP
 
 ## E5 against the proposal: what changed in System 1
 
-| | E5 (A, B, tests 1, 2) | Proposal (1–7) |
-|---|---|---|
-| Base transformer's first token | a learned constant ("no task", vocabulary of 1) | DINOv3's CLS token, through the patches' projection, plus a learned position |
-| Graph module | A: `nn.MultiheadAttention`; B: PyG `TransformerConv` per relation (`HeteroConv`) | PyG `GPSConv` (1–5, 7), or PyG `TransformerConv` (6) |
-| Graph's edges | B: message passing along them; A: ignored | 2–4: edges become tokens with no connectivity; 5: connectivity given (GINE, encodings, biases); 6: along them, as B; 7: edges as tokens plus random-walk encodings |
-| Patches | sources only (B: edges into nodes; A: keys and values) | read by cross-attention after every round (2–5); updated tokens (1, 7's vision part); sources (6) |
-| Dropout in the graph module | none | 0.1 |
-| Graph-module parameters | A matched to B (36.25M) | each matched to E5's B as trained (36,250,624); 6 and 7 also absorb the removed base transformer's 6,304,768 |
-| Training-loss fix `3b72750` | not included (trained before it) | included |
+The full comparison, part by part: [system1/e5-vs-proposal.md](./system1/e5-vs-proposal.md).
 
 ## Decided by the user and the agent's interpretations
 

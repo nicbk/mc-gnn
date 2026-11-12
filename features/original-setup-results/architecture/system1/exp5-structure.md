@@ -90,6 +90,32 @@ step vector = x[action]
   count matched.
 - **Views:** 5 reads `full`, 5a reads `commands`.
 
+## Implementation details (checked in `graphs/structure.py`, 2026-11-12)
+
+- **What is on the token graph:**
+  - Vertices are the action, the screen, Qwen's nodes and every edge token.
+  - Every edge (Qwen's, screen → node, the slot links, node → action) becomes an edge token
+    joined to its two ends.
+  - The 576 patches are **not** on the token graph.
+- **Random walk:**
+  - PyG `AddRandomWalkPE(walk_length=32)` on the undirected token graph;
+  - columns 2, 4, …, 32 are kept.
+- **Laplacian:**
+  - `numpy.linalg.eigh` of the symmetric normalised Laplacian;
+  - eigenvalues ≤ 1e-6 are dropped (one per connected component), and the 8 smallest left
+    are kept;
+  - the 8 eigenvalues are the same on every token of a step;
+  - fewer than 8 are padded with zeros.
+- **Shortest paths:**
+  - breadth-first search from every token; where several shortest paths exist, the first
+    found is used;
+  - the path's edge tokens, including an endpoint that is itself an edge token, are listed
+    from the start, and the first 4 are kept.
+- **Inputs to the path bias:** it reads the edge tokens' starting vectors before the encodings
+  are added. All biases are computed once per step and reused in all 4 rounds.
+- **The read bias by distance to the screen** is the same for all 576 patches; the slot bias
+  then picks out the patches under the token's slot.
+
 ## The known-answer test (`tests/test_fabrics.py`)
 
 "attack → sheep, avoid → zombie" against the swapped wiring:

@@ -1,0 +1,148 @@
+% Generated from the stored per-trial results (results.jsonl of each evaluation run) on 2026-11-12.
+% Needs \usepackage{booktabs} and \usepackage{amsmath} (for \text).
+
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Initial routing fabrics (E5): success on kill sheep and kill zombie, and on craft crafting table (within 600 ticks; within the published 400-tick cap both arms score 0/30), for the arms that played it. Successes out of 30 trials per task (60 for both tasks pooled), with 95\% Wilson score intervals in brackets. Every arm plays the same 30 worlds per task (one world per trial, seed 0). Success is a kill within the episode; the 300-tick column counts kills by tick 300 from the same trials. Zombie clips are held out of training. One training seed per arm.}
+\label{tab:e5-results}
+\begin{tabular}{llccccccc}
+\toprule
+& & \multicolumn{3}{c}{Within 600 ticks (30 s)} & \multicolumn{3}{c}{Within 300 ticks (published cap)} & Crafting \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+Arm & Exp. & Sheep & Zombie & Both & Sheep & Zombie & Both & table \\
+\midrule
+$B_\text{init,1}$ & A & \begin{tabular}[t]{@{}c@{}}12/30\\{\scriptsize[0.25, 0.58]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}7/30\\{\scriptsize[0.12, 0.41]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}19/60\\{\scriptsize[0.21, 0.44]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}8/30\\{\scriptsize[0.14, 0.44]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}7/30\\{\scriptsize[0.12, 0.41]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}15/60\\{\scriptsize[0.16, 0.37]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0/30\\{\scriptsize[0.00, 0.11]}\end{tabular} \\[2pt]
+$E_\text{init,1}$ & B & \begin{tabular}[t]{@{}c@{}}17/30\\{\scriptsize[0.39, 0.73]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}15/30\\{\scriptsize[0.33, 0.67]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}32/60\\{\scriptsize[0.41, 0.65]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}15/30\\{\scriptsize[0.33, 0.67]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}8/30\\{\scriptsize[0.14, 0.44]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}23/60\\{\scriptsize[0.27, 0.51]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}1/30\\{\scriptsize[0.01, 0.17]}\end{tabular} \\[2pt]
+$B_\text{init,2}$ & test 1 & \begin{tabular}[t]{@{}c@{}}8/30\\{\scriptsize[0.14, 0.44]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}15/30\\{\scriptsize[0.33, 0.67]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}23/60\\{\scriptsize[0.27, 0.51]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}8/30\\{\scriptsize[0.14, 0.44]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}13/30\\{\scriptsize[0.27, 0.61]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}21/60\\{\scriptsize[0.24, 0.48]}\end{tabular} & --- \\[2pt]
+$E_\text{init,2}$ & test 2 & \begin{tabular}[t]{@{}c@{}}12/30\\{\scriptsize[0.25, 0.58]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}10/30\\{\scriptsize[0.19, 0.51]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}22/60\\{\scriptsize[0.26, 0.49]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}10/30\\{\scriptsize[0.19, 0.51]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}7/30\\{\scriptsize[0.12, 0.41]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}17/60\\{\scriptsize[0.19, 0.41]}\end{tabular} & --- \\[2pt]
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Initial routing fabrics (E5): paired comparisons. Exact two-sided McNemar tests on the paired worlds: each cell gives the worlds won by only the first arm / only the second, then the $p$-value; worlds both or neither won carry no information. No correction for multiple comparisons; $p < 0.05$ in bold. No $p$-value test was fixed before the runs.}
+\label{tab:e5-pairs}
+\begin{tabular}{lllllll}
+\toprule
+& \multicolumn{3}{c}{Within 600 ticks} & \multicolumn{3}{c}{Within 300 ticks} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Comparison (first / second) & Sheep & Zombie & Both & Sheep & Zombie & Both \\
+\midrule
+$B_\text{init,1}$ vs $E_\text{init,1}$ & 4/9, 0.27 & 3/11, 0.06 & 7/20, \textbf{0.02} & 2/9, 0.07 & 4/5, 1.00 & 6/14, 0.12 \\
+$B_\text{init,1}$ vs $B_\text{init,2}$ & 8/4, 0.39 & 4/12, 0.08 & 12/16, 0.57 & 4/4, 1.00 & 4/10, 0.18 & 8/14, 0.29 \\
+$B_\text{init,1}$ vs $E_\text{init,2}$ & 5/5, 1.00 & 4/7, 0.55 & 9/12, 0.66 & 5/7, 0.77 & 4/4, 1.00 & 9/11, 0.82 \\
+$E_\text{init,1}$ vs $B_\text{init,2}$ & 11/2, \textbf{0.02} & 7/7, 1.00 & 18/9, 0.12 & 10/3, 0.09 & 3/8, 0.23 & 13/11, 0.84 \\
+$E_\text{init,1}$ vs $E_\text{init,2}$ & 7/2, 0.18 & 11/6, 0.33 & 18/8, 0.08 & 7/2, 0.18 & 6/5, 1.00 & 13/7, 0.26 \\
+$B_\text{init,2}$ vs $E_\text{init,2}$ & 4/8, 0.39 & 10/5, 0.30 & 14/13, 1.00 & 5/7, 0.77 & 11/5, 0.21 & 16/12, 0.57 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Revised routing fabrics (proposal experiments 1--5a): success on kill sheep and kill zombie. Successes out of 30 trials per task (60 for both tasks pooled), with 95\% Wilson score intervals in brackets. Every arm plays the same 30 worlds per task (one world per trial, seed 0). Success is a kill within the episode; the 300-tick column counts kills by tick 300 from the same trials. Zombie clips are held out of training. One training seed per arm.}
+\label{tab:rev-results}
+\begin{tabular}{llcccccc}
+\toprule
+& & \multicolumn{3}{c}{Within 600 ticks (30 s)} & \multicolumn{3}{c}{Within 300 ticks (published cap)} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+Arm & Exp. & Sheep & Zombie & Both & Sheep & Zombie & Both \\
+\midrule
+$B_\text{rev,1}$ & 1 & \begin{tabular}[t]{@{}c@{}}7/30\\{\scriptsize[0.12, 0.41]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}26/30\\{\scriptsize[0.70, 0.95]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}33/60\\{\scriptsize[0.42, 0.67]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}6/30\\{\scriptsize[0.10, 0.37]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}15/30\\{\scriptsize[0.33, 0.67]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}21/60\\{\scriptsize[0.24, 0.48]}\end{tabular} \\[2pt]
+$B_\text{rev,2}$ & 2 & \begin{tabular}[t]{@{}c@{}}13/30\\{\scriptsize[0.27, 0.61]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}14/30\\{\scriptsize[0.30, 0.64]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}27/60\\{\scriptsize[0.33, 0.58]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}13/30\\{\scriptsize[0.27, 0.61]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}10/30\\{\scriptsize[0.19, 0.51]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}23/60\\{\scriptsize[0.27, 0.51]}\end{tabular} \\[2pt]
+$B_\text{rev,2a}$ & 2a & \begin{tabular}[t]{@{}c@{}}13/30\\{\scriptsize[0.27, 0.61]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}11/30\\{\scriptsize[0.22, 0.54]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}24/60\\{\scriptsize[0.29, 0.53]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}12/30\\{\scriptsize[0.25, 0.58]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}8/30\\{\scriptsize[0.14, 0.44]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}20/60\\{\scriptsize[0.23, 0.46]}\end{tabular} \\[2pt]
+$B_\text{rev,3}$ & 3 & \begin{tabular}[t]{@{}c@{}}17/30\\{\scriptsize[0.39, 0.73]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}18/30\\{\scriptsize[0.42, 0.75]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}35/60\\{\scriptsize[0.46, 0.70]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}14/30\\{\scriptsize[0.30, 0.64]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}11/30\\{\scriptsize[0.22, 0.54]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}25/60\\{\scriptsize[0.30, 0.54]}\end{tabular} \\[2pt]
+$B_\text{rev,3a}$ & 3a & \begin{tabular}[t]{@{}c@{}}14/30\\{\scriptsize[0.30, 0.64]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}14/30\\{\scriptsize[0.30, 0.64]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}28/60\\{\scriptsize[0.35, 0.59]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}13/30\\{\scriptsize[0.27, 0.61]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}12/30\\{\scriptsize[0.25, 0.58]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}25/60\\{\scriptsize[0.30, 0.54]}\end{tabular} \\[2pt]
+$E_\text{rev,1}$ & 4 & \begin{tabular}[t]{@{}c@{}}14/30\\{\scriptsize[0.30, 0.64]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}21/30\\{\scriptsize[0.52, 0.83]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}35/60\\{\scriptsize[0.46, 0.70]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}11/30\\{\scriptsize[0.22, 0.54]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}13/30\\{\scriptsize[0.27, 0.61]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}24/60\\{\scriptsize[0.29, 0.53]}\end{tabular} \\[2pt]
+$E_\text{rev,2}$ & 5 & \begin{tabular}[t]{@{}c@{}}12/30\\{\scriptsize[0.25, 0.58]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}14/30\\{\scriptsize[0.30, 0.64]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}26/60\\{\scriptsize[0.32, 0.56]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}11/30\\{\scriptsize[0.22, 0.54]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}11/30\\{\scriptsize[0.22, 0.54]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}22/60\\{\scriptsize[0.26, 0.49]}\end{tabular} \\[2pt]
+$E_\text{rev,2a}$ & 5a & \begin{tabular}[t]{@{}c@{}}12/30\\{\scriptsize[0.25, 0.58]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}16/30\\{\scriptsize[0.36, 0.70]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}28/60\\{\scriptsize[0.35, 0.59]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}12/30\\{\scriptsize[0.25, 0.58]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}11/30\\{\scriptsize[0.22, 0.54]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}23/60\\{\scriptsize[0.27, 0.51]}\end{tabular} \\[2pt]
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Revised routing fabrics: paired comparisons. Exact two-sided McNemar tests on the paired worlds: each cell gives the worlds won by only the first arm / only the second, then the $p$-value; worlds both or neither won carry no information. No correction for multiple comparisons; $p < 0.05$ in bold. No $p$-value test was fixed before the runs.}
+\label{tab:rev-pairs}
+\begin{tabular}{lllllll}
+\toprule
+& \multicolumn{3}{c}{Within 600 ticks} & \multicolumn{3}{c}{Within 300 ticks} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Comparison (first / second) & Sheep & Zombie & Both & Sheep & Zombie & Both \\
+\midrule
+\multicolumn{7}{l}{\emph{Graph structure (the hypothesis test)}} \\
+$B_\text{rev,2}$ vs $E_\text{rev,2}$ & 5/4, 1.00 & 6/6, 1.00 & 11/10, 1.00 & 5/3, 0.73 & 3/4, 1.00 & 8/7, 1.00 \\
+$B_\text{rev,2a}$ vs $E_\text{rev,2a}$ & 5/4, 1.00 & 5/10, 0.30 & 10/14, 0.54 & 4/4, 1.00 & 6/9, 0.61 & 10/13, 0.68 \\
+\midrule \multicolumn{7}{l}{\emph{Edges and connectivity written as a JSON document}} \\
+$B_\text{rev,2}$ vs $E_\text{rev,1}$ & 6/7, 1.00 & 3/10, 0.09 & 9/17, 0.17 & 7/5, 0.77 & 2/5, 0.45 & 9/10, 1.00 \\
+\midrule \multicolumn{7}{l}{\emph{Merging commands with their arguments}} \\
+$B_\text{rev,2}$ vs $B_\text{rev,3}$ & 3/7, 0.34 & 3/7, 0.34 & 6/14, 0.12 & 5/6, 1.00 & 2/3, 1.00 & 7/9, 0.80 \\
+$B_\text{rev,2a}$ vs $B_\text{rev,3a}$ & 5/6, 1.00 & 4/7, 0.55 & 9/13, 0.52 & 5/6, 1.00 & 3/7, 0.34 & 8/13, 0.38 \\
+\midrule \multicolumn{7}{l}{\emph{Removing the belief nodes}} \\
+$B_\text{rev,2}$ vs $B_\text{rev,2a}$ & 4/4, 1.00 & 7/4, 0.55 & 11/8, 0.65 & 4/3, 1.00 & 7/5, 0.77 & 11/8, 0.65 \\
+$B_\text{rev,3}$ vs $B_\text{rev,3a}$ & 7/4, 0.55 & 9/5, 0.42 & 16/9, 0.23 & 4/3, 1.00 & 5/6, 1.00 & 9/9, 1.00 \\
+$E_\text{rev,2}$ vs $E_\text{rev,2a}$ & 3/3, 1.00 & 5/7, 0.77 & 8/10, 0.81 & 2/3, 1.00 & 6/6, 1.00 & 8/9, 1.00 \\
+\midrule \multicolumn{7}{l}{\emph{Qwen's graph against no graph}} \\
+$B_\text{rev,1}$ vs $B_\text{rev,2}$ & 2/8, 0.11 & 14/2, \textbf{0.004} & 16/10, 0.33 & 2/9, 0.07 & 10/5, 0.30 & 12/14, 0.85 \\
+$B_\text{rev,1}$ vs $E_\text{rev,2}$ & 5/10, 0.30 & 13/1, \textbf{0.002} & 18/11, 0.26 & 4/9, 0.27 & 9/5, 0.42 & 13/14, 1.00 \\
+\midrule \multicolumn{7}{l}{\emph{Best arm against the structure arm}} \\
+$B_\text{rev,3}$ vs $E_\text{rev,2}$ & 7/2, 0.18 & 7/3, 0.34 & 14/5, 0.06 & 6/3, 0.51 & 4/4, 1.00 & 10/7, 0.63 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{3pt}
+\caption{Revised routing fabrics: every pair, sheep and zombie pooled, within 600 ticks. Each cell: worlds won by only the row arm / only the column arm, exact McNemar $p$ in parentheses. 28 tests, no correction; $p < 0.05$ in bold.}
+\label{tab:rev-pairs-all}
+\begin{tabular}{llllllll}
+\toprule
+ & $B_\text{rev,2}$ & $B_\text{rev,2a}$ & $B_\text{rev,3}$ & $B_\text{rev,3a}$ & $E_\text{rev,1}$ & $E_\text{rev,2}$ & $E_\text{rev,2a}$ \\
+\midrule
+$B_\text{rev,1}$ & 16/10 (0.33) & 19/10 (0.14) & 12/14 (0.85) & 17/12 (0.46) & 9/11 (0.82) & 18/11 (0.26) & 17/12 (0.46) \\
+$B_\text{rev,2}$ &  & 11/8 (0.65) & 6/14 (0.12) & 14/15 (1.00) & 9/17 (0.17) & 11/10 (1.00) & 8/9 (1.00) \\
+$B_\text{rev,2a}$ &  &  & 6/17 (\textbf{0.03}) & 9/13 (0.52) & 7/18 (\textbf{0.04}) & 10/12 (0.83) & 10/14 (0.54) \\
+$B_\text{rev,3}$ &  &  &  & 16/9 (0.23) & 11/11 (1.00) & 14/5 (0.06) & 15/8 (0.21) \\
+$B_\text{rev,3a}$ &  &  &  &  & 8/15 (0.21) & 12/10 (0.83) & 12/12 (1.00) \\
+$E_\text{rev,1}$ &  &  &  &  &  & 16/7 (0.09) & 17/10 (0.25) \\
+$E_\text{rev,2}$ &  &  &  &  &  &  & 8/10 (0.81) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{The arms: routing fabric, the part of Qwen's graph it reads, parameter count of the fabric, and best validation loss (button + camera cross-entropy on held-out players). Every full policy has 60.50M parameters ($\pm$4{,}100). Validation graphs carry hindsight commands, so the loss is not evidence about the policies; the initial arms were trained before the training-loss fix and the revised arms after it, so losses compare only within a group.}
+\label{tab:arms}
+\begin{tabular}{llllrr}
+\toprule
+Arm & Exp. & Routing fabric & Graph view & Parameters & Val. loss \\
+\midrule
+$B_\text{init,1}$ & A & Full attention, edges ignored & \emph{full} & 36{,}248{,}584 & 5.938 \\
+$E_\text{init,1}$ & B & TransformerConv along edges & \emph{full} & 36{,}250{,}624 & 5.577 \\
+$B_\text{init,2}$ & test 1 & Full attention, edges ignored & \emph{command phrases} & 36{,}248{,}584 & 5.665 \\
+$E_\text{init,2}$ & test 2 & TransformerConv along edges & \emph{commands} & 36{,}250{,}624 & 5.569 \\
+\midrule
+$B_\text{rev,1}$ & 1 & GPS, patches only (no Qwen) & \emph{none} & 36{,}248{,}596 & 6.098 \\
+$B_\text{rev,2}$ & 2 & GPS, node + edge tokens & \emph{full} & 36{,}251{,}148 & 5.765 \\
+$B_\text{rev,2a}$ & 2a & GPS, node + edge tokens & \emph{commands} & 36{,}251{,}148 & 5.664 \\
+$B_\text{rev,3}$ & 3 & GPS, node + edge tokens & \emph{full, merged phrases} & 36{,}251{,}148 & 5.768 \\
+$B_\text{rev,3a}$ & 3a & GPS, node + edge tokens & \emph{command phrases} & 36{,}251{,}148 & 5.649 \\
+$E_\text{rev,1}$ & 4 & GPS, JSON document tokens & \emph{full (JSON)} & 36{,}251{,}664 & 5.825 \\
+$E_\text{rev,2}$ & 5 & GPS + GINE, encodings, biases & \emph{full} & 36{,}249{,}024 & 5.758 \\
+$E_\text{rev,2a}$ & 5a & GPS + GINE, encodings, biases & \emph{commands} & 36{,}249{,}024 & 5.601 \\
+\bottomrule
+\end{tabular}
+\end{table}

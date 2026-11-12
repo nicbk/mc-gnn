@@ -105,7 +105,12 @@ step vector = x[action]
   - eigenvalues ≤ 1e-6 are dropped (one per connected component), and the 8 smallest left
     are kept;
   - the 8 eigenvalues are the same on every token of a step;
-  - fewer than 8 are padded with zeros.
+  - fewer than 8 are padded with zeros;
+  - an isolated token, e.g. the screen when Qwen linked nothing to vision and named no slot,
+    gets eigenvalue 1, with an eigenvector that is 1 on that token and 0 elsewhere: PyG's
+    `get_laplacian` puts 1 on the diagonal of every vertex, edges or not;
+  - a repeated eigenvalue (it occurs; e.g. 1.0 twice in a 10-token step) makes the choice of
+    eigenvectors within it arbitrary, set by the solver.
 - **Shortest paths:**
   - breadth-first search from every token; where several shortest paths exist, the first
     found is used;

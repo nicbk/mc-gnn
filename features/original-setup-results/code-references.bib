@@ -1,0 +1,147 @@
+% Code references for the report's "(defined here CITE)" locations.
+% Every URL is a permalink to commit 3a99e2b136b4607acb1948673b09100dc08ec2d5 of
+% github.com/nicbk/mc-gnn, with line anchors, so the links stay correct after later pushes.
+% The modules cited are unchanged in computation since each arm was trained (training commits:
+% features/original-setup-results/architecture/system1/index.md).
+
+% ---- Invariant architecture (policy trunk) -------------------------------------------------
+
+@online{code-projection,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Patch projection and learned spatial positions (\texttt{policy.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/policy.py#L202-L207},
+  note    = {Commit 3a99e2b, lines 202--207; applied at lines 297 and 311--324}
+}
+
+@online{code-base-transformer,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Two-layer base transformer (\texttt{\_encoder\_stack}, \texttt{TransformerRouter})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/policy.py#L82-L109},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/policy.py}, lines 82--109}
+}
+
+@online{code-temporal-heads,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Causal temporal transformer, learned sequence positions and action heads (\texttt{Policy.\_heads})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/policy.py#L348-L370},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/policy.py}, lines 348--370; built at lines 222--237}
+}
+
+@online{code-text-embedder,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Frozen Qwen3-Embedding-0.6B text vectors (\texttt{text\_embedding.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/text_embedding.py#L30-L133},
+  note    = {Commit 3a99e2b, lines 30--133}
+}
+
+@online{code-text-projection,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Learned projections of node and edge text vectors (\texttt{QwenGraphFusion.node\_init})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/qwen_fusion.py#L313-L316},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/qwen\_fusion.py}, lines 313--316 (projections built at 259--262); the proposal's fabrics: \texttt{src/mcgnn/fabrics/graph.py}, lines 158--189}
+}
+
+% ---- Initial routing fabrics (E5) ---------------------------------------------------------
+
+@online{code-b-init-1,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Baseline $B_\text{init,1}$: full attention over Qwen's nodes and the patches (\texttt{QwenGraphFusion.\_dense})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/qwen_fusion.py#L370-L401},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/qwen\_fusion.py}, lines 370--401; layers built at 267--274; feed-forward width matched at 215--227}
+}
+
+@online{code-e-init-1,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Experiment $E_\text{init,1}$: HeteroConv of TransformerConv along Qwen's edges (\texttt{QwenGraphFusion.forward}, \texttt{\_edges})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/qwen_fusion.py#L317-L369},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/qwen\_fusion.py}, lines 317--369; edge types at 84--90; convolutions built at 275--287}
+}
+
+@online{code-view-commands,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Commands-only graph view (\texttt{graphs/views.py}, \texttt{commands})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/graphs/views.py#L89-L97},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/graphs/views.py}, lines 89--97}
+}
+
+@online{code-view-phrases,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Command-phrase graph view, commands only (\texttt{graphs/views.py}, \texttt{phrases})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/graphs/views.py#L89-L107},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/graphs/views.py}, lines 89--107}
+}
+
+% ---- Revised routing fabrics (proposal) ---------------------------------------------------
+
+@online{code-gps-layer,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {GPS round with an optional attention bias, and the patch reader (\texttt{fabrics/layer.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/fabrics/layer.py#L47-L132},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/fabrics/layer.py}, lines 47--132}
+}
+
+@online{code-b-rev-1,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Baseline $B_\text{rev,1}$: GPS over the action token and the patches (\texttt{fabrics/patches.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/fabrics/patches.py#L32-L70},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/fabrics/patches.py}, lines 32--70}
+}
+
+@online{code-b-rev-2,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Baselines $B_\text{rev,2}$--$B_\text{rev,3a}$: GPS over graph tokens with no connectivity (\texttt{GraphFabric}, mode \texttt{graph})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/fabrics/graph.py#L83-L189},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/fabrics/graph.py}, lines 83--189; token layout in \texttt{src/mcgnn/fabrics/tokens.py}, lines 44--94}
+}
+
+@online{code-view-full-phrases,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Full graph with merged command phrases (\texttt{graphs/views.py}, \texttt{full\_phrases})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/graphs/views.py#L122-L155},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/graphs/views.py}, lines 122--155 (selected at lines 85--86)}
+}
+
+@online{code-e-rev-1,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Experiment $E_\text{rev,1}$: the graph as a JSON document, and its tokens (\texttt{graphs/json\_document.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/graphs/json_document.py#L80-L127},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/graphs/json\_document.py}, lines 80--127; the fabric's JSON tokens and positions: \texttt{src/mcgnn/fabrics/graph.py}, lines 98 and 163--166; contextual token vectors: \texttt{src/mcgnn/text\_embedding.py}, lines 96--133}
+}
+
+@online{code-e-rev-2,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Experiment $E_\text{rev,2}$: GPS with GINEConv, structural encodings and attention biases (\texttt{GraphFabric}, mode \texttt{structure})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/fabrics/graph.py#L104-L281},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/fabrics/graph.py}, lines 104--281}
+}
+
+@online{code-structural-encodings,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Random-walk and Laplacian encodings, distances and paths on the token graph (\texttt{graphs/structure.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/graphs/structure.py#L74-L207},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/graphs/structure.py}, lines 74--207; added to the tokens in \texttt{src/mcgnn/fabrics/graph.py}, lines 141--149 and 190--209}
+}
+
+@online{code-parameter-matching,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Parameter matching by feed-forward width (\texttt{fabrics/\_\_init\_\_.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/3a99e2b136b4607acb1948673b09100dc08ec2d5/src/mcgnn/fabrics/__init__.py#L78-L107},
+  note    = {Commit 3a99e2b, \texttt{src/mcgnn/fabrics/\_\_init\_\_.py}, lines 78--107; E5's arm A: \texttt{src/mcgnn/qwen\_fusion.py}, lines 215--227}
+}

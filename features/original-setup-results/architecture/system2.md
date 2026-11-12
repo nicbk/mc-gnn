@@ -140,10 +140,11 @@ evaluation read the same view.
   - one recipe for node texts, node type words and edge words, so the same string always gets
     the same vector.
 - **Experiment 4 (JSON):**
-  - each token of the document is embedded in context, as its final hidden state over the whole
-    document, L2-normalised;
-  - the appended `<|endoftext|>` token's vector equals the recipe's vector of the whole
-    document.
+  - each token of the document is embedded as its final-layer hidden state, L2-normalised;
+  - the embedder is a causal decoder, so a token's state depends only on the tokens before it
+    and itself;
+  - the appended `<|endoftext|>` token, last, has seen the whole document; its vector equals
+    the recipe's vector of the document.
 
 ## Training data from this pipeline
 

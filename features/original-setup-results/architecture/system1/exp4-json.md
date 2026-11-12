@@ -26,13 +26,24 @@ Parent: [index.md](./index.md). Code: `src/mcgnn/fabrics/graph.py` (mode `json`)
 
 - **Document tokens:**
   - the document is split by Qwen3-Embedding's tokenizer, which appends `<|endoftext|>`;
-  - a token's vector is its **final hidden state over the whole document**, L2-normalised
-    (user, 2026-11-03);
-  - the `<|endoftext|>` token's vector equals the recipe's vector of the whole document.
+  - a token's vector `state_k` is its final-layer hidden state in Qwen3-Embedding-0.6B,
+    L2-normalised (user, 2026-11-03);
+  - **the embedder is a causal decoder** (`Qwen3ForCausalLM`; rotary positions,
+    `rope_theta` 1,000,000), so `state_k` depends only on tokens 0 … k, not on the rest of the
+    document;
+    - only the final `<|endoftext|>` vector has seen the whole document, which is why it equals
+      the recipe's vector of the document;
+    - the code docstrings and the canonical design describe the states as "over the whole
+      document". That holds only for the last token (corrected here 2026-11-12).
 - **Starting vector:** `x_k = text_proj(state_k) + position(k)`.
-  - `position` is learned, with 2,048 entries; a longer document is cut, keeping
-    `<|endoftext|>` last.
-  - Tokens have no type or kind.
+  - `position` is a learned `nn.Embedding(2,048, 512)`, indexed by the token's place in the
+    document, starting at 0;
+  - a longer document is cut, keeping `<|endoftext|>` last;
+  - tokens have no type or kind;
+  - there are no graph positional or structural encodings.
+- **Positional information, then, comes from two places:**
+  - the learned position in System 1;
+  - the order the embedder's rotary positions and causal attention build into each state.
 - **The action** (position 0): `summary + v_action`.
 - **No screen token.**
 - **Vectors:** computed once for the training table (`node_vectors.npy`, about 35 GB) and live

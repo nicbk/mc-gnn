@@ -1,0 +1,31 @@
+% Generated 2026-11-12 from each training run's record (record.json on the Modal Volume).
+% Arm names follow the report draft. Needs booktabs and amsmath.
+\begin{table}[htbp]
+\centering
+\small
+\caption{Training runs: GPU the run actually ran on, micro-batch (gradient accumulation to an effective batch of 64), training time (12 epochs, including each epoch's validation), wall time of the whole job (with data loading and start-up), and estimated cost. Each arm was trained once (seed 0) on one GPU. Costs are estimates from Modal's published per-second rates for the requested resources (one H100, 8 CPU cores, 240\,GiB memory; 288\,GiB for $E_\text{rev,1}$) times the wall time; experiments that Modal placed on an H200 are estimated at the H100 rate.}
+\label{tab:training-cost}
+\begin{tabular}{lllrrr}
+\toprule
+Arm & GPU & Micro-batch & Training time & Wall time & Cost (USD) \\
+\midrule
+$B_\text{init,1}$ & H100 80GB & 16 & 28\,min & 31\,min & 3.20 \\
+$E_\text{init,1}$ & H100 80GB & 16 & 57\,min & 59\,min & 6.10 \\
+$B_\text{init,2}$ & H100 80GB & 16 & 24\,min & 26\,min & 2.74 \\
+$E_\text{init,2}$ & H100 80GB & 16 & 48\,min & 52\,min & 5.43 \\
+\multicolumn{5}{l}{\emph{Initial fabrics, total}} & 17.46 \\
+\midrule
+$B_\text{rev,1}$ & H200 & 4 & 2\,h\,24\,min & 2\,h\,27\,min & 15.27 \\
+$B_\text{rev,2}$ & H100 80GB & 16 & 33\,min & 36\,min & 3.70 \\
+$B_\text{rev,2a}$ & H100 80GB & 16 & 27\,min & 29\,min & 3.01 \\
+$B_\text{rev,3}$ & H100 80GB & 16 & 31\,min & 33\,min & 3.41 \\
+$B_\text{rev,3a}$ & H100 80GB & 16 & 28\,min & 29\,min & 3.06 \\
+$E_\text{rev,1}$ & H100 80GB & 8 & 1\,h\,48\,min & 1\,h\,51\,min & 12.22 \\
+$E_\text{rev,2}$ & H200 & 16 & 38\,min & 41\,min & 4.31 \\
+$E_\text{rev,2a}$ & H100 80GB & 16 & 29\,min & 32\,min & 3.29 \\
+\multicolumn{5}{l}{\emph{Revised fabrics, total}} & 48.27 \\
+\midrule
+\textbf{All training runs} & & & 9\,h\,56\,min & 10\,h\,25\,min & \textbf{65.73} \\
+\bottomrule
+\end{tabular}
+\end{table}

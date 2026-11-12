@@ -1,6 +1,7 @@
 # LaTeX Results Tables
 
-Parent: [../index.md](../index.md). `results-tables.tex` holds the report's results tables.
+Parent: [../index.md](../index.md). `results-tables.tex` holds the report's results tables, and `training-cost-table.tex` the
+training runs' GPU, time and estimated cost (from each training record, with the report's arm names).
 
 - **Contents:** E5's results and paired tests, proposal experiments 1–5a's results and paired
   tests, the full pairwise matrix, and the arms table.

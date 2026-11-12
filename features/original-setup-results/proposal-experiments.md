@@ -270,8 +270,9 @@ These were computed 2026-11-11 from the stored per-trial results; **none was in 
 | 6 | `f51b12d8…` | 6.98 | 67 min | `0ac62c05…` (partial, no record) | yours | not recorded |
 | 7 | `e48d7a2c…` | 9.62 | 90 min | `aca8aa12…` | teammate's | 8.78 (6.13) |
 
-- Training records' GPU says H100. The status log says experiments 1 and 5 got an H200
-  (Modal's choice for "H100").
+- **GPU:** every training run requested an H100 (`resources.gpu`). The device actually used
+  (`environment.gpu_name`, checked 2026-11-12) was an **H200 for experiments 1 and 5**, as the
+  status log says, and an H100 for every other arm.
 - **The teammate's evaluation costs count from the first attempt's start, waiting included,
   so they overstate** (PS:569-571).
 - Other user-side stages:

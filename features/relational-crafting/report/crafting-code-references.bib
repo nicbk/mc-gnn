@@ -1,0 +1,139 @@
+% Code references for the crafting experiment (run tag v6). Every URL is a permalink to commit c39e0ee
+% of github.com/nicbk/mc-gnn, the commit that trained and evaluated v6 (each training record's
+% code_version); the crafting code is unchanged since. Needs biblatex; cite with \cite{key}.
+
+@online{code-craft-parse,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Parser of the dataset's clicks into move-edge decisions (\texttt{crafting/parse.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/parse.py#L1-L143},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/parse.py}, lines 1--143}
+}
+
+@online{code-craft-episodes,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Episode selection (recipe-book episodes dropped) and the train/validation split (\texttt{crafting/episodes.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/episodes.py#L1-L100},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/episodes.py}, lines 1--100}
+}
+
+@online{code-craft-recipes,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Recipes, shapes, held-out folds and placement transforms (\texttt{crafting/recipes.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/recipes.py#L16-L144},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/recipes.py}, lines 16--144}
+}
+
+@online{code-craft-frames,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Clean slot crops at decision frames (\texttt{crafting/frames.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/frames.py#L1-L97},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/frames.py}, lines 1--97}
+}
+
+@online{code-craft-items,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Item codes from frozen DINO slot embeddings (\texttt{crafting/items.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/items.py#L1-L172},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/items.py}, lines 1--172}
+}
+
+@online{code-craft-graph,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {The inventory graph: nodes, offset-typed grid edges, equality and candidate edges (\texttt{crafting/graph.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/graph.py#L1-L147},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/graph.py}, lines 1--147}
+}
+
+@online{code-craft-common,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Node inputs, task-text goal and the shared move-edge head (\texttt{crafting/arms/common.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/arms/common.py#L1-L115},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/arms/common.py}, lines 1--115}
+}
+
+@online{code-craft-gps,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {GraphGPS arms: no position, slot identifiers, GINEConv, grid-offset bias, RWSE (\texttt{crafting/arms/gps.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/arms/gps.py#L1-L145},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/arms/gps.py}, lines 1--145}
+}
+
+@online{code-craft-tconv,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {TransformerConv arm with candidate edges (\texttt{crafting/arms/tconv.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/arms/tconv.py#L1-L69},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/arms/tconv.py}, lines 1--69}
+}
+
+@online{code-craft-json,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {JSON-document sequence-transformer arm (\texttt{crafting/arms/json\_seq.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/arms/json_seq.py#L1-L89},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/arms/json\_seq.py}, lines 1--89}
+}
+
+@online{code-craft-matching,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Arm construction and parameter matching (\texttt{crafting/arms/\_\_init\_\_.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/arms/__init__.py#L57-L98},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/arms/\_\_init\_\_.py}, lines 57--98}
+}
+
+@online{code-craft-train,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Behaviour cloning of move edges, placement augmentation and validation (\texttt{crafting/train.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/train.py#L1-L255},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/train.py}, lines 1--255}
+}
+
+@online{code-craft-task,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Crafting evaluation task: layouts, distractors, opening the crafting table (\texttt{crafting/task.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/task.py#L1-L183},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/task.py}, lines 1--183}
+}
+
+@online{code-craft-executor,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Fixed executor that carries out a move edge as clicks (\texttt{crafting/executor.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/executor.py#L1-L98},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/executor.py}, lines 1--98}
+}
+
+@online{code-craft-evaluate,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Evaluation trial loop: decisions, stop, stuck, decision limit (\texttt{crafting/evaluate.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/evaluate.py#L1-L203},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/evaluate.py}, lines 1--203}
+}
+
+@online{code-craft-oracle,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Scripted oracle policy and the shifted-start prefix (\texttt{crafting/oracle.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/crafting/oracle.py#L1-L101},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/crafting/oracle.py}, lines 1--101}
+}
+
+@online{code-craft-modal,
+  author  = {Kennedy, Nicolas and Chang, Koa},
+  title   = {Training and evaluation runs: folds, seeds, conditions (\texttt{modal\_crafting.py})},
+  year    = {2026},
+  url     = {https://github.com/nicbk/mc-gnn/blob/c39e0ee34e387c608ebe13603ea5100902c49cbc/src/mcgnn/modal_crafting.py#L97-L224},
+  note    = {Commit c39e0ee, \texttt{src/mcgnn/modal\_crafting.py}, lines 97--224}
+}

@@ -1,0 +1,20 @@
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{How every trial ended, all conditions pooled: crafted; the policy chose stop; stuck (it repeated its last decision with nothing changed); or 14 decisions used.}
+\label{tab:craft-endings}
+\begin{tabular}{lrrrrr}
+\toprule
+Arm & Trials & Success & Stopped & Stuck & Decision limit \\
+\midrule
+\armPlain & 222 & 0 & 31 & 163 & 28 \\
+\armSlotIDs & 1118 & 787 & 77 & 165 & 89 \\
+\armJSON & 1118 & 851 & 109 & 130 & 28 \\
+\armGINE & 1118 & 885 & 124 & 68 & 41 \\
+\armTConv & 1118 & 887 & 151 & 49 & 31 \\
+\armOffset & 1118 & 871 & 117 & 83 & 47 \\
+\armRWSE & 1118 & 888 & 105 & 69 & 56 \\
+\bottomrule
+\end{tabular}
+\end{table}

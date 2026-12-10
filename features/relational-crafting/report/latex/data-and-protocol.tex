@@ -1,0 +1,77 @@
+% Crafting experiment (run tag v6): data, folds and evaluation protocol. Numbers from the decision
+% table (/crafting/table: build.json, decisions.npz), the 93 training records and the 96 evaluation
+% configs (args.json), checked 2026-12-10. Needs booktabs.
+\begin{table}[htbp]
+\centering
+\small
+\caption{Crafting data. Episodes come from GameWAM's \texttt{mc\_scripted\_gui} split (581 recipes $\times$ 100 scripted episodes); the experiment uses its 39 material $\times$ tool/armour recipes. Episodes that open the recipe book are dropped; the rest are parsed into move-edge decisions.}
+\label{tab:craft-data}
+\begin{tabular}{lr}
+\toprule
+Material $\times$ tool/armour recipes in the dataset & 39 (3{,}900 episodes) \\
+Recipe-book episodes dropped & 834 \\
+Hand-crafted episodes kept & 3{,}066 (68--88 per recipe) \\
+Move-edge decisions & 22{,}703 (median 7 per episode) \\
+Recipes in the experiment & 41 (the 39, plus diamond and wooden pickaxe, absent from the data) \\
+Validation & 10\% of each training recipe's episodes, by a hash of the episode index \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Held-out folds. Each fold's held-out recipes are never trained on; diamond and wooden pickaxe are held out in every fold. Training and validation decisions are per training run.}
+\label{tab:craft-folds}
+\begin{tabular}{cp{6.2cm}rrrr}
+\toprule
+Fold & Held-out recipes (besides the two pickaxes) & Train eps. & Val.\ eps. & Train dec. & Val.\ dec. \\
+\midrule
+0 & golden shovel, iron helmet, stone hoe & 2{,}546 & 286 & 19{,}013 & 2{,}128 \\
+1 & diamond shovel, golden helmet, iron chestplate, leather boots, stone axe & 2{,}412 & 264 & 17{,}815 & 1{,}933 \\
+2 & diamond hoe, golden boots, iron sword, leather chestplate, stone pickaxe & 2{,}407 & 265 & 17{,}820 & 1{,}952 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Evaluation protocol, per training run (fold $\times$ seed), in MineStudio 1.1.6. Trial $k$ of a recipe has the same layout seed for every arm. A trial ends at stop, at the game's \texttt{craft\_item} reward, when the policy repeats its last decision with nothing changed (stuck), or after 14 decisions (the oracle needs at most 11).}
+\label{tab:craft-protocol}
+\begin{tabular}{lll}
+\toprule
+Condition & Recipes & Trials per recipe \\
+\midrule
+Held-out, empty grid & the fold's held-out recipes & 5 \\
+Seen, empty grid & half of the trained recipes, alternating by seed & 1 \\
+Held-out, shifted start & held-out recipes with more than one placement & 4 \\
+Seen, shifted start & seen recipes with more than one placement & 1 \\
+\midrule
+\multicolumn{3}{l}{Starting inventory: each ingredient as one stack at a random inventory or hotbar slot, the needed count plus 0--2;} \\
+\multicolumn{3}{l}{with probability 0.3, 1--2 distractor stacks (string, feather, flint, coal, wheat, bone, apple).} \\
+\multicolumn{3}{l}{Shifted start: the executor first places the recipe's first item at a shifted or mirrored cell.} \\
+\multicolumn{3}{l}{Training runs per arm: 5 seeds $\times$ 3 folds (Arm 1: 1 seed per fold). Evaluation: 96 runs, 7{,}243 trials.} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Optimisation, shared by every crafting arm.}
+\label{tab:craft-optim}
+\begin{tabular}{ll}
+\toprule
+Optimiser & AdamW, weight decay 0.01 \\
+Learning rate & $3 \times 10^{-4}$, 200-step linear warm-up, cosine decay \\
+Batch, steps & 64 decisions, 4{,}000 steps \\
+Gradient clipping & global norm 1.0 \\
+Loss & cross-entropy on the source (or stop), plus on the target given the true source \\
+Task text & the episode's own paraphrase or the template, each with probability 0.5 (evaluation: template) \\
+Augmentation & every training decision at a random valid shift or left--right mirror of its recipe \\
+Width, heads, rounds & 128, 4, 4; MLP width matched to $\approx$910k parameters per policy \\
+Hardware & one NVIDIA A10 or L4 per run (Modal), 1.5--4 min per run \\
+\bottomrule
+\end{tabular}
+\end{table}

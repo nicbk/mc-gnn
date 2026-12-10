@@ -1,0 +1,9 @@
+% Arm names used by every crafting table. Rename an arm here, once.
+\providecommand{\armPlain}{Arm 1}    % GPS; no slot identity, no connectivity
+\providecommand{\armSlotIDs}{Arm 2}  % GPS + one-hot slot identifier; no connectivity
+\providecommand{\armGINE}{Arm 3}     % GPS + GINEConv along the graph's edges
+\providecommand{\armTConv}{Arm 4}    % TransformerConv along edges + candidate edges
+\providecommand{\armJSON}{Arm 5}     % the graph as a document, sequence transformer
+\providecommand{\armOffset}{Arm 6}   % Arm 3 + per-head attention bias per grid offset
+\providecommand{\armRWSE}{Arm 7}     % Arm 3 + random-walk structural encodings
+\providecommand{\armOracle}{Oracle}  % scripted policy that knows the recipe

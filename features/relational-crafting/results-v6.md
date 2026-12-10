@@ -27,8 +27,8 @@ Parent: [index.md](./index.md). Decisions C12–C16. Earlier runs: [v5](./result
 
 Everything else is unchanged: data, item codes, sizes (~794k parameters per arm),
 4,000 steps, seeds' generators, the harness. 96 evaluation containers ran; there were
-no setup errors left after retries. The oracle crafted all 290 of its trials, in every
-fold and condition.
+no setup errors left after retries. The oracle crafted all of its trials, in every
+fold and condition (313 stored trials, recounted 2026-12-10; this line first said 290).
 
 ## Success rate (mean over folds, recipes and seeds; 95% bootstrap over seeds and recipes)
 

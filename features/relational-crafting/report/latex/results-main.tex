@@ -1,0 +1,22 @@
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Crafting success rate per arm and condition: mean over folds, recipes and training seeds, with a 95\% bootstrap interval resampling seeds and recipes within each fold. Held-out recipes are never trained on; a shifted start places the recipe's first item at a shifted or mirrored grid cell before the policy takes over. The oracle row gives successes / trials.}
+\label{tab:craft-results}
+\begin{tabular}{lcccc}
+\toprule
+Arm & Held-out, empty grid & Seen, empty grid & Held-out, shifted start & Seen, shifted start \\
+\midrule
+\armPlain & \begin{tabular}[t]{@{}c@{}}0.00\\{\scriptsize[0.00, 0.00]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.00\\{\scriptsize[0.00, 0.00]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.00\\{\scriptsize[0.00, 0.00]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.00\\{\scriptsize[0.00, 0.00]}\end{tabular} \\[2pt]
+\armSlotIDs & \begin{tabular}[t]{@{}c@{}}0.77\\{\scriptsize[0.70, 0.84]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.85\\{\scriptsize[0.82, 0.88]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.49\\{\scriptsize[0.30, 0.67]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.52\\{\scriptsize[0.41, 0.65]}\end{tabular} \\[2pt]
+\armJSON & \begin{tabular}[t]{@{}c@{}}0.69\\{\scriptsize[0.60, 0.77]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.83\\{\scriptsize[0.80, 0.86]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.72\\{\scriptsize[0.61, 0.82]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.84\\{\scriptsize[0.77, 0.91]}\end{tabular} \\[2pt]
+\armGINE & \begin{tabular}[t]{@{}c@{}}0.78\\{\scriptsize[0.70, 0.86]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.82\\{\scriptsize[0.79, 0.85]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.71\\{\scriptsize[0.60, 0.80]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.87\\{\scriptsize[0.82, 0.92]}\end{tabular} \\[2pt]
+\armTConv & \begin{tabular}[t]{@{}c@{}}0.79\\{\scriptsize[0.71, 0.86]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.83\\{\scriptsize[0.80, 0.86]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.70\\{\scriptsize[0.58, 0.82]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.85\\{\scriptsize[0.80, 0.90]}\end{tabular} \\[2pt]
+\armOffset & \begin{tabular}[t]{@{}c@{}}0.77\\{\scriptsize[0.69, 0.84]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.80\\{\scriptsize[0.77, 0.84]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.70\\{\scriptsize[0.57, 0.81]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.86\\{\scriptsize[0.80, 0.91]}\end{tabular} \\[2pt]
+\armRWSE & \begin{tabular}[t]{@{}c@{}}0.78\\{\scriptsize[0.70, 0.85]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.82\\{\scriptsize[0.79, 0.85]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.74\\{\scriptsize[0.61, 0.86]}\end{tabular} & \begin{tabular}[t]{@{}c@{}}0.85\\{\scriptsize[0.81, 0.90]}\end{tabular} \\[2pt]
+\midrule
+\armOracle & 95/95 & 104/104 & 40/40 & 74/74 \\
+\bottomrule
+\end{tabular}
+\end{table}

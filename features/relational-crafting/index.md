@@ -170,6 +170,10 @@ Code: `src/mcgnn/crafting/` (package docstring lists the modules),
 
 ## State
 
+2026-12-10: the final report's data record, LaTeX tables and code citations, from the v6 data
+(no new runs): [report/](./report/index.md).
+
+
 2026-11-07 ~03:40 UTC: v6 trained (93 runs) and evaluated (96 runs); see
 results-v6.md. Nothing is running on Modal. The experiment's Modal spend is
 **$23.21** of the $23.83 limit (C16).

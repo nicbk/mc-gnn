@@ -1,0 +1,20 @@
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Each arm's parameter count (encoder and move head), training runs (5 seeds $\times$ 3 folds; Arm 1 one seed per fold), validation move accuracy on seen recipes at canonical placement (mean [min, max] over runs), and mean wall time per run on one NVIDIA A10 or L4.}
+\label{tab:craft-arms}
+\begin{tabular}{lrrcr}
+\toprule
+Arm & Runs & Parameters & Val.\ move accuracy & Training time \\
+\midrule
+\armPlain & 3 & 909{,}955 & 0.586 [0.571, 0.596] & 1.8\,min \\
+\armSlotIDs & 15 & 909{,}803 & 0.859 [0.832, 0.882] & 1.8\,min \\
+\armJSON & 15 & 910{,}319 & 0.864 [0.837, 0.881] & 4.1\,min \\
+\armGINE & 15 & 910{,}203 & 0.827 [0.803, 0.850] & 2.1\,min \\
+\armTConv & 15 & 909{,}699 & 0.824 [0.805, 0.854] & 1.5\,min \\
+\armOffset & 15 & 910{,}303 & 0.826 [0.810, 0.841] & 2.4\,min \\
+\armRWSE & 15 & 910{,}387 & 0.827 [0.805, 0.852] & 2.4\,min \\
+\bottomrule
+\end{tabular}
+\end{table}

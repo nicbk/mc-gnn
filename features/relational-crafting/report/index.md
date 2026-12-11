@@ -11,6 +11,7 @@ It holds facts, parameters and results with their sources, and **no report prose
 | LaTeX tables (compile-checked; arm names set once in `arm-names.tex`) | [latex/](./latex/) |
 | Code citations (permalinks to commit `c39e0ee`, the commit that trained and evaluated v6) | [crafting-code-references.bib](./crafting-code-references.bib) |
 | The script that computes every result table from the stored trials | `scripts/crafting_report.py` (reuses `scripts/crafting_results_v6.py`'s bootstrap) |
+| GIFs of the training data: dataset footage beside the policy's input, per decision | [media/](./media/README.md) (`scripts/crafting_training_gifs.py`) |
 | Design decisions C1–C16 (who decided what, when) | [../index.md](../index.md) |
 | Earlier iterations | [../results-v4.md](../results-v4.md), [../results-v5.md](../results-v5.md), [../results-v6.md](../results-v6.md) |
 | What the dataset and simulator turned out to contain | [../data-findings.md](../data-findings.md) |
@@ -118,8 +119,16 @@ recipes and seeds; 95% bootstrap over seeds and recipes.
     crafting all of them;
   - in the 635 failed distractor trials, 289 moved the distractor stack, and 328 stopped early
     without touching it.
-- **Training-data cause:** 9.6% of training episodes (294 of 3,066) start with an unknown
-  (OTHER) item in a player slot, against 34% of evaluation layouts.
+- **Training-data cause:** ~~9.6% of training episodes (294 of 3,066) start with an unknown
+  (OTHER) item in a player slot~~, against 34% of evaluation layouts.
+  - **Superseded 2026-12-11 (checked by eye):** 294 counts episodes whose first decision has
+    a player slot *coded* OTHER. Of those 294:
+    - **118 (3.8% of 3,066)** show a real non-ingredient item;
+    - 2 are ambiguous;
+    - 174 show only blank slots or tooltip/pointer fragments that the codes read as OTHER.
+  - Some distractors also read as known materials (e.g. string as iron, logs as planks), so
+    OTHER undercounts them. Method and examples:
+    [media/README.md](./media/README.md#check-behind-episode-7044-how-many-training-episodes-start-with-a-real-non-ingredient-item-2026-12-11).
 
 **Per held-out recipe** (`per-recipe-held.tex`, `per-recipe-held-shift.tex`):
 - diamond pickaxe (absent from the data) 57–72 of 75 for arms 2–7;

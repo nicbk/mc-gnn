@@ -114,3 +114,86 @@ Of the 118, 107 are training episodes and 11 validation. The items seen include:
 - oak, spruce and dark-oak logs;
 - wooden, stone and iron pickaxes, shovels and axes;
 - raw meat.
+
+## Rollout GIFs (crafting, v6 evaluation)
+
+Produced 2026-12-11 by `scripts/crafting_rollout_gifs.py` from the captioned MP4s that the v6
+evaluation stored (`mcgnn.crafting.run_eval`, `evaluate._Writer`). Nothing was re-simulated, and
+no paid compute was used: the videos were read from the Modal Volume.
+
+| File | Arm | Condition | Run | Recipe, trial | Outcome | Size |
+|---|---|---|---|---|---|---|
+| `rollout-arm1-diamond-pickaxe-held.gif` | 1 plain GPS (no position) | held-out, empty grid | `gps_plain_f0_s0` | diamond pickaxe, k = 0 | STUCK after 7 decisions | 13.9 s, 1.7 MB |
+| `rollout-arm2-golden-helmet-held-shift.gif` | 2 GPS + slot IDs | held-out, shifted start | `gps_slot_ids_f1_s0` | golden helmet, k = 0 | STUCK after 9 decisions | 20.3 s, 2.2 MB |
+| `rollout-arm3-golden-helmet-held-shift.gif` | 3 GPS + GINE | held-out, shifted start | `gps_gine_f1_s0` | golden helmet, k = 0 | CRAFTED in 6 decisions | 16.0 s, 2.3 MB |
+| `rollout-arm3-diamond-pickaxe-held.gif` | 3 GPS + GINE | held-out, empty grid | `gps_gine_f0_s0` | diamond pickaxe, k = 0 | CRAFTED in 8 decisions | 17.1 s, 2.2 MB |
+
+Each GIF is 896×752 px and loops. Each has a still of its last frame, which shows the outcome
+(`*-end.png`).
+
+**Two matched pairs.** Trial k of a recipe uses the same layout seed in every run (500000 + k on
+the empty grid; 501000 + k from the shifted start). So:
+- the **arm 2 and arm 3 golden-helmet GIFs are the same trial**: fold 1, seed 0, k = 0, with the
+  same layout, placement (moved down one row) and pre-placed ingot;
+- the **arm 1 and arm 3 diamond-pickaxe GIFs are the same trial**: fold 0, seed 0, k = 0.
+
+The script checks that both pairs match.
+
+**How typical each trial is.** Counts are pooled over each arm's runs. The fold-averaged rates
+are in `report.json`.
+
+| GIF | The arm on this recipe and condition | The arm on the whole condition | Why this trial |
+|---|---|---|---|
+| Arm 1, diamond pickaxe | 0/15 | 0/95 held (0/222 overall) | It ends STUCK, arm 1's most common ending here (61 of 95). |
+| Arm 2, golden helmet | 8/20 | 101/200 held_shift | STUCK is arm 2's most common failure here (61 of 99). It took 9 decisions; arm 2's failures take a median of 7. |
+| Arm 3, golden helmet | 13/20 | 142/200 held_shift | The same trial as arm 2's. |
+| Arm 3, diamond pickaxe | 72/75 | 371/475 held | It took 8 decisions, the most common count among arm 3's diamond-pickaxe successes (58 of 72). |
+
+**Why the golden helmet.** Videos exist only for trial k = 0 from the shifted start. Of those, 17
+trials have arm 2 failing and arm 3 succeeding at the same fold and seed. The golden helmet's gap
+between the two arms (+0.25) is the closest to their gap over all held-out shifted trials (+0.22
+in `report.json`).
+
+One golden-helmet trial was rejected: fold 1, seed 4. In it, arm 2 fails in a rare way. Its first
+move takes the 9 gold nuggets that the lone pre-placed ingot makes, which uses up the ingot. Only 4
+of arm 2's 99 shifted failures start that way, and no arm 3 failure does.
+
+**What the GIFs show:**
+- **Arm 1:** places the three diamonds on the top row correctly. It then puts the sticks at r1c0
+  and r1c1, instead of the centre column (r1c1 and r2c1), and gets stuck.
+- **Arm 2:** places the helmet's other ingots at r1c2, r2c0 and r2c2 but never at r1c1. With the
+  pre-placed ingot at r1c0, that is the golden-boots pattern, and it takes the boots out
+  (decision 5). It then puts ingots back along the middle row, and ends STUCK repeating a
+  placement into r2c0 that changes nothing.
+- **Arm 3, golden helmet:** fills r1c1, r1c2, r2c0 and r2c2 and takes the helmet.
+  - Its decision 5 clicks the output while still holding a spare ingot, which drops the ingot in
+    the inventory.
+  - Decision 6 takes the helmet.
+- **Arm 3, diamond pickaxe:** three diamonds on the top row, sticks at r1c1 and r2c1, then the
+  pickaxe out. Again, one take (decision 7) only puts down a leftover stick.
+
+**Things visible in the footage that are not the policy:**
+- **The set-up moves** (captioned "set-up"): in the shifted start, the executor places the first
+  ingot and returns the rest of the stack before the policy's first decision.
+- **The nugget output:** for a golden or iron recipe, the output then shows 9 nuggets, which is the
+  game's recipe for one ingot.
+- **The chat log** at the lower left: the harness's set-up commands, which fade after a few
+  seconds.
+- **The advancement toast** ("Diamonds!") in the source videos: it falls outside the crop.
+
+**How they were made:**
+
+```
+uv run --extra train --with pillow python scripts/crafting_rollout_gifs.py
+```
+
+- **Source:** the MP4s (640×360, 20 fps) are downloaded once to `outputs/crafting/rollout_videos`.
+  `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` must be set while a video is missing.
+- **Frames:** every 2nd frame is kept, at 100 ms each (real time). Each is cropped to x 0–448,
+  y 0–348, which keeps the caption, the GUI and the outcome banner.
+- **Scaling and header:** frames are upscaled ×2 by nearest neighbour, under a header naming the
+  arm and the condition.
+- **Ending:** the last frame is held for 2.5 s.
+- **Colour:** one palette per frame, without dithering.
+- **Checks:** the script reads each trial's outcome from the stored `trials.jsonl` and stops if it
+  differs from the one stated in `TRIALS`.

@@ -14,6 +14,12 @@ paid compute.
 Each GIF is 1112×676 px and loops. Every GIF has a still PNG of its second decision
 (`*-decision2.png`), for print.
 
+**Also here:** `training-time-cost.png` shows training time and estimated cost per arm (93 v6
+runs). Bars give the mean minutes per run, with lines from the fastest to the slowest run, and
+the estimated dollars per run. It is written by `scripts/crafting_training_cost.py`, which also
+prints the table. The estimate is wall seconds × the per-second rates in `mcgnn.costs` (GPU,
+4 CPU cores, 24 GiB). Summed, it gives $5.23, against $5.34 billed.
+
 **Which episodes.** All four are training episodes: none is a validation episode, and their
 recipes are never held out in any fold.
 - **418** is the episode replayed open-loop in MineStudio in the simulator check
